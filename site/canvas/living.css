@@ -182,6 +182,15 @@ body:is([data-mode=present],[data-mode=focus]) #connectionNotice:not([hidden]) ~
 .preference-sample div:nth-child(2) span { flex:1; padding:6px 10px; border:1px solid var(--sample-border); border-radius:8px; background:var(--sample-page); }
 .preference-sample b { padding:7px; color:var(--sample-accentText); background:var(--sample-accent); border-radius:7px; }
 .preference-sample div:nth-child(3) { padding-top:0; font-size:12px; }
+.preference-sample svg { flex:none; }
+@media (max-width:420px) {
+  .preference-diff > div { grid-template-columns:1fr 1fr; gap:4px 12px; padding:8px 0; }
+  .preference-diff > div > span { grid-column:1/-1; }
+  .preference-diff strong { text-align:right; }
+  .preference-sample div:nth-child(2) { gap:6px; padding-inline:8px; }
+  .preference-sample div:nth-child(2) > svg { display:none; }
+  .preference-sample div:nth-child(2) span { gap:6px; padding-inline:6px; }
+}
 .connection-dialog { overflow-wrap:anywhere; }
 body[data-mode=app] #stage { padding:0; box-shadow:none; }
 body[data-mode=app] #sheet { box-shadow:none; }

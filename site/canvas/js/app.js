@@ -30,7 +30,7 @@ if (s) ui.runtime=new Runtime(preserve=>{
   paint(s.doc,preserve);
   if (ui.mode==="edit") ui.select([...ui.selection],{keepPoint:true});
   sync();
-});
+},after=>connections(ui,after));
 
 function saveStatus() {
   const status = $("#save");
@@ -73,7 +73,8 @@ function sync() {
   btn.redo.disabled = !d.redo.length;
   btn.present.disabled = !d.blocks.length;
   btn.connections.classList.toggle("connected",ui.runtime.connected);
-  btn.connections.title=ui.runtime.connected?"Connected to Ternlet":"Connections";
+  btn.connections.title=!ui.runtime.connected?"Connections":
+    ui.runtime.data.actions?"Connected to Ternlet · Actions allowed":"Connected to Ternlet · Read only";
   for (const k of ["history","notes","agent","inspect","layers"]) btn[k].classList.toggle("active",ui.panel === k);
   const pending = s.pending.length;
   let review = $("#pending");

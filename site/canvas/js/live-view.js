@@ -18,8 +18,10 @@ export const states={
 function prompt(runtime,id,p) {
   const run=p.run;
   const noRestore=run.action==="restore" && !runtime.data.restore;
-  const disabled=!runtime.connected || noRestore || (!runtime.data.actions && run.action!=="refresh");
-  const title=!runtime.connected?states[runtime.data.status]:noRestore?"No previous change available":
+  const connect=runtime.canConnect && run.action==="preferences";
+  const disabled=!connect && (!runtime.connected || noRestore ||
+    (!runtime.data.actions && !["refresh","preferences","restore"].includes(run.action)));
+  const title=connect?"Connect to preview settings":!runtime.connected?states[runtime.data.status]:noRestore?"No previous change available":
     disabled?"Allow actions in Connections":actions[run.action];
   if (run.action==="open" && !run.url) {
     const input=el("input",{type:"search",placeholder:p.label,"aria-label":p.label,autocomplete:"off",maxlength:2000,disabled});

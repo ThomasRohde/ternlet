@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.20.0](https://img.shields.io/badge/Version-1.20.0-22C55E)](#windows-installer--release)
+[![Version 1.20.1](https://img.shields.io/badge/Version-1.20.1-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,7 +19,7 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.20.0 · [Canvas previews and Home controls](docs/canvas/README.md)** · [Agent tools](docs/canvas/webmcp.md)
+**New in v1.20.1 · [Preview Browser Designer changes with read-only access](docs/canvas/living.md#try-the-other-four-designs)** · [Agent tools](docs/canvas/webmcp.md)
 
 **Parallel Agents** · [Take the tour](https://thomasrohde.github.io/ternlet/parallel-agents/) · [How it works](docs/agent-tasks.md)
 
@@ -118,6 +118,8 @@ Read the [guide to favorites, site information and tabs](docs/browser/README.md)
 [Open Ternlet Canvas](https://thomasrohde.github.io/ternlet/) or [run it locally](docs/canvas/README.md). The public editor lets you explore and customize all five designs. Live browser connections and installation require [Ternlet for Windows](https://github.com/ThomasRohde/ternlet/releases/latest). The WebMCP Playground remains available inside Ternlet through **Ctrl+K** or Settings.
 
 In Ternlet, choose **Ctrl+K → Open Canvas** or enter `ternlet://canvas`. With no session or installations, Ternlet opens Search and the built-in editor. Public Canvas bookmarks keep opening your web documents.
+
+In **Browser Designer**, choose **Preview changes** to compare your selections with the current profile. A read-only connection is enough to preview. To apply, choose **Review access → Allow these actions → Save access**, then confirm **Apply to Ternlet**. An installed sidebar shows its own draft until you apply a change.
 
 Already have a web dashboard? In a compatible Ternlet tab, choose **Open in Ternlet Canvas**, review the requested data and choose **Connect**. The built-in copy is editable and your original stays in the web library. To find an older design, choose **Your canvases → Open web library**. See [opening a saved web canvas](docs/canvas/handoff.md) for the local preview and other browsers.
 

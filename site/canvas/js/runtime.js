@@ -99,8 +99,9 @@ export function review(title,content,label,signal) {
     if (signal?.aborted) return resolve(false);
     const d=modal(title,content);
     d.classList.add("connection-dialog");
-    d.append(row(button(null,"Cancel",()=>d.close(),"Cancel"),
-      button("check",label,e=>{if(e.isTrusted)d.close("approved");},label,"primary")));
+    const dismissLabel=label?"Cancel":"Done";
+    d.append(row(button(null,dismissLabel,()=>d.close(),dismissLabel),
+      label && button("check",label,e=>{if(e.isTrusted)d.close("approved");},label,"primary")));
     const dismiss=()=>d.close();
     signal?.addEventListener("abort",dismiss,{once:true});
     d.addEventListener("close",()=>{
@@ -137,13 +138,12 @@ function argumentsFor(params,doc,row) {
 
 export const preferenceLabels={darkMode:"Dark appearance",themePreset:"Color theme",showBookmarksBar:"Favorites bar",restoreSession:"Restore tabs after restart",searchEngine:"Search engine"};
 const show=v=>typeof v==="boolean"?(v?"On":"Off"):v==="duckDuckGo"?"DuckDuckGo":v[0].toUpperCase()+v.slice(1);
-function preview(before,after,palette,restoring) {
+function preview(before,after,palette,restoring,allowed) {
   const panel=el("div",{class:"preference-diff"});
   for(const [key,name] of Object.entries(preferenceLabels)) {
     if (before[key]===after[key]) continue;
     panel.append(el("div",{},el("span",{text:name}),el("s",{text:show(before[key])}),el("strong",{text:show(after[key])})));
   }
-  if (!panel.childElementCount) throw Error("These settings are already in use.");
   const sample=el("div",{class:"preference-sample","aria-label":"Browser color preview",role:"img"},
     el("div",{},el("span",{},icon("home",14),"New tab"),icon("plus",14)),
     el("div",{},icon("left",15),icon("refresh",15),
@@ -151,13 +151,21 @@ function preview(before,after,palette,restoring) {
     after.showBookmarksBar && el("div",{},icon("star",14),"Favorites"));
   for (const [name,color] of Object.entries(palette)) sample.style.setProperty("--sample-"+name,color);
   sample.style.color=after.darkMode?"#f6f7fc":"#21293a";
-  return el("div",{},sample,panel,hint(restoring?"Restores the last Canvas change for this profile.":
-    "Applies to this profile. You can restore the most recent change in Browser Designer."));
+  const installed=client.editor==="installed";
+  const message=!panel.childElementCount?"These settings are already in use.":
+    !allowed?(installed?"Read only. Open the original and choose Connections → Allow these actions → Save access. Then preview again here.":
+      "Read only. To apply changes, review access, select “Allow these actions” and save. You’ll confirm the changes here."):
+    restoring?"Restores the last Canvas change for this profile.":
+    "Applies to this profile. You can restore the most recent change in Browser Designer.";
+  const label=!panel.childElementCount?null:!allowed?(installed?"Edit original":"Review access"):
+    restoring?"Restore now":"Apply to Ternlet";
+  return {content:el("div",{},sample,panel,hint(message)),label};
 }
 
 export class Runtime {
-  constructor(repaint) {
+  constructor(repaint,reviewAccess) {
     this.repaint=repaint;
+    this.reviewAccess=reviewAccess;
     this.inputs=new Map();
     this.results=new Map();
     this.queries=new Map();
@@ -178,8 +186,12 @@ export class Runtime {
       changed.addEventListener("visibility",visibility);
       changed.addEventListener("change",event=>{
         if (event.detail?event.detail!==this.doc?.id:!this.data.preferences) return;
+        // Keep only user-selected preferences through an access review.
+        // A settings change, revoked grant or different manifest clears them.
+        const draft=event.detail?this.defs.filter(d=>d.preference && this.inputs.has(d.id))
+          .map(d=>[d.id,this.inputs.get(d.id)]):[];
         this.suspend("loading");
-        this.refresh();
+        this.refresh(draft);
       });
     }
   }
@@ -200,6 +212,7 @@ export class Runtime {
   suspend(status,render=true) {
     this.generation++;
     this.controller.abort();
+    this.preferenceReview=null;
     this.siteRequest?.abort();
     this.siteRequest=null;
     this.controller=new AbortController();
@@ -246,7 +259,7 @@ export class Runtime {
     await this.refresh();
   }
 
-  async refresh() {
+  async refresh(draft=[]) {
     if (!native || !this.active || this.opening || document.hidden || !foreground || location.hash==="#receive") return;
     if (this.reading) return this.reading;
     const generation=this.generation;
@@ -257,7 +270,18 @@ export class Runtime {
         if (generation!==this.generation) return;
         this.updated=Date.now();
         const different=JSON.stringify(data)!==JSON.stringify(this.data);
+        // Toolbar and Settings changes arrive by polling. Dismiss only the
+        // obsolete review, keeping the draft for a new comparison.
+        if (this.preferenceReview && (data.actions!==this.data.actions ||
+            JSON.stringify(data.preferences)!==JSON.stringify(this.data.preferences) ||
+            JSON.stringify(data.restore)!==JSON.stringify(this.data.restore))) {
+          this.preferenceReview.abort();
+          toast("Preferences changed. Preview again.");
+        }
         this.data=data;
+        if (this.connected) for (const [id,value] of draft) {
+          if (!this.inputs.has(id)) this.inputs.set(id,value);
+        }
         if (!this.connected) {
           if (data.status!=="paused") {this.inputs.clear();this.queries.clear();}
           this.results.clear();
@@ -269,6 +293,7 @@ export class Runtime {
         if (different) this.repaint();
       } catch {
         if (generation!==this.generation) return;
+        this.preferenceReview?.abort();
         this.results.clear();
         this.inputs.clear();
         this.data={status:"unavailable"};
@@ -320,12 +345,26 @@ export class Runtime {
     this.repaint(preserve);
   }
 
+  get canConnect() {return !!this.reviewAccess && this.data.status==="unauthorized";}
+
+  reviewForPreview(id) {
+    const signature=this.signature;
+    this.reviewAccess(event=>{
+      if (this.signature===signature) return this.run(event,id,"button");
+    });
+  }
+
   async run(event,id,part,{row,query,target}={}) {
-    if (!event.isTrusted || this.busy || !this.connected) return;
+    if (!event.isTrusted || this.busy) return;
     const d=this.defs.find(item=>item.id===id);
     if (!d) return;
     const run=({button:d.run,row:d.live?.run,extra:d.live?.extra,read:d.live})[part];
     if (!run) return;
+    if (!this.connected) {
+      if (this.canConnect && run.action==="preferences") this.reviewForPreview(id);
+      return;
+    }
+    const preference=["preferences","restore"].includes(run.action);
     const generation=this.generation;
     const current=()=>generation===this.generation && !document.hidden && foreground;
     const args={...this.args(),block:id,part};
@@ -334,7 +373,7 @@ export class Runtime {
     try {
       this.busy=id;
       if (run.action==="refresh") {await this.refresh();toast("Sources refreshed");return;}
-      if (part!=="read" && !this.data.actions) throw Error("Allow actions in Connections first.");
+      if (part!=="read" && !preference && !this.data.actions) throw Error("Allow actions in Connections first.");
       const projected=this.project(this.doc);
       const params=argumentsFor(run.params,projected,row);
       if (run.tool) {
@@ -359,14 +398,30 @@ export class Runtime {
         }
         return;
       }
-      if (["preferences","restore"].includes(run.action)) {
+      if (preference) {
         const before=this.data.preferences[0];
         const restoring=run.action==="restore";
+        const allowed=this.data.actions;
         Object.assign(args,{before,params});
-        const {after,palette}=await request("preview",args,signal);
-        if (!current() || !await review(restoring?"Restore preferences":"Preview preferences",
-          preview(before,after,palette,restoring),restoring?"Restore now":"Apply to Ternlet",signal)) return;
-        args.after=after;
+        const controller=this.preferenceReview=new AbortController();
+        const reviewSignal=AbortSignal.any([signal,controller.signal]);
+        try {
+          const {after,palette}=await request("preview",args,reviewSignal);
+          const {content,label}=preview(before,after,palette,restoring,allowed);
+          if (!await review(restoring?"Restore preferences":"Preview preferences",
+            content,label,reviewSignal) || reviewSignal.aborted || !current()) return;
+          args.after=after;
+        } catch (error) {
+          if (!reviewSignal.aborted) throw error;
+          return;
+        } finally {
+          if (this.preferenceReview===controller) this.preferenceReview=null;
+        }
+        if (!allowed) {
+          if (client.editor==="installed") await request("edit",{doc:this.doc.id},signal);
+          else this.reviewForPreview(id);
+          return;
+        }
       } else if (run.action==="open") {
         if (run.url && !await review("Open website",el("p",{text:run.url}),"Open in new tab",signal)) return;
         args.query=query;
@@ -376,7 +431,7 @@ export class Runtime {
       }
       if (!current()) return;
       await request("action",args,signal);
-      if (["preferences","restore"].includes(run.action)) { this.inputs.clear(); toast("Preferences updated"); }
+      if (preference) { this.inputs.clear(); toast("Preferences updated"); }
       if (current()) await this.refresh();
     } catch (e) {
       if (!current()) return;

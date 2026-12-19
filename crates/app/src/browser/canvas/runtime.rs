@@ -314,17 +314,21 @@ impl BrowserApp {
                 let actions = grant.actions;
                 return Ok(self.canvas_data(defs, actions));
             }
-            "action" | "preview" => {
+            "preview" => {
+                // The comparison exposes only preferences already available
+                // to this exact connection. It never dispatches an action.
+                lib.access(doc, defs).ok_or("Review connections first.")?;
+                let run = registered_action(args, defs)?;
+                let next = self.review_preferences(run, args)?;
+                return Ok(
+                    json!({"after":next,"palette":app_theme::canvas_palette(next.theme_preset,next.dark_mode)}),
+                );
+            }
+            "action" => {
                 if !lib.access(doc, defs).is_some_and(|g| g.actions) {
                     return Err("Review action access first.".into());
                 }
                 let run = registered_action(args, defs)?;
-                if op == "preview" {
-                    let next = self.review_preferences(run, args)?;
-                    return Ok(
-                        json!({"after":next,"palette":app_theme::canvas_palette(next.theme_preset,next.dark_mode)}),
-                    );
-                }
                 return self.canvas_action(run, args, window, cx);
             }
             _ => return Err("Unsupported Canvas operation".into()),

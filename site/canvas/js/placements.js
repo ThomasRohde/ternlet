@@ -33,7 +33,7 @@ function requestedData(defs) {
 function describeAction(run) {
   if (run.surface) return "Open "+(slots[run.surface]??run.surface);
   if (run.action==="open") return run.url?"Open "+run.url:"Search or navigate from typed input";
-  if (run.action==="preferences") return "Review changes to "+Object.keys(run.params).map(k=>preferenceLabels[k]).join(", ");
+  if (run.action==="preferences") return "Apply reviewed changes to "+Object.keys(run.params).map(k=>preferenceLabels[k]).join(", ");
   if (run.action==="invoke") return "Run website tool “"+run.tool+"” after confirmation";
   return actions[run.action];
 }
@@ -126,7 +126,7 @@ export function connections(ui,after,arrival) {
       }
       const grantLabel=rt.connected?"Save access":"Connect";
       const pending=el("p",{class:"access-error",role:"alert",hidden:true});
-      const grant=button("connect",grantLabel,trusted(async()=>{
+      const grant=button("connect",grantLabel,trusted(async event=>{
         try {
           saved(ui,doc,revision);
           if (access()!==reviewed) throw Error("Access changed. Reopen Connections to review it.");
@@ -134,7 +134,7 @@ export function connections(ui,after,arrival) {
           await request("grant",{doc,defs,actions:!!writes.size && allow.checked});
           d.close();
           await rt.refresh();
-          if (rt.connected && after) await after();
+          if (rt.connected && after) await after(event);
           else toast(rt.connected?(rt.data.actions?"Connected with actions":"Connected · Read only"):"Access saved");
         } catch(e) {
           grant.disabled=false;
@@ -156,7 +156,9 @@ export function connections(ui,after,arrival) {
       decision.append(pending);
       if (writes.size && reads.size) {
         const scope=el("p",{role:"status",class:"hint"});
-        const describe=()=>{scope.textContent=allow.checked?"Actions run only when you click.":"Read only. Actions stay off.";};
+        const preview=defs.some(d=>d.run?.action==="preferences");
+        const describe=()=>{scope.textContent=allow.checked?"Actions run only when you click.":
+          preview?"Read only. You can preview settings. Enable actions to apply them.":"Read only. Actions stay off.";};
         allow.onchange=describe;
         describe();
         decision.append(scope);

@@ -43,10 +43,12 @@ From the compass in the toolbar or **Ctrl+K → Open Canvas**, find **Make Ternl
 | --- | --- |
 | Mission Control | Install as **Pinned dashboard**. Start a prompt from Harbor Books and return to the dashboard. The demo provider waits about 14 seconds after one actual browser tool call. Choose the task to return to its tab. |
 | Tab Gardener | Open the same bookshop twice. Show duplicates, filter by title, pin a keeper and select a row. The count changes when you close a tab. Browser app surfaces are excluded. |
-| Browser Designer | Select **Sage**, turn on dark appearance and change the search engine. Choose **Preview changes**. Inspect the colors and changed values, cancel or apply, then try **Restore previous settings**. The most recent Canvas change can be restored while those settings still match. |
+| Browser Designer | Select **Sage**, turn on dark appearance and change the search engine. Choose **Preview changes** and connect if prompted. You can inspect the colors and changed values with read-only access. Choose **Review access → Allow these actions → Save access**, then **Apply to Ternlet**. Use **Restore previous settings** to undo the last change while those settings still match. |
 | Site Companion | Install as **Sidebar**, switch to Harbor Books and choose **Nature**. Check the target tab and origin, press **Read**, then **Read results**. Choose **Save** for *Field Notes*. Check the book ID before **Run once**. Use **Visit the shop** and return to the catalog to see stale results clear. The bookshop keeps its reading list only for the life of that page. |
 
 Drag the sidebar's left edge to resize it. Close it with the ×. Reopen it from the toolbar or **Ctrl+K → Toggle Canvas companion**. **Edit** opens its original. The companion shares space with the Agent panel. Both a dashboard and a sidebar can be installed alongside a custom new tab.
+
+The editor and installed copies keep separate selections until you apply them. If an installed preview says **Read only**, choose **Edit original**, then **Connections → Allow these actions → Save access**. Return to the installed copy to preview and apply its selections. Matching copies share access immediately.
 
 ## Make another change
 

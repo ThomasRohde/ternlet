@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.20.1] - 2026-12-19
+
+### Fixed
+
+- Browser Designer can preview settings with read-only access in the editor and installed apps. The preview explains how to enable actions and keeps your selections through access review. Applying or restoring settings still requires confirmation.
+- Browser Designer closes outdated previews when it detects a change in browser settings. Narrow sidebars keep search provider names together in the comparison.
+
 ## [1.20.0] - 2026-12-19
 
 ### Added
