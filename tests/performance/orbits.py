@@ -182,6 +182,7 @@ def signature(run):
     check(set(blocks) == expected, "Missing or unexpected phases")
     return dict(
         {key: config[key] for key in MODE},
+        covered=config.get("covered", False),
         backing=geom["backing"],
         adapter=geom["adapter"],
         scale=geom["scale"],

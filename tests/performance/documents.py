@@ -242,8 +242,13 @@ class Documents(Journey):
             if label not in self.markers and ready():
                 self.mark(label)
             if len(keys) < len(text) and elapsed >= 0.025 * len(keys):
+                # The loopback model can hold Python's GIL while decoding a
+                # batch. Finish the process and window identity checks before
+                # taking the input timestamp, just as in bench.Run.type_for.
+                self.ui.verify(self.ui.hwnd)
+                character = ord(text[len(keys)])
                 keys.append(time.perf_counter_ns())
-                self.ui.post(wc.WM_CHAR, ord(text[len(keys) - 1]), 1)
+                gui.PostMessage(self.ui.hwnd, wc.WM_CHAR, character, 1)
             time.sleep(0.005)
         # Exact restoration comes from the debounced writer. It is not part
         # of the input or import timing window.
@@ -386,6 +391,53 @@ class Documents(Journey):
         assert file.read_text(encoding="utf-8") == source.replace("Dispatch 164", "Signed 164")
         self.resources("reloaded")
 
+    def images(self):
+        """One synthetic PNG and a real screenshot of the loopback tariff page."""
+        try:
+            with self.launch():
+                self.do(
+                    "click 935 749",
+                    "click 997 514",
+                    "pick sample.png",
+                    "wait .8",
+                    "click 935 749",
+                    "click 1016 570",
+                    "click 1123 598",
+                )
+                self.resources("attached")
+                self.plan(
+                    dict(tool="browser_capture_screenshot", args=dict(tabId=2)),
+                    dict(text="Both images received.", contains=['"imageIncluded":true', '"path":']),
+                )
+                self.send("Compare my chart with the shared tariff tab.")
+                original = self.request(images=1)
+                self.resources("submitted")
+                combined = self.request(True, False, images=2)
+                self.sent("Both images received.")
+                self.resources("captured")
+
+                def images_in(record):
+                    return [
+                        part
+                        for message in record["messages"]
+                        for part in message["content"]
+                        if part["type"] == "image_url"
+                    ]
+
+                (png,) = images_in(original)
+                pair = images_in(combined)
+                assert pair[0] == png and pair[1]["sha256"] != png["sha256"]
+                self.evidence.update(image_bytes=[part["bytes"] for part in pair])
+                self.do("click 1314 137", "wait 2")
+                self.resources("new_chat")
+            raw = (self.profile / "chats.json").read_text(encoding="utf-8-sig")
+            assert "Both images received." in raw and "base64," not in raw
+            assert len(list((self.profile / "attachments").glob("*.snapshot"))) == 1
+            self.evidence["status"] = "passed"
+        finally:
+            model.write_json(self.root / "images.json", self.evidence)
+            print(self.root / "images.json", self.evidence["status"], self.evidence.get("image_bytes"))
+
     def run(self):
         try:
             large_documents(self.root / "demo")
@@ -421,5 +473,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("executable", type=Path)
+    parser.add_argument(
+        "--images", action="store_true", help="Measure the attachment and screenshot path"
+    )
     args = parser.parse_args()
-    Documents(args.name, args.executable).run()
+    trial = Documents(args.name, args.executable)
+    if args.images:
+        trial.images()
+    else:
+        trial.run()

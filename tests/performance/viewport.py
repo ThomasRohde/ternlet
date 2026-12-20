@@ -311,20 +311,60 @@ def activate(ui):
     native.wait(lambda: gui.GetForegroundWindow() == ui.hwnd, 2)
 
 
-def switch_back(ui):
-    """Deactivate with a small private test window. No global input or Alt+Tab."""
+def switch_back(ui, covered=False, standalone=None):
+    """Test loss of focus alone or complete coverage by another test window."""
     if gui.GetForegroundWindow() != ui.hwnd:
         raise RuntimeError("The test window lost focus before the switch")
+    if standalone:
+        # Windows can refuse activation of an unrelated process while Chrome
+        # owns the foreground. Open only a blank window in the test profile.
+        size = dict(left=8, top=8, width=260, height=120)
+        if covered:
+            scale = standalone.evaluate("devicePixelRatio")
+            x, y, right, bottom = gui.GetWindowRect(ui.hwnd)
+            size = dict(
+                left=round(x / scale),
+                top=round(y / scale),
+                width=round((right - x) / scale),
+                height=round((bottom - y) / scale),
+            )
+        target = standalone.call("Target.createTarget", url="about:blank", newWindow=True, **size)
+        try:
+
+            def other_window():
+                hwnd = gui.GetForegroundWindow()
+                return hwnd and hwnd != ui.hwnd and native.wp.GetWindowThreadProcessId(hwnd)[1] == ui.pid
+
+            native.wait(other_window, 2)
+            start = now()
+            sleep(5 if covered else 0.6)
+            if not other_window():
+                raise RuntimeError("Unexpected change of foreground window")
+        finally:
+            standalone.call("Target.closeTarget", targetId=target["targetId"])
+        native.wait(lambda: gui.GetForegroundWindow() == ui.hwnd, 2)
+        return start, now()
+    bounds = (12, 12, 240, 100)
+    if covered:
+        left, top, right, bottom = gui.GetWindowRect(ui.hwnd)
+        bounds = (left, top, right - left, bottom - top)
     alt = gui.CreateWindow(
-        "STATIC", "Ternlet focus test", wc.WS_OVERLAPPEDWINDOW, 12, 12, 240, 100, 0, 0, 0, None
+        "STATIC", "Ternlet focus test", wc.WS_OVERLAPPEDWINDOW, *bounds, 0, 0, 0, None
     )
     try:
         gui.ShowWindow(alt, wc.SW_SHOWNORMAL)
         ctypes.windll.user32.SetForegroundWindow(alt)
         gui.PumpWaitingMessages()
+        if gui.GetForegroundWindow() == ui.hwnd:
+            # Same activation fallback as for the main window, restricted
+            # to the window just created by this test process.
+            from win32com.client import Dispatch
+
+            Dispatch("WScript.Shell").AppActivate(native.wp.GetWindowThreadProcessId(alt)[1])
+            gui.PumpWaitingMessages()
         native.wait(lambda: gui.GetForegroundWindow() == alt, 2)
         start = now()
-        for _ in range(12):
+        for _ in range(100 if covered else 12):
             gui.PumpWaitingMessages()
             sleep(0.05)
         if gui.GetForegroundWindow() != alt:

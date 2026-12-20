@@ -108,9 +108,45 @@ def browser_controls(run):
     run.windows["new_tab"] = (t, now())
 
 
+def settle(run):
+    """Keep the conversation, drawer, typing rate and remaining draft in place."""
+    from viewport import switch_back
+
+    ui = run.ui
+    run.prompt(0, run.fixture.prompts[0])
+    run.wait_started()
+    run.type_for("active", 4000, True)
+    state = run.snapshot()
+    assert state["phase"] == "complete" and state["verified"] == run.args.calls
+    sleep(0.85)
+    run.type_for("after", run.args.keys)
+    start = run.windows["after"][1]
+    assert gui.GetForegroundWindow() == ui.hwnd
+    sleep(max(0, 30 - (now() - start) / 1e9))
+    for a, b in ((0, 2), (2, 10), (10, 30)):
+        run.windows[f"idle_{a}_{b}"] = (start + a * 10**9, start + b * 10**9)
+    assert gui.GetForegroundWindow() == ui.hwnd
+    run.type_for("elapsed", run.args.keys)
+    switch_back(ui)
+    run.type_for("refocus", run.args.keys)
+
+
+def passage_change(run, first, last, bottom=544):
+    """Compare only transcript pixels, excluding scrollbars, controls and composer."""
+    from PIL import Image, ImageChops, ImageStat
+
+    def body(name):
+        with Image.open(run.folder / (name + ".png")) as shot:
+            return shot.crop((*run.ui.xy(935, 180), *run.ui.xy(1280, bottom))).convert("RGB")
+
+    return max(ImageStat.Stat(ImageChops.difference(body(first), body(last))).mean)
+
+
 def exercise(run):
     ui = run.ui
     case = run.args.case
+    if case == "settle":
+        return settle(run)
     if case == "browser":
         run.click(1336, 54)
         t = now()
@@ -148,6 +184,14 @@ def exercise(run):
         ui.snap("back")
         sleep(0.45)
         ui.snap("reading")
+        # Scroll both ways inside the same growing answer. Both the text
+        # and the transcript can receive a wheel event. It must move once.
+        for _ in range(3):
+            ui.command("wheel 1090 401 3")
+        ui.snap("earlier")
+        for _ in range(3):
+            ui.command("wheel 1090 401 -3")
+        ui.snap("same")
         run.tab(1)
         sleep(0.45)
         ui.snap("sparse")
@@ -167,18 +211,11 @@ def exercise(run):
         sleep(0.7)
         ui.snap("end")
         if run.args.version == "candidate":
-            from PIL import Image, ImageChops, ImageStat
-
-            def body(name):
-                with Image.open(run.folder / (name + ".png")) as shot:
-                    return shot.crop((*ui.xy(935, 180), *ui.xy(1280, 544))).convert("RGB")
-
-            def difference(a, b):
-                return max(ImageStat.Stat(ImageChops.difference(body(a), body(b))).mean)
-
-            assert difference("following", "reading") > 1, "The transcript did not scroll"
-            assert difference("reading", "returned") < 1, "Tab switch moved the reading anchor"
-            assert difference("selection", "end") > 1, "Could not return to the last response"
+            assert passage_change(run, "following", "reading") > 1, "The transcript did not scroll"
+            assert passage_change(run, "reading", "earlier") > 1, "Wheel did not move within the reply"
+            assert passage_change(run, "reading", "same") < 1, "Wheel movements did not cancel out"
+            assert passage_change(run, "reading", "returned") < 1, "Tab switch moved the reading anchor"
+            assert passage_change(run, "selection", "end") > 1, "Could not return to the last response"
     elif case == "review":
         sleep(0.7)
         if run.args.snap:

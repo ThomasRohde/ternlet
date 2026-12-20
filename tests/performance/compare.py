@@ -169,7 +169,7 @@ def table(cases, before, after, metric):
 def check_work(groups, build):
     """For the standard closed-card cases, enforce work invariants, never timing."""
     for case, group in groups.items():
-        if case not in ("152", "1000", "open", "250", "reads", "studio", "studio-open"):
+        if case not in ("152", "1000", "open", "dense", "250", "reads", "studio", "studio-open"):
             raise ValueError(f"{case} has no work contract")
         for phase in ("typing",) if case in ("152", "1000") else ("active", "after"):
             row = group["phases"][phase][build]

@@ -26,11 +26,13 @@ RELEASES = {
 MODES = {
     "idle": ["idle"],
     "read": ["read"],
+    "settle": ["read"],
     "edit": ["edit"],
     "stream": ["stream"],
     "background": ["stream", "idle"],
     "two": ["stream", "read"],
     "reading": ["stream", "idle"],
+    "reading-input": ["stream"],
     "inspect": ["read"],
     "three": ["stream", "stream", "read"],
     "controls": ["stream", "idle", "idle"],
@@ -391,6 +393,10 @@ class Run:
             ui.snap("ready")
         if (self.is_studio and not self.reviews or args.case == "edit") and not self.legacy:
             studio.trust(ui)
+        if args.case == "settle":
+            from viewport import activate
+
+            activate(ui)
         if args.drawer:
             self.toggle()
         if args.snap:
@@ -403,7 +409,15 @@ class Run:
         elif args.case == "idle":
             self.focus()
             self.type_for("typing", args.keys)
-        elif args.case in ("controls", "stop", "browser", "review", "studio-controls", "reading"):
+        elif args.case in (
+            "controls",
+            "stop",
+            "browser",
+            "review",
+            "studio-controls",
+            "reading",
+            "settle",
+        ):
             import controls
 
             controls.exercise(self)
@@ -418,12 +432,34 @@ class Run:
             self.wait_started()
             if args.case == "background":
                 self.focus()
+            if args.case == "reading-input":
+                # Exercise a growing Markdown reply with the viewport held
+                # over an earlier passage. Tail-only tests miss this work.
+                native.wait(lambda: self.fixture.state(0)["verified"] >= 1550, 22)
+                for _ in range(7):
+                    ui.command("wheel 1090 401 3")
+                time.sleep(0.25)
+                if args.snap:
+                    ui.snap("reading")
+                self.focus()
+                reading = now()
             # Enter leaves the composer focused. Do not spend most of a fast
             # model's first batch waiting for a click before starting to type.
             self.type_for("active", 4000, True)
             state = self.snapshot()
             if state["phase"] != "complete":
                 raise RuntimeError(f"Unexpected workload outcome: {state}")
+            if args.case == "reading-input":
+                if not self.strokes or reading >= state["finished_ns"]:
+                    raise ValueError("No edits during the scrolled-back stream")
+                self.windows["reading"] = (reading, state["finished_ns"])
+                if args.snap:
+                    ui.snap("finished")
+                    if args.version == "candidate":
+                        from controls import passage_change
+
+                        if passage_change(self, "reading", "finished", bottom=400) >= 1:
+                            raise ValueError("Typing or streaming moved the reading anchor")
             if self.reviews:
                 assert len(self.reviews.clicks) == 4, self.reviews.clicks
             if self.server:
@@ -480,6 +516,8 @@ class Run:
 def benchmark(args):
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
+    if args.case == "reading-input" and args.seconds < 24:
+        raise ValueError("Use --seconds 32 for the reading-input test")
     binary = args.exe.resolve(strict=True)
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     if args.public and digest != RELEASES.get(args.version):
@@ -505,6 +543,13 @@ def benchmark(args):
             info = ui.info()
             with Load(ui) as load:
                 run.drive(ui)
+            if args.case == "settle":
+                for label, (start, end) in run.windows.items():
+                    if label == "idle":
+                        continue
+                    samples = [s for s in load if start <= s["at"] < end]
+                    if not samples or not all(s["foreground"] for s in samples):
+                        raise RuntimeError(f"Unverified foreground during {label}")
         state = run.snapshot()
         counts = run.check()
         if run.reviews:
@@ -529,7 +574,7 @@ def benchmark(args):
         )
         if args.glyphs:
             output["observation"] = run.observation
-        if args.case in ("stream", "background", "controls", "reading"):
+        if args.case in ("stream", "background", "controls", "reading", "reading-input"):
             output["deltas"] = run.fixture.runs[0].sent_ns
         native.write(folder / "run.json", output)
         analyze(folder, output)

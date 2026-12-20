@@ -187,7 +187,9 @@ class Trial:
         with capture as frames:
             sleep(0.22)
             if switch:
-                self.output["deactivate"] = viewport.switch_back(self.ui)
+                self.output["deactivate"] = viewport.switch_back(
+                    self.ui, a.covered, None if self.app else page
+                )
             if not a.background and not focus():
                 raise RuntimeError("Test run lost focus")
             reads = None
@@ -371,6 +373,7 @@ if __name__ == "__main__":
         "no-capture",
         "background",
         "refocus-first",
+        "covered",
         "native-mouse",
     ):
         cli.add_argument("--" + name, action="store_true")

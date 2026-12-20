@@ -40,18 +40,27 @@ class TestDocuments(unittest.TestCase):
         run.ui = Mock()
         run.markers = {}
         run.keys = {}
+        posted = []
         ticks = 0
 
         def step(seconds):
             nonlocal ticks
             ticks += round(seconds * 1e9)
 
+        def post(hwnd, message, character, repeat):
+            self.assertIs(hwnd, run.ui.hwnd)
+            self.assertEqual((message, repeat), (documents.wc.WM_CHAR, 1))
+            self.assertEqual(run.ui.verify.call_count, len(posted) + 1)
+            run.ui.verify.assert_called_with(hwnd)
+            self.assertEqual(run.keys["observed"][-1], ticks)
+            posted.append(chr(character))
+
         def chats():
-            text = "".join(chr(call.args[1]) for call in run.ui.post.call_args_list)
-            return [{"draft": text}]
+            return [{"draft": "".join(posted)}]
 
         run.chats = chats
         with (
+            patch.object(documents.gui, "PostMessage", post),
             patch.object(documents.time, "sleep", step),
             patch.object(documents.time, "perf_counter", lambda: ticks / 1e9),
             patch.object(documents.time, "perf_counter_ns", lambda: ticks),
