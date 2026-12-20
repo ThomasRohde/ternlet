@@ -136,7 +136,7 @@ impl BrowserApp {
             id,
             url: tab.url.clone(),
             origin: origin_from_url(&tab.url),
-            scope: self.tab_site_scope(tab),
+            scope: self.agent_site_scope(tab),
         })
     }
 
@@ -237,6 +237,7 @@ impl BrowserApp {
         }
         let session = &self.agents[owner];
         if let Some(channel) = &session.channel {
+            channel.hub().enable_permission_reviews();
             channel.configure_tools(self.local_tools(owner));
         }
         if let Some(task) = &session.task
@@ -320,6 +321,7 @@ impl BrowserApp {
     pub(super) fn release_task(&mut self, owner: TabId, cx: &mut Context<Self>) {
         self.agents.scheduler.remove(owner);
         self.retire_operations(owner, "Browser task ended", cx);
+        self.centre.leases.retain(|l| l.lifetime != crate::permissions::Lifetime::Task || l.owner.owner != owner);
         let session = &mut self.agents[owner];
         session.local.turn = None;
         session.local.trim_loaded_files();

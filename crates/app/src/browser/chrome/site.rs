@@ -455,36 +455,6 @@ impl BrowserApp {
             cx.notify();
         }
     }
-    fn agent_permission(&self, tab: &TabState) -> &'static str {
-        if tab.is_inprivate {
-            return "Unavailable in InPrivate";
-        }
-        let scope = self.tab_site_scope(tab);
-        let settings = &self.settings;
-        if [&scope, &tab.origin]
-            .iter()
-            .any(|key| settings.denied_origins.contains(*key))
-        {
-            return "Blocked for this site";
-        }
-        if tab.needs_site_access() {
-            return "Enable site tools on the page";
-        }
-        if tab.tools.is_empty() {
-            return "No tools reported";
-        }
-        if [&scope, &tab.origin]
-            .iter()
-            .any(|key| settings.approved_origins.contains(*key))
-        {
-            return "Saved approval for this site";
-        }
-        if settings.auto_approve_readonly {
-            "Read-only tools can run automatically"
-        } else {
-            "Ask before running tools"
-        }
-    }
     pub(super) fn render_site(&self, panel: &SitePanel, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let page = self.presentation();
@@ -755,18 +725,15 @@ impl BrowserApp {
                                                 .xsmall()
                                                 .ghost()
                                                 .icon(IconName::Settings)
-                                                .tooltip("WebMCP settings")
+                                                .tooltip("Manage agent permissions")
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.dismiss_panel(window, cx);
-                                                    this.open_settings_section(
-                                                        SettingsSection::WebMcp,
-                                                        cx,
-                                                    );
+                                                    this.open_permission_manager(window, cx);
                                                 })),
                                         ),
                                 ),
                         )
-                        .child(div().text_color(muted).child(self.agent_permission(tab))),
+                        .child(div().text_color(muted).child(format!("{} · {}", self.permission_policy(Some(tab.id)).mode.label(), self.app_status(tab)))),
                 )
             });
         body.focus_trap("site-info-body", &panel.focus)

@@ -1,0 +1,1127 @@
+//! Permissions live inside the agent dock. No native WebView overlay, and no
+//! second set of controls that can enable a tool or grant a folder.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Access,
+    Rules,
+    Activity,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Application,
+    Agent,
+    Blocked,
+}
+
+pub(in crate::browser) struct Panel {
+    owner: TabId,
+    conversation: Uuid,
+    section: Section,
+    filter: Filter,
+    close: FocusHandle,
+}
+
+impl BrowserApp {
+    pub(in crate::browser) fn permission_manager_open(&self) -> bool {
+        self.centre.manager.as_ref().is_some_and(|p| {
+            p.owner == self.active_tab_id
+                && self
+                    .agents
+                    .sessions
+                    .get(&p.owner)
+                    .is_some_and(|s| s.consent.id == p.conversation)
+        })
+    }
+
+    pub(in crate::browser) fn open_permission_manager(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_agent_panel();
+        let owner = self.active_tab_id;
+        self.agents[owner].local.view = local::View::Composer;
+        let close = cx.focus_handle();
+        close.focus(win, cx);
+        self.centre.manager = Some(Panel {
+            owner,
+            conversation: self.caller(owner).conversation,
+            section: Section::Access,
+            filter: Filter::All,
+            close,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn close_permission_manager(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.centre.manager = None;
+        if let Some(trigger) = &self.centre.trigger {
+            trigger.focus(win, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_chat_mode(&mut self, who: Caller, mode: Option<Mode>, cx: &mut Context<Self>) {
+        if self.active_tab_id != who.owner || self.caller(who.owner) != who {
+            return;
+        }
+        self.agents[who.owner].consent.mode = mode;
+        cx.notify();
+    }
+
+    fn trust_current(
+        &mut self,
+        who: Caller,
+        epoch: Uuid,
+        lifetime: Lifetime,
+        access: Access,
+        tool: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tab_id != who.owner || self.caller(who.owner) != who {
+            return;
+        }
+        let Some(tab) = self
+            .active_tab()
+            .filter(|t| t.binding_epoch == epoch && t.agent_visible() && !t.loading)
+        else {
+            self.set_status_toast("This page changed. Review the current tools.", true, cx);
+            return;
+        };
+        let site = tab.permission_site();
+        let Some(scope) = site.key() else { return };
+        let mut r = Request::new(Some(who), Area::Website, Effect::Read);
+        r.site = Some(site);
+        r.registration = tool.and_then(|name| tab.tools.iter().find(|t| t.name == name));
+        if self.permission_policy(Some(who.owner)).decide(r).blocked() && access != Access::Block {
+            self.set_status_toast("Remove the matching block first.", true, cx);
+            return;
+        }
+        let Some(rule) = Rule::capture(who.actor, site, &scope, access, tool, &tab.tools) else {
+            return;
+        };
+        self.store_rule(rule, who, lifetime);
+        if access == Access::Trust {
+            self.set_chat_mode(who, Some(Mode::Trusted), cx);
+        }
+        self.invalidate_reviews();
+        self.set_status_toast(
+            format!("{} · {} · {}", access.label(), lifetime.label(), scope),
+            false,
+            cx,
+        );
+    }
+
+    pub(in crate::browser) fn app_status(&self, tab: &TabState) -> String {
+        if tab.is_inprivate {
+            return "Unavailable in InPrivate".into();
+        }
+        let owner = self.active_tab_id;
+        let who = self.caller(owner);
+        let policy = self.permission_policy(Some(owner));
+        let site = tab.permission_site();
+        let mut req = Request::new(Some(who), Area::Website, Effect::Read);
+        req.site = Some(site);
+        if policy.decide(req).blocked() {
+            return "Blocked for this application".into();
+        }
+        if tab.needs_site_access() {
+            return "Enable site tools on the page".into();
+        }
+        if tab.tools.is_empty() {
+            return "No tools reported".into();
+        }
+        if !self
+            .agent()
+            .local
+            .groups(&self.settings, who.actor.kind)
+            .websites
+        {
+            return "Website tools are off".into();
+        }
+        if self.agent().local.sensitive {
+            return "Check outgoing data on every call".into();
+        }
+        if policy.mode == Mode::Ask {
+            return "Ask before every operation".into();
+        }
+        if site.key().is_none() {
+            return "Review every call until the site is verified".into();
+        }
+        let mut reads = 0;
+        let mut edits = 0;
+        let mut blocked = 0;
+        for t in &tab.tools {
+            req.registration = Some(t);
+            req.effect = if t.is_read_only() {
+                Effect::Read
+            } else {
+                Effect::Edit
+            };
+            let decision = policy.decide(req);
+            if decision.blocked() {
+                blocked += 1;
+            } else if decision.automatic()
+                && !t.source.is_custom()
+                && t.annotations.destructive_hint != Some(true)
+            {
+                if t.is_read_only() {
+                    reads += 1;
+                } else {
+                    edits += 1;
+                }
+            }
+        }
+        let normal = match (reads > 0, edits > 0) {
+            (true, true) => "Ordinary reads and permitted edits",
+            (true, false) => "Ordinary reads only",
+            (false, true) => "Permitted edits only",
+            (false, false) => "Review each call",
+        };
+        if blocked > 0 {
+            format!("{normal} · {blocked} blocked")
+        } else {
+            normal.into()
+        }
+    }
+
+    pub(in crate::browser) fn permission_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity().clone();
+        let who = self.caller(self.active_tab_id);
+        let p = self.permission_policy(Some(who.owner));
+        let mode = p.mode;
+        let inherited = self.agent().consent.mode.is_none();
+        let tab = self
+            .active_tab()
+            .filter(|t| t.agent_visible() && !t.loading);
+        let app = tab.and_then(|t| {
+            t.permission_site()
+                .key()
+                .map(|key| (key, t.binding_epoch, self.app_status(t), t.tools.len()))
+        });
+        let trusted = tab.is_some_and(|t| {
+            p.rules(who).any(|(r, _)| {
+                r.access == Access::Trust
+                    && r.targets(who.actor, t.permission_site(), None)
+                    && t.tools.iter().any(|d| r.covers(d))
+            })
+        });
+        let label = mode.label();
+        let tooltip = app.as_ref().map_or_else(
+            || format!("Agent permissions · {label}"),
+            |(key, _, status, _)| format!("Agent permissions · {label}\n{key}\n{status}"),
+        );
+        Button::new("composer-permissions")
+            .xsmall()
+            .ghost()
+            .dropdown_caret(true)
+            .when_some(self.centre.trigger.as_ref(), |b, f| b.track_focus(f))
+            .icon(if trusted && mode == Mode::Trusted {
+                IconName::CircleCheck
+            } else {
+                IconName::Shield
+            })
+            .accessibility_label(format!("Agent permissions, {label}"))
+            .label(label)
+            .tooltip(tooltip)
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let mut m = menu
+                    .min_w(px(258.))
+                    .max_w(px(316.))
+                    .label("Agent permissions · This chat");
+                for v in Mode::ALL {
+                    let e = entity.clone();
+                    let text = match v {
+                        Mode::Balanced => "Balanced  ·  Recommended",
+                        Mode::Custom => "Custom…",
+                        _ => v.label(),
+                    };
+                    m = m.item(PopupMenuItem::new(text).checked(v == mode).on_click(
+                        move |_, win, cx| {
+                            e.update(cx, |app, cx| {
+                                if app.active_tab_id != who.owner || app.caller(who.owner) != who {
+                                    return;
+                                }
+                                app.set_chat_mode(who, Some(v), cx);
+                                if v == Mode::Custom {
+                                    app.open_permission_manager(win, cx);
+                                }
+                            })
+                        },
+                    ));
+                }
+                if !inherited {
+                    let e = entity.clone();
+                    m = m.item(PopupMenuItem::new("Use default").on_click(move |_, _, cx| {
+                        e.update(cx, |app, cx| app.set_chat_mode(who, None, cx))
+                    }));
+                }
+                if let Some((scope, epoch, status, count)) = &app {
+                    let epoch = *epoch;
+                    let blocked = status.starts_with("Blocked");
+                    m = m
+                        .separator()
+                        .label("Current application")
+                        .label(scope.clone())
+                        .label(status.clone());
+                    if *count > 0 && !blocked {
+                        if mode != Mode::Trusted {
+                            m = m.label("Trust sets this chat to Trusted");
+                        }
+                        for (label, life) in [
+                            ("Trust for browser session", Lifetime::Session),
+                            ("Always trust this app", Lifetime::Profile),
+                        ] {
+                            let e = entity.clone();
+                            m = m.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                e.update(cx, |app, cx| {
+                                    app.trust_current(who, epoch, life, Access::Trust, None, cx);
+                                })
+                            }));
+                        }
+                    }
+                }
+                let e = entity.clone();
+                m.separator().item(
+                    PopupMenuItem::new("Manage permissions…")
+                        .icon(IconName::Settings)
+                        .on_click(move |_, win, cx| {
+                            e.update(cx, |app, cx| {
+                                if app.active_tab_id == who.owner {
+                                    app.open_permission_manager(win, cx);
+                                }
+                            })
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(in crate::browser) fn permission_manager(&self, cx: &mut Context<Self>) -> AnyElement {
+        let panel = self.centre.manager.as_ref().expect("Permission panel open");
+        let theme = cx.theme().clone();
+        let waiting = self.needs_answer(self.active_tab_id)
+            || self.pending_for(self.active_tab_id).next().is_some();
+        let mut tabs = div().flex().gap_1().items_center();
+        for (i, (section, label)) in [
+            (Section::Access, "Access"),
+            (Section::Rules, "Rules"),
+            (Section::Activity, "Activity"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            tabs = tabs.child(
+                Button::new(("permission-page", i))
+                    .small()
+                    .label(label)
+                    .when(panel.section == section, |b| b.primary())
+                    .when(panel.section != section, |b| b.ghost())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(view) = &mut app.centre.manager {
+                            view.section = section;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let body = match panel.section {
+            Section::Access => self.permission_access(cx),
+            Section::Rules => self.permission_rules(panel.filter, cx),
+            Section::Activity => self.permission_activity(cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::Shield)
+                            .size(px(16.))
+                            .text_color(theme.primary),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_semibold()
+                            .text_sm()
+                            .child("Agent permissions"),
+                    )
+                    .child(
+                        Button::new("close-permissions")
+                            .xsmall()
+                            .ghost()
+                            .track_focus(&panel.close)
+                            .icon(IconName::X)
+                            .accessibility_label("Back to conversation")
+                            .tooltip("Back to conversation (Esc)")
+                            .on_click(
+                                cx.listener(|app, _, win, cx| {
+                                    app.close_permission_manager(win, cx)
+                                }),
+                            ),
+                    ),
+            )
+            .child(tabs)
+            .when(waiting, |d| {
+                d.child(
+                    Button::new("return-to-review")
+                        .small()
+                        .outline()
+                        .label("Review waiting requests")
+                        .on_click(
+                            cx.listener(|app, _, win, cx| app.close_permission_manager(win, cx)),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id(("perm-scroll", panel.section as usize))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+}
+
+impl BrowserApp {
+    fn permission_access(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let owner = self.active_tab_id;
+        let who = self.caller(owner);
+        let kind = who.actor.kind;
+        let p = self.permission_policy(Some(owner));
+        let mode = p.mode;
+        let chat = self.agent().consent.mode;
+        let agent = p.profile.agents.get(&kind).copied();
+        let private = self.active_tab().is_none_or(|t| t.is_inprivate);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .text_xs()
+            .child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child("Tools set access. These rules control what can run within it."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().font_semibold().child(format!(
+                        "{} · {}",
+                        kind.short_label(),
+                        mode.label()
+                    )))
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(mode.description()),
+                    ),
+            );
+        let mut defaults = div().flex().flex_col().gap_1();
+        for (i, (caption, current)) in [
+            ("This conversation".to_string(), chat),
+            (format!("{} default", kind.short_label()), agent),
+            ("Profile default".into(), Some(p.profile.mode)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if private && i > 0 {
+                continue;
+            }
+            let entity = cx.entity().clone();
+            defaults = defaults.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(caption)
+                    .child(
+                        Button::new(("perm-defaults", i))
+                            .small()
+                            .outline()
+                            .label(current.map_or("Inherit", Mode::label))
+                            .dropdown_caret(true)
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                let mut m = menu.min_w(px(170.));
+                                for next in [
+                                    None,
+                                    Some(Mode::Ask),
+                                    Some(Mode::Balanced),
+                                    Some(Mode::Trusted),
+                                    Some(Mode::Custom),
+                                ] {
+                                    if next.is_none() && i == 2 {
+                                        continue;
+                                    }
+                                    let e = entity.clone();
+                                    m = m.item(
+                                        PopupMenuItem::new(next.map_or("Inherit", Mode::label))
+                                            .checked(current == next)
+                                            .on_click(move |_, _, cx| {
+                                                e.update(cx, |app, cx| {
+                                                    if app.active_tab_id != owner
+                                                        || app.caller(owner) != who
+                                                    {
+                                                        return;
+                                                    }
+                                                    match i {
+                                                        0 => app.set_chat_mode(who, next, cx),
+                                                        1 => {
+                                                            if let Some(mode) = next {
+                                                                app.settings
+                                                                    .permissions
+                                                                    .agents
+                                                                    .insert(kind, mode);
+                                                            } else {
+                                                                app.settings
+                                                                    .permissions
+                                                                    .agents
+                                                                    .remove(&kind);
+                                                            }
+                                                        }
+                                                        _ => {
+                                                            if let Some(mode) = next {
+                                                                app.settings.permissions.mode =
+                                                                    mode;
+                                                            }
+                                                        }
+                                                    }
+                                                    if i != 0 {
+                                                        app.save_settings();
+                                                    }
+                                                    cx.notify();
+                                                })
+                                            }),
+                                    );
+                                }
+                                m
+                            }),
+                    ),
+            );
+        }
+        body = body.child(defaults);
+        if mode == Mode::Custom && !private {
+            let custom = &p.profile.custom;
+            let mut rows = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_2()
+                .rounded_md()
+                .bg(theme.muted)
+                .child(div().font_semibold().child("Custom defaults · Profile"))
+                .child("Explicit rules still apply. Required reviews stay on.");
+            for (i, (label, value)) in [
+                ("Browser reads", custom.browser_reads),
+                ("Website reads", custom.site_reads),
+                ("Shared files and documents", custom.local_reads),
+                ("Ordinary edits in trusted apps", custom.trusted_edits),
+                ("Edits in folders allowing changes", custom.workspace_edits),
+                ("Create or update generated files", custom.artifacts),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                rows = rows.child(
+                    Switch::new(("policy-category", i))
+                        .small()
+                        .checked(value)
+                        .label(label)
+                        .on_click(cx.listener(move |app, v, _, cx| {
+                            let c = &mut app.settings.permissions.custom;
+                            match i {
+                                0 => c.browser_reads = *v,
+                                1 => c.site_reads = *v,
+                                2 => c.local_reads = *v,
+                                3 => c.trusted_edits = *v,
+                                4 => c.workspace_edits = *v,
+                                _ => c.artifacts = *v,
+                            }
+                            app.save_settings();
+                            cx.notify();
+                        })),
+                );
+            }
+            body = body.child(rows);
+        }
+        if let Some(tab) = self
+            .active_tab()
+            .filter(|t| t.agent_visible() && !t.loading)
+            && let Some(scope) = tab.permission_site().key()
+        {
+            let epoch = tab.binding_epoch;
+            let status = self.app_status(tab);
+            let block = status.starts_with("Blocked");
+            let mut current = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .child(div().font_semibold().child("Current application"))
+                .child(scope.clone())
+                .child(div().text_color(theme.muted_foreground).child(status));
+            if !block {
+                let mut actions = div().flex().flex_wrap().gap_1();
+                for (i, (title, life, access)) in [
+                    ("Trust session", Lifetime::Session, Access::Trust),
+                    ("Always trust", Lifetime::Profile, Access::Trust),
+                    ("Block app", Lifetime::Profile, Access::Block),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if access == Access::Trust && tab.tools.is_empty() {
+                        continue;
+                    }
+                    actions = actions.child(
+                        Button::new(("app-access", i))
+                            .small()
+                            .outline()
+                            .label(title)
+                            .on_click(cx.listener(move |app, _, win, cx| {
+                                app.trust_current(who, epoch, life, access, None, cx);
+                                app.drive_agents(win, cx);
+                            })),
+                    );
+                }
+                current = current.child(actions);
+                if !tab.tools.is_empty() {
+                    current=current.child(div().text_color(theme.muted_foreground)
+                        .child(format!("Trust sets this chat to Trusted for {}. Only the current {} tools qualify. Destructive and sensitive calls still ask.",kind.short_label(),tab.tools.len())));
+                }
+            }
+            body = body.child(current);
+            if !block && !tab.tools.is_empty() {
+                let mut tools = div().flex().flex_col().gap_1().child(
+                    div()
+                        .font_semibold()
+                        .child("Tool exceptions · Saved for this agent"),
+                );
+                for (i, t) in tab.tools.iter().enumerate() {
+                    let name = t.name.clone();
+                    let read = t.is_read_only();
+                    let available =
+                        !t.source.is_custom() && t.annotations.destructive_hint != Some(true);
+                    let active = p.rules(who).find(|(r, _)| {
+                        r.tool.is_some()
+                            && r.targets(who.actor, tab.permission_site(), Some(&name))
+                            && (r.access == Access::Block || r.covers(t))
+                    });
+                    let entity = cx.entity().clone();
+                    let row = div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().child(name.clone()));
+                    tools = tools.child(if let Some((r, _)) = active {
+                        let id = r.id;
+                        row.child(
+                            Button::new(("unset-tool", i))
+                                .xsmall()
+                                .outline()
+                                .label(format!("{} · Revoke", r.access.label()))
+                                .on_click(
+                                    cx.listener(move |app, _, win, cx| {
+                                        app.revoke_rule(id, win, cx)
+                                    }),
+                                ),
+                        )
+                    } else {
+                        row.child(
+                            Button::new(("set-tool", i))
+                                .xsmall()
+                                .ghost()
+                                .dropdown_caret(true)
+                                .label(if available {
+                                    "Add rule"
+                                } else {
+                                    "Review required"
+                                })
+                                .accessibility_label(format!("Add rule for {name}"))
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                    let mut m = menu.label("Save for this agent");
+                                    for (label, access) in [
+                                        if read {
+                                            ("Allow reads", Access::Reads)
+                                        } else {
+                                            ("Allow ordinary edits", Access::Edits)
+                                        },
+                                        ("Block tool", Access::Block),
+                                    ] {
+                                        if !available && access != Access::Block {
+                                            continue;
+                                        }
+                                        let e = entity.clone();
+                                        let tool = name.clone();
+                                        m = m.item(PopupMenuItem::new(label).on_click(
+                                            move |_, win, cx| {
+                                                e.update(cx, |app, cx| {
+                                                    app.trust_current(
+                                                        who,
+                                                        epoch,
+                                                        Lifetime::Profile,
+                                                        access,
+                                                        Some(&tool),
+                                                        cx,
+                                                    );
+                                                    app.drive_agents(win, cx);
+                                                })
+                                            },
+                                        ));
+                                    }
+                                    m
+                                }),
+                        )
+                    });
+                }
+                body = body.child(tools);
+                if !webview_host::canvas::is_canvas(&tab.url) && !self.is_favorites_tab(tab) {
+                    let allowed = self.settings.permissions.canvas_sites.contains_key(&scope);
+                    body=body.child(div().flex().flex_col().gap_1().border_t_1().border_color(theme.border).pt_2()
+                        .child(div().font_semibold().child("Built-in Canvas"))
+                        .child(div().text_color(theme.muted_foreground).child("Separate website permission for connected views. Each document still needs its own action grant."))
+                        .child(Button::new("canvas-site-access").small().outline()
+                            .label(if allowed {"Revoke Canvas site approval"}else{"Allow connected Canvas edits here"})
+                            .on_click(cx.listener(move|app,_,_,cx|{
+                                let Some(t)=app.active_tab().filter(|t| t.id==owner && t.binding_epoch==epoch && t.agent_visible()&&!t.loading
+                                    && t.permission_site().key().as_ref()==Some(&scope)) else {return;};
+                                if allowed {app.settings.permissions.canvas_sites.remove(&scope);}
+                                else {
+                                    let definitions=t.tools.iter().filter(|d|!d.source.is_custom()&&!d.is_read_only())
+                                        .map(|t|(t.name.clone(),crate::permissions::signature(t))).collect();
+                                    app.settings.permissions.canvas_sites.insert(scope.clone(),definitions);
+                                }
+                                app.save_settings();
+                                cx.notify();
+                            }))));
+                }
+            }
+        }
+        if !private {
+            body = body.child(
+                Button::new("manage-agent-workspaces")
+                    .small()
+                    .outline()
+                    .icon(IconName::FolderOpen)
+                    .label(format!(
+                        "Workspace access · {} folder(s)",
+                        self.agent().local.folders.len()
+                    ))
+                    .on_click(cx.listener(|app, _, win, cx| {
+                        app.close_permission_manager(win, cx);
+                        if app.agent().local.folders.is_empty() {
+                            app.local_action(local::LocalAction::Tools, win, cx);
+                        } else {
+                            app.toggle_local_view(local::View::Workspace, cx);
+                        }
+                    })),
+            );
+        }
+        body.pb_3().into_any_element()
+    }
+
+    fn revoke_rule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let rule = self
+            .settings
+            .permissions
+            .rules
+            .iter()
+            .chain(self.centre.leases.iter().map(|l| &l.rule))
+            .find(|r| r.id == id)
+            .cloned();
+        let Some(rule) = rule else {
+            return;
+        };
+        self.centre.leases.retain(|l| l.rule.id != id);
+        self.settings.permissions.rules.retain(|r| r.id != id);
+        self.save_settings();
+        if rule.access != Access::Block {
+            let tabs: HashSet<_> = self
+                .tabs
+                .iter()
+                .filter(|t| t.permission_site().includes(&rule.scope))
+                .map(|t| t.id)
+                .collect();
+            for req in self.pending_approvals.extract_if(.., |req| {
+                tabs.contains(&req.tab_id)
+                    && req.review.caller.is_some_and(|c| c.actor == rule.actor)
+                    && rule.tool.as_ref().is_none_or(|n| n == &req.tool_name)
+            }) {
+                req.action.reject("Application permission revoked.".into());
+            }
+        }
+        self.drive_agents(window, cx);
+        self.set_status_toast(
+            "Rule removed. Other permissions and mode defaults still apply.",
+            false,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn permission_activity(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let log = &self.agent().consent.log;
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .font_semibold()
+                    .child("Latest task · This conversation"),
+            )
+            .child(
+                div()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .rounded_md()
+                    .bg(theme.muted)
+                    .child(format!(
+                        "{} tool calls  ·  {} automatic",
+                        log.calls, log.automatic
+                    ))
+                    .child(format!(
+                        "{} provider requests  ·  {} forwarded",
+                        log.providers, log.handoffs
+                    ))
+                    .child(format!(
+                        "{} review cards  ·  {} blocked",
+                        log.cards, log.blocked
+                    )),
+            );
+        if log.recent.is_empty() {
+            rows = rows.child("No permission decisions in this conversation yet.");
+        }
+        for (label, decision) in &log.recent {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .font_medium()
+                            .child(format!("{label}  ·  {}", decision.label())),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(decision.reason()),
+                    ),
+            );
+        }
+        rows.child(
+            div()
+                .text_color(theme.muted_foreground)
+                .child("Last 20 decisions, newest first. Activity stays in this window."),
+        )
+        .into_any_element()
+    }
+}
+
+impl BrowserApp {
+    fn permission_rules(&self, filter: Filter, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let who = self.caller(self.active_tab_id);
+        let tab = self.active_tab().filter(|t| t.agent_visible());
+        let mut filters = div().flex().flex_wrap().gap_1();
+        for (i, (kind, label)) in [
+            (Filter::All, "All"),
+            (Filter::Application, "This app"),
+            (Filter::Agent, "This agent"),
+            (Filter::Blocked, "Blocked"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            filters = filters.child(
+                Button::new(("permission-filter", i))
+                    .xsmall()
+                    .label(label)
+                    .when(kind == filter, |b| b.outline())
+                    .when(kind != filter, |b| b.ghost())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(view) = &mut app.centre.manager {
+                            view.filter = kind;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut rows = div().flex().flex_col().gap_2().text_xs().child(filters);
+        let mut n = 0usize;
+        let leases = self
+            .centre
+            .leases
+            .iter()
+            .filter(|l| l.lifetime == Lifetime::Session || l.applies(who))
+            .map(|l| (&l.rule, l.lifetime));
+        let profile = &self.settings.permissions;
+        for (rule, life) in leases.chain(profile.rules.iter().map(|r| (r, Lifetime::Profile))) {
+            let on_site = tab.is_some_and(|t| t.permission_site().includes(&rule.scope));
+            if (filter == Filter::Application && !on_site)
+                || (filter == Filter::Agent && rule.actor != who.actor)
+                || (filter == Filter::Blocked && rule.access != Access::Block)
+            {
+                continue;
+            }
+            let id = rule.id;
+            let name = if let Some(name) = &rule.tool {
+                name.clone()
+            } else if rule.access == Access::Block {
+                "All application tools".into()
+            } else {
+                format!("{} registered tools", rule.definitions.len())
+            };
+            let changed = on_site
+                && rule.access != Access::Block
+                && tab.is_some_and(|t| {
+                    t.tools
+                        .iter()
+                        .filter(|d| rule.tool.as_ref().is_none_or(|name| name == &d.name))
+                        .any(|d| !rule.covers(d))
+                });
+            rows = rows.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .p_3()
+                    .gap_1()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(div().font_semibold().child(format!(
+                        "{} · {} · {}",
+                        rule.actor.kind.short_label(),
+                        rule.access.label(),
+                        life.label()
+                    )))
+                    .child(rule.scope.clone())
+                    .child(div().text_color(theme.muted_foreground).child(name))
+                    .when(changed, |r| {
+                        r.child("New or changed tools need a fresh grant.")
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .when(rule.access == Access::Trust, |r| {
+                                r.child(
+                                    Button::new(("narrow-rule", n))
+                                        .small()
+                                        .outline()
+                                        .label("Reads only")
+                                        .on_click(cx.listener(move |app, _, win, cx| {
+                                            for rule in app
+                                                .settings
+                                                .permissions
+                                                .rules
+                                                .iter_mut()
+                                                .chain(
+                                                    app.centre
+                                                        .leases
+                                                        .iter_mut()
+                                                        .map(|l| &mut l.rule),
+                                                )
+                                                .filter(|r| r.id == id)
+                                            {
+                                                rule.access = Access::Reads;
+                                            }
+                                            app.save_settings();
+                                            app.invalidate_reviews();
+                                            app.drive_agents(win, cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new(("revoke-rule", n))
+                                    .small()
+                                    .outline()
+                                    .label(if rule.access == Access::Block {
+                                        "Unblock"
+                                    } else {
+                                        "Revoke"
+                                    })
+                                    .on_click(cx.listener(move |app, _, win, cx| {
+                                        app.revoke_rule(id, win, cx)
+                                    })),
+                            ),
+                    ),
+            );
+            n += 1;
+        }
+        if matches!(filter, Filter::All | Filter::Application) {
+            for scope in profile.canvas_sites.keys() {
+                if filter == Filter::Application
+                    && !tab.is_some_and(|t| t.permission_site().includes(scope))
+                {
+                    continue;
+                }
+                let key = scope.clone();
+                rows = rows.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .p_3()
+                        .gap_1()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .font_semibold()
+                                .child("Connected Canvas views · Saved"),
+                        )
+                        .child(scope.clone())
+                        .child(
+                            Button::new(("revoke-canvas", n))
+                                .small()
+                                .outline()
+                                .label("Revoke")
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.settings.permissions.canvas_sites.remove(&key);
+                                    app.save_settings();
+                                    cx.notify();
+                                })),
+                        ),
+                );
+                n += 1;
+            }
+        }
+        if filter != Filter::Agent {
+            for (set, denied) in [
+                (&self.settings.denied_origins, true),
+                (&self.settings.approved_origins, false),
+            ] {
+                for key in set {
+                    let matches = tab.is_some_and(|t| t.permission_site().blocked_by(key));
+                    if (filter == Filter::Blocked && !denied)
+                        || (filter == Filter::Application && !matches)
+                    {
+                        continue;
+                    }
+                    let remove = key.clone();
+                    let legacy = key.clone();
+                    let narrow = tab
+                        .filter(|t| {
+                            !denied
+                                && matches
+                                && t.permission_site().key().is_some()
+                                && !t.tools.is_empty()
+                        })
+                        .map(|t| t.binding_epoch);
+                    rows = rows.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p_3()
+                            .gap_1()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(div().font_semibold().child(if denied {
+                                "Profile block · All agents"
+                            } else {
+                                "Earlier approval · Inactive"
+                            }))
+                            .child(key.clone())
+                            .when(!denied, |r| {
+                                r.child("Previous origin grants no longer allow changes.")
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .when_some(narrow, |r, epoch| {
+                                        r.child(
+                                            Button::new(("narrow-legacy", n))
+                                                .small()
+                                                .outline()
+                                                .label("Only this app · Reads")
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let before =
+                                                        app.settings.permissions.rules.clone();
+                                                    app.trust_current(
+                                                        who,
+                                                        epoch,
+                                                        Lifetime::Profile,
+                                                        Access::Reads,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                    if app.settings.permissions.rules != before {
+                                                        app.settings
+                                                            .approved_origins
+                                                            .remove(&legacy);
+                                                        app.save_settings();
+                                                    }
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(("remove-origin", n))
+                                            .small()
+                                            .outline()
+                                            .label(if denied { "Unblock" } else { "Remove" })
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if denied {
+                                                    app.settings.denied_origins.remove(&remove);
+                                                } else {
+                                                    app.settings.approved_origins.remove(&remove);
+                                                }
+                                                app.save_settings();
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    );
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 {
+            rows = rows.child(
+                div()
+                    .py_2()
+                    .text_color(theme.muted_foreground)
+                    .child("No matching rules."),
+            );
+        }
+        rows.child(div().text_color(theme.muted_foreground).child("Session rules end when Ternlet exits. Task and conversation rules appear only in their chat.")).into_any_element()
+    }
+}

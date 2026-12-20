@@ -112,27 +112,26 @@ impl BrowserApp {
     fn apply_answers(&mut self, owner: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.agents[owner];
         for p in s.permissions.extract_if(.., |p| p.answer.is_some()) {
-            let _ = p.reply.send(p.answer == Some(true));
+            if let Some(answer) = p.answer { p.reply.send(answer); }
         }
         let requests: Vec<_> = self
             .pending_approvals
             .iter()
             .filter_map(|r| {
-                let (approve, remember) = r.decision?;
+                let choice = r.decision?;
                 (self.agents.owner(r.turn?) == Some(owner))
-                    .then(|| (r.call_id.clone(), approve, remember))
+                    .then(|| (r.call_id.clone(), choice))
             })
             .collect();
-        for (key, approve, remember) in requests {
-            self.apply_approval(&key, approve, remember, window, cx);
+        for (key, choice) in requests {
+            self.apply_approval(&key, choice, window, cx);
         }
     }
 
     pub(super) fn resolve_approval(
         &mut self,
         key: &str,
-        approve: bool,
-        remember: bool,
+        choice: Choice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -147,12 +146,12 @@ impl BrowserApp {
             if self.agents.owner(stamp) != Some(self.active_tab_id) {
                 return;
             }
-            request.decision = Some((approve, remember));
+            request.decision = Some(choice);
         } else if request.tab_id == self.active_tab_id
             || (request.tab_id == TabId(0)
                 && tab_is_inprivate(&self.tabs, self.active_tab_id) == Some(false))
         {
-            self.apply_approval(key, approve, remember, window, cx);
+            self.apply_approval(key, choice, window, cx);
         }
         self.drive_agents(window, cx);
         self.sync_taskbar_attention(false);
@@ -162,7 +161,7 @@ impl BrowserApp {
     pub(super) fn answer_agent_permission(
         &mut self,
         key: Uuid,
-        allow: bool,
+        answer: sessions::Answer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -171,7 +170,7 @@ impl BrowserApp {
             .iter_mut()
             .find(|p| p.id == key && p.answer.is_none())
         {
-            request.answer = Some(allow);
+            request.answer = Some(answer);
             self.drive_agents(window, cx);
             self.sync_taskbar_attention(false);
             cx.notify();

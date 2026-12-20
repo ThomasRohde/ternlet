@@ -554,13 +554,17 @@ impl BrowserApp {
             })
     }
 
+    pub(in crate::browser) fn canvas_site_call(&self, id: &str) -> bool {
+        self.canvas.pending.values().any(|call|call.call_id==id)
+    }
+
     fn website_allowed(&self, tab: &TabState, reg: &webmcp_protocol::ToolDescriptor) -> bool {
+        use crate::permissions::{Area, Effect};
+        let effect=if reg.is_read_only() {Effect::Read} else {Effect::Edit};
         storage::split_scope_key(&reg.origin).0 == tab.origin
-            && !self.settings.denied_origins.contains(&reg.origin)
-            && !self.settings.denied_origins.contains(&tab.origin)
-            && ((reg.is_read_only() && self.settings.auto_approve_readonly)
-                || self.settings.approved_origins.contains(&reg.origin)
-                || self.settings.approved_origins.contains(&tab.origin))
+            && tab.permission_site().key().is_some()
+            && !reg.source.is_custom() && !reg.auto_submit && reg.annotations.destructive_hint != Some(true)
+            && self.review(None,tab.id,Area::Canvas,effect,Some(reg)).decision.automatic()
     }
 
     fn call_website(
@@ -608,6 +612,10 @@ impl BrowserApp {
         }
         let arguments = args["params"].clone();
         check_params(&spec["params"], &arguments)?;
+        let effect=crate::permissions::classify(&reg, &arguments);
+        if !self.review(None,target,crate::permissions::Area::Canvas,effect,Some(&reg)).decision.automatic() {
+            return Err("This operation needs manual review on the website.".into());
+        }
         let (response_tx, rx) = tokio::sync::oneshot::channel();
         let call_id = Uuid::new_v4().to_string();
         self.canvas.pending.insert(

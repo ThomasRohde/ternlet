@@ -1,0 +1,525 @@
+//! Shared, non-markdown presentation for the two scheduler queues. Labels
+//! supplied by pages and providers are never interpreted as trusted UI.
+use super::*;
+use sessions::{Answer, Reply};
+
+#[derive(Clone)]
+enum Key {
+    Browser(String),
+    Agent(Uuid),
+}
+
+impl Key {
+    fn id(&self) -> String {
+        match self {
+            Self::Browser(id) => id.clone(),
+            Self::Agent(id) => id.to_string(),
+        }
+    }
+    fn answer(
+        &self,
+        app: &mut BrowserApp,
+        allow: bool,
+        window: &mut Window,
+        cx: &mut Context<BrowserApp>,
+    ) {
+        app.centre.expanded.remove(&self.id());
+        match self {
+            Self::Browser(id) => app.resolve_approval(
+                id,
+                if allow { Choice::Once } else { Choice::Deny },
+                window,
+                cx,
+            ),
+            Self::Agent(id) => app.answer_agent_permission(
+                *id,
+                if allow { Answer::Once } else { Answer::Deny },
+                window,
+                cx,
+            ),
+        }
+    }
+}
+
+struct Card {
+    key: Key,
+    by: String,
+    target: String,
+    title: String,
+    why: String,
+    details: String,
+    disclosure: &'static str,
+    show: bool,
+    diff: bool,
+    warning: bool,
+    once: bool,
+    choices: Vec<(&'static str, Choice)>,
+    provider: Vec<(String, agent_host::PermissionReply)>,
+    more: &'static str,
+}
+
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{200e}'|'\u{200f}')
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Only count explicit operations. Do not copy a provider's or site's
+/// promise about safety, reversibility or the result into the heading.
+fn action_summary(args: &serde_json::Value) -> Option<String> {
+    let changes = args["commands"].as_array()?;
+    if changes.is_empty() {
+        return None;
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for change in changes {
+        let op = change["op"].as_str()?;
+        if op.len() > 22 || !op.chars().all(|c| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        *counts.entry(op).or_insert(0usize) += 1;
+    }
+    if counts.len() > 4 {
+        return Some(format!("{} commands", changes.len()));
+    }
+    Some(
+        counts
+            .iter()
+            .map(|(op, n)| format!("{n} × {op}"))
+            .collect::<Vec<_>>()
+            .join("  ·  "),
+    )
+}
+
+fn technical(req: &PendingApproval) -> String {
+    match &req.action {
+        PendingApprovalAction::SaveCustomTools {
+            tools, replace_all, ..
+        } => {
+            let mut rows = vec![format!(
+                "Scope  {}\nReplace all  {}",
+                req.origin, replace_all
+            )];
+            for t in tools {
+                rows.push(format!(
+                    "{}\n{}\n\n{}",
+                    plain(&t.name),
+                    t.description,
+                    t.code
+                ));
+                rows.push(format!("Input schema\n{:#}", t.input_schema));
+            }
+            rows.join("\n\n")
+        }
+        PendingApprovalAction::SkillUpdate {
+            title,
+            rationale,
+            rule_markdown,
+            ..
+        } => format!(
+            "{}\n{}\n{}\n\n{}",
+            req.origin, title, rationale, rule_markdown
+        ),
+        PendingApprovalAction::WebMcp { registration, .. } => format!(
+            "{}  ·  {}\nArguments\n{:#}\n\nWebsite description\n{}",
+            plain(&registration.name),
+            registration.source.badge_label(),
+            req.arguments,
+            plain(&registration.description)
+        ),
+        _ => format!("{:#}", req.arguments),
+    }
+}
+
+impl BrowserApp {
+    fn agent_card(&self, p: &sessions::Permission) -> Card {
+        let (headline, body) = p.title.split_once('\n').unwrap_or((&p.title, ""));
+        let mut card = Card {
+            key: Key::Agent(p.id),
+            by: self.agent().kind.short_label().into(),
+            target: String::new(),
+            title: plain(headline),
+            why: p.decision.reason().to_string(),
+            details: body.trim().to_owned(),
+            disclosure: "Technical details",
+            show: false,
+            diff: false,
+            warning: matches!(p.decision, Decision::Confirm(_)),
+            once: true,
+            choices: Vec::new(),
+            provider: Vec::new(),
+            more: "Provider options",
+        };
+        match &p.reply {
+            Reply::Provider { request, .. } => {
+                card.target = "Provider request".into();
+                card.why = "Controlled by the provider. Ternlet cannot verify the target.".into();
+                card.details = request.details();
+                card.show = true;
+                card.once = request.can_allow_once();
+                card.provider = request.choices();
+            }
+            Reply::Local(_) => {
+                match p.area {
+                    Area::Clipboard => {
+                        card.target = "Clipboard".into();
+                        card.title = "Read clipboard text once?".into();
+                        card.why="Sends the current text to the provider. Images and files stay private.".into();
+                    }
+                    Area::Document => {
+                        card.target = "Shared document".into();
+                        card.show = true;
+                        card.disclosure = "Document and arguments";
+                    }
+                    _ => {
+                        card.target = if p.area == Area::Artifact {
+                            "Generated files"
+                        } else {
+                            "Workspace"
+                        }
+                        .into();
+                        card.show = true;
+                        card.diff = body.contains("\n\n");
+                        if card.diff {
+                            card.disclosure = "Path and changes";
+                        }
+                    }
+                }
+            }
+        }
+        card
+    }
+
+    fn page_card(&self, req: &PendingApproval) -> Card {
+        let review = req.review;
+        let tab = self.tabs.iter().find(|t| t.id == req.tab_id);
+        let scope = tab.and_then(|t| t.permission_site().key());
+        let target = if let Some(tab) = tab {
+            let label = scope
+                .clone()
+                .or_else(|| origin_scope(&tab.url))
+                .unwrap_or_else(|| req.origin.clone());
+            format!("{} · Tab {}", label, tab.id.0)
+        } else if review.area == Area::Privileged {
+            "Global instructions".into()
+        } else {
+            "Shared tabs".into()
+        };
+        let requester = review
+            .caller
+            .map_or("External MCP", |who| who.actor.kind.short_label());
+        let by = match tab {
+            Some(t) if !t.title.trim().is_empty() => {
+                format!("{}  ·  {}", requester, truncate_str(&plain(&t.title), 45))
+            }
+            _ => requester.to_owned(),
+        };
+        let read = review.effect == Effect::Read;
+        let disclosure =
+            review.sensitive && matches!(review.area, Area::Website | Area::Navigation);
+        let privileged = review.area == Area::Privileged;
+        let mut why = match (review.area, review.effect) {
+            (Area::Website, Effect::Read) => "Read-only according to the website".to_owned(),
+            (Area::Website, Effect::Edit) => action_summary(&req.arguments).map_or_else(
+                || "Changes the application".into(),
+                |ops| format!("Change  ·  {ops}"),
+            ),
+            (Area::Browser, Effect::Read) => "Reads browser information".to_owned(),
+            _ => review.decision.reason().into(),
+        };
+        if let Some(changes) = &req.favorites_preview {
+            why = changes.clone();
+        }
+        if disclosure {
+            why = "Check the exact data below. This conversation has handled local information."
+                .into();
+        }
+        let title = match &req.action {
+            PendingApprovalAction::Browser(cmd) if matches!(**cmd, McpCommand::Navigate { .. }) => {
+                let dest = origin_scope(req.arguments["destination"].as_str().unwrap_or_default())
+                    .unwrap_or_default();
+                format!("Navigate to {dest}?")
+            }
+            PendingApprovalAction::WebMcp { .. } if disclosure => {
+                format!("Send arguments to {}?", plain(&req.tool_name))
+            }
+            PendingApprovalAction::WebMcp { .. } if read => {
+                format!("Read with {}", plain(&req.tool_name))
+            }
+            PendingApprovalAction::WebMcp { .. } if review.effect == Effect::Edit => {
+                format!("Apply changes with {}", plain(&req.tool_name))
+            }
+            PendingApprovalAction::WebMcp { .. } => format!("Run {}", plain(&req.tool_name)),
+            PendingApprovalAction::SaveCustomTools {
+                replace_all: true, ..
+            } => format!("{} and replace the existing set?", plain(&req.tool_name)),
+            PendingApprovalAction::SkillUpdate {
+                scope: SkillScope::Global,
+                ..
+            } => "Update the global skill?".to_owned(),
+            PendingApprovalAction::SkillUpdate { .. } => {
+                "Update this application's skill?".to_owned()
+            }
+            _ => format!("{}?", plain(&req.tool_name)),
+        };
+        let mut choices = Vec::new();
+        let reusable = review.reusable()
+            && self.permission_policy(review.caller.map(|c| c.owner)).mode != Mode::Ask;
+        if review.caller.is_some() && scope.is_some() && review.area == Area::Website {
+            let access = if read { Access::Reads } else { Access::Edits };
+            if reusable {
+                choices.push((
+                    "This tool · This task",
+                    Choice::Remember {
+                        access,
+                        lifetime: Lifetime::Task,
+                        one_tool: true,
+                    },
+                ));
+                choices.push((
+                    "This tool · Conversation",
+                    Choice::Remember {
+                        access,
+                        lifetime: Lifetime::Conversation,
+                        one_tool: true,
+                    },
+                ));
+                choices.push((
+                    "This tool · Always",
+                    Choice::Remember {
+                        access,
+                        lifetime: Lifetime::Profile,
+                        one_tool: true,
+                    },
+                ));
+                choices.push((
+                    if read {
+                        "App reads · Session"
+                    } else {
+                        "App edits · Session"
+                    },
+                    Choice::Remember {
+                        access,
+                        lifetime: Lifetime::Session,
+                        one_tool: false,
+                    },
+                ));
+                choices.push((
+                    if read {
+                        "App reads · Always"
+                    } else {
+                        "App edits · Always"
+                    },
+                    Choice::Remember {
+                        access,
+                        lifetime: Lifetime::Profile,
+                        one_tool: false,
+                    },
+                ));
+            }
+            choices.push((
+                "Block tool",
+                Choice::Remember {
+                    access: Access::Block,
+                    lifetime: Lifetime::Profile,
+                    one_tool: true,
+                },
+            ));
+            choices.push((
+                "Block application",
+                Choice::Remember {
+                    access: Access::Block,
+                    lifetime: Lifetime::Profile,
+                    one_tool: false,
+                },
+            ));
+        }
+        Card {
+            key: Key::Browser(req.call_id.clone()),
+            by,
+            target,
+            title,
+            why,
+            details: technical(req),
+            disclosure: if privileged {
+                "Review proposal"
+            } else if disclosure {
+                "Data to send"
+            } else if read {
+                "Technical details"
+            } else {
+                "Review changes"
+            },
+            show: disclosure
+                || privileged
+                || review.area == Area::Navigation
+                || matches!(review.decision, Decision::Confirm(_)),
+            warning: matches!(review.decision, Decision::Confirm(_)),
+            diff: false,
+            once: true,
+            choices,
+            provider: Vec::new(),
+            more: if !reusable {
+                "Block"
+            } else if read {
+                "Allow reads"
+            } else {
+                "Allow edits"
+            },
+        }
+    }
+
+    pub(in crate::browser) fn approval_cards(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let owner = self.active_tab_id;
+        let cards = self
+            .agent()
+            .permissions
+            .iter()
+            .filter(|p| p.answer.is_none() && !p.reply.is_closed())
+            .map(|p| self.agent_card(p))
+            .chain(self.pending_for(owner).map(|p| self.page_card(p)))
+            .collect::<Vec<_>>();
+        if cards.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id(("pending-approvals-scroll", owner.0))
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_2()
+                .px_3()
+                .pt_2()
+                .max_h(relative(0.48))
+                .overflow_y_scroll()
+                .children(cards.into_iter().map(|card| self.approval_card(card, cx)))
+                .into_any_element(),
+        )
+    }
+
+    fn approval_card(&self, card: Card, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let id = card.key.id();
+        let open = self.centre.expanded.contains(&id) != card.show;
+        let deny = card.key.clone();
+        let allow = card.key.clone();
+        let more = !card.choices.is_empty() || !card.provider.is_empty();
+        let accent = if card.warning {
+            theme.warning
+        } else {
+            theme.primary
+        };
+        let key = card.key;
+        let diff = card.diff;
+        let handle = cx.entity().clone();
+        let show_details = !card.details.is_empty();
+        let mut actions = div().flex().flex_wrap().gap_2().items_center().child(
+            Button::new(SharedString::from(format!("deny-{id}")))
+                .small()
+                .outline()
+                .accessibility_label(format!("Deny {}", card.title))
+                .label("Deny")
+                .on_click(cx.listener(move |app, _, win, cx| deny.answer(app, false, win, cx))),
+        );
+        if card.once {
+            actions = actions.child(
+                Button::new(SharedString::from(format!("allow-{id}")))
+                    .small()
+                    .primary()
+                    .label("Allow once")
+                    .accessibility_label(format!("Allow once · {}", card.title))
+                    .on_click(cx.listener(move |app, _, win, cx| allow.answer(app, true, win, cx))),
+            );
+        }
+        if more {
+            actions = actions.child(
+                Button::new(SharedString::from(format!("perms-{id}")))
+                    .small()
+                    .ghost()
+                    .label(card.more)
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let mut m = menu.min_w(px(210.)).label(if card.provider.is_empty() {
+                            "For this agent"
+                        } else {
+                            "Provider permissions"
+                        });
+                        if let Key::Browser(id) = &key {
+                            for &(label, choice) in &card.choices {
+                                if label == "Block tool" {
+                                    m = m.separator().label("Saved blocks");
+                                }
+                                let entity = handle.clone();
+                                let cid = id.clone();
+                                m = m.item(PopupMenuItem::new(label).on_click(
+                                    move |_, win, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.centre.expanded.remove(&cid);
+                                            app.resolve_approval(&cid, choice, win, cx);
+                                        })
+                                    },
+                                ));
+                            }
+                        }
+                        if let Key::Agent(id) = key {
+                            for (label, reply) in &card.provider {
+                                let entity = handle.clone();
+                                let choice = Answer::Provider(*reply);
+                                m = m.item(PopupMenuItem::new(label.clone()).on_click(
+                                    move |_, win, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.answer_agent_permission(id, choice, win, cx);
+                                        })
+                                    },
+                                ));
+                            }
+                        }
+                        m
+                    }),
+            );
+        }
+        div().p_3().rounded_lg().border_1().border_color(theme.border).bg(theme.background)
+            .flex().flex_col().flex_shrink_0().gap_2()
+            .child(div().flex().gap_2().items_center()
+                .child(Icon::new(IconName::Shield).size(px(15.)).text_color(accent))
+                .child(div().text_xs().font_medium().truncate().child(card.by)))
+            .child(div().flex().flex_col().gap_1()
+                .child(div().text_sm().font_semibold().child(card.title))
+                .when(!card.target.is_empty(),|d|d.child(div().text_xs().font_medium().text_color(theme.foreground).child(card.target)))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(card.why)))
+            .when(show_details,|d| {
+                let key=id.clone();
+                d.child(div().flex().child(Button::new(SharedString::from(format!("expand-{id}"))).xsmall().ghost()
+                    .icon(if open {IconName::ChevronDown}else{IconName::ChevronRight}).label(card.disclosure)
+                    .accessibility_label(format!("{} {}",if open {"Hide"}else{"Show"},card.disclosure))
+                    .on_click(cx.listener(move |app,_,_,cx|{
+                        if !app.centre.expanded.remove(&key) { app.centre.expanded.insert(key.clone()); }
+                        cx.notify();
+                    }))))
+            })
+            .child(actions)
+            .when(open && show_details,|d|{
+                let mut body=card.details;
+                if body.len()>180_000 {
+                    body=body.chars().take(180_000).collect();
+                    body.push_str("\n[Large request truncated. Deny and ask for smaller steps to inspect it all.]");
+                }
+                d.child(div().id(SharedString::from(format!("preview-{id}"))).p_2().rounded_md()
+                    .bg(theme.muted).max_h(px(if self.agent().local.view==local::View::Composer {144.}else{82.}))
+                    .overflow_y_scroll().text_xs().font_family("Consolas").line_height(px(16.))
+                    .children(body.lines().map(|line|div().min_h(px(7.))
+                        .when(diff&&line.starts_with('+')&&!line.starts_with("+++ "),|d|d.bg(theme.success.opacity(0.14)))
+                        .when(diff&&line.starts_with('-')&&!line.starts_with("--- "),|d|d.bg(theme.danger.opacity(0.14)))
+                        .child(line.to_owned()))))
+            }).into_any_element()
+    }
+}

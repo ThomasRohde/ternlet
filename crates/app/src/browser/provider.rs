@@ -2,7 +2,7 @@
 //! immutable owner and connection ID. Reusable providers also get a new event
 //! channel for each prompt. ACP has exactly one turn per private server.
 use super::*;
-use sessions::{Permission, Stream};
+use sessions::Stream;
 use std::time::{Duration, Instant};
 
 impl BrowserApp {
@@ -135,6 +135,7 @@ impl BrowserApp {
         s.local.pending_text = pending_text;
         s.local.failed_import = failed_import;
         s.kind = kind;
+        s.consent = consent::Conversation::fresh();
         s.remember_pickers = true;
         s.selectors = self.settings.selectors_for(kind);
         s.context_scope = None;
@@ -244,7 +245,7 @@ impl BrowserApp {
                 &self.tabs,
                 &self.agent().attached,
                 self.settings.tab_exposure_policy,
-                |tab| self.tab_site_scope(tab),
+                |tab| self.agent_site_scope(tab),
             )
         });
         if self.active_tab().is_some_and(|t| !t.agent_visible()) {
@@ -592,18 +593,7 @@ impl BrowserApp {
     ) {
         let s = &mut self.agents[owner];
         match event {
-            AgentEvent::Permission { title, reply } => {
-                if s.task.as_ref().is_some_and(|t| t.paused.is_none()) && !reply.is_closed() {
-                    s.permissions.push(Permission {
-                        local: false,
-                        id: Uuid::new_v4(),
-                        title,
-                        reply,
-                        answer: None,
-                    });
-                    self.request_attention(owner);
-                }
-            }
+            AgentEvent::Permission { request, reply } => self.provider_review(owner, request, reply),
             AgentEvent::Warning(text) => self.push_chat_entry(
                 owner,
                 ChatEntry::Notice {

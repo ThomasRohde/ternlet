@@ -256,6 +256,10 @@ pub fn default_app_path_prefix(url: &str) -> Option<String> {
     let origin = origin_from_url(url);
     let host_port = origin.split("://").nth(1)?.to_ascii_lowercase();
     let host = host_port.split(':').next().unwrap_or("");
+    if [".github.io", ".gitlab.io", ".codeberg.page"].iter().any(|suffix|host.trim_end_matches('.').ends_with(suffix)) {
+        let key = webmcp_protocol::permissions::application_scope(url)?;
+        return split_scope_key(&key).1;
+    }
     let path = path_from_url(url);
     let mut segs = path.split('/').filter(|s| !s.is_empty());
     let mut first = segs.next()?.to_ascii_lowercase();

@@ -89,17 +89,27 @@ impl BrowserApp {
     pub(super) fn ask_once(
         &mut self,
         owner: TabId,
+        area: Area,
+        effect: Effect,
         title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<bool> {
+        let request = crate::permissions::Request::new(Some(self.caller(owner)), area, effect);
+        let decision = self.permission_policy(Some(owner)).decide(request);
+        self.record_decision(Some(owner), area, decision);
         let (reply, rx) = oneshot::channel();
+        if decision.automatic() || decision.blocked() {
+            let _ = reply.send(decision.automatic());
+            return rx;
+        }
         self.agents[owner].permissions.push(sessions::Permission {
             id: Uuid::new_v4(),
             title,
-            reply,
+            reply: sessions::Reply::Local(reply),
             answer: None,
-            local: true,
+            area,
+            decision,
         });
         self.request_attention(owner);
         self.drive_agents(window, cx);
@@ -121,6 +131,11 @@ impl BrowserApp {
             || !self.local_current(owner, stamp)
             || !self.local_tools(owner).local.iter().any(|t| t.name == name)
         {
+            self.record_decision(
+                Some(owner),
+                Area::Workspace,
+                Decision::Unavailable("Local tool unavailable"),
+            );
             let _ = tx.send(Err(
                 "Local tool unavailable. Check this conversation's grants.".into(),
             ));
@@ -134,6 +149,70 @@ impl BrowserApp {
                 channel.configure_tools(self.local_tools(owner));
             }
         }
+        let bare = name.strip_prefix(PREFIX).unwrap_or("");
+        let read = match bare {
+            "attachment" | "document" | "document_read" | "document_snapshot" => {
+                Some(Area::Document)
+            }
+            "clipboard" => None,
+            "files_change" if args["preview"] != true => None,
+            "artifacts_open" | "artifacts_list" => Some(Area::Artifact),
+            s if s.starts_with("document_tool_") => None,
+            s if s.starts_with("document") => Some(Area::Document),
+            _ => Some(Area::Workspace),
+        };
+        if let Some(area) = read {
+            let local = &self.agents[owner].local;
+            let turn = local.turn.as_ref().unwrap();
+            let resource = if bare == "attachment" {
+                attachments::resolve(&turn.snapshots, args["id"].as_str().unwrap_or_default())
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default()
+            } else if area == Area::Document {
+                turn.share
+                    .as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default()
+            } else if let Some(ws) = local.folders.iter().find(|f| args["workspace"] == f.id()) {
+                ws.root().display().to_string()
+            } else if bare == "files_list"
+                && args.get("workspace").is_none()
+                && args.get("path").is_none()
+            {
+                "Shared workspaces".into()
+            } else {
+                "Generated files".into()
+            };
+            let details = format!(
+                "{bare} · {resource}\n{}",
+                serde_json::to_string_pretty(&args).unwrap_or_default()
+            );
+            let consent = self.ask_once(owner, area, Effect::Read, details, window, cx);
+            cx.spawn_in(window,async move |this,cx|{
+                let allowed=tokio::select!{biased; _=tx.closed()=>false, answer=consent=>answer.unwrap_or(false)};
+                let _=this.update_in(cx,|app,win,cx|{
+                    if allowed && !tx.is_closed() && app.local_current(owner,stamp)
+                        && app.local_tools(owner).local.iter().any(|t| t.name==name) {
+                        app.perform_local(caller,name,args,tx,win,cx);
+                    } else {let _=tx.send(Err("Local read declined or expired.".into()));}
+                    app.drive_agents(win,cx);
+                });
+            }).detach();
+            return;
+        }
+        self.perform_local(caller, name, args, tx, window, cx);
+    }
+
+    fn perform_local(
+        &mut self,
+        caller: Caller,
+        name: String,
+        args: Value,
+        mut tx: Response,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Caller { owner, stamp } = caller;
         let name = name.strip_prefix(PREFIX).unwrap_or("").to_string();
         let local = &mut self.agents[owner].local;
         let turn = local.turn.as_ref().unwrap();
@@ -144,7 +223,7 @@ impl BrowserApp {
             return;
         }
         if name == "clipboard" {
-            let consent=self.ask_once(owner,"Read clipboard text once? This sends the current text to the provider when you approve. Images and files stay private.".into(),window,cx);
+            let consent=self.ask_once(owner,Area::Clipboard,Effect::Mandatory("Each clipboard read requires consent"),"Read clipboard text once? This sends the current text to the provider when you approve. Images and files stay private.".into(),window,cx);
             cx.spawn_in(window, async move |this,cx| {
                 let allowed=tokio::select!{biased; _=tx.closed()=>false, answer=consent=>answer.unwrap_or(false)};
                 let _=this.update_in(cx,|app,win,cx| {
@@ -192,9 +271,13 @@ impl BrowserApp {
                 Ok(Ok(Prepared::Done(out)))=>Ok(out),
                 Ok(Ok(Prepared::Change(change)))=>{
                     if tx.is_closed() || !token.load(AtomicOrdering::Acquire) {return;}
-                    if change.requires_confirmation {
+                    {
+                        let area=if change.is_generated(){Area::Artifact}else{Area::Workspace};
+                        let effect=if change.requires_confirmation {
+                            Effect::Mandatory("File or folder rules require confirmation")
+                        }else {Effect::Edit};
                         let consent=this.update_in(cx,|app,window,cx| {
-                            app.local_current(owner,stamp).then(||app.ask_once(owner,format!("{}\n\n{}",change.title,change.diff),window,cx))
+                            app.local_current(owner,stamp).then(||app.ask_once(owner,area,effect,format!("{}\n\n{}",change.title,change.diff),window,cx))
                         });
                         let Ok(Some(consent))=consent else {return;};
                         let allowed=tokio::select!{biased; _=tx.closed()=>false, answer=consent=>answer.unwrap_or(false)};
@@ -213,7 +296,14 @@ impl BrowserApp {
                     tx=sender;
                     result
                 }
-                Ok(Err(message))=>Err(message),
+                Ok(Err(message))=>{
+                    if message.starts_with("Workspace is read only.") {
+                        let _=this.update(cx,|app,_|if app.local_current(owner,stamp) {
+                            app.record_decision(Some(owner),Area::Workspace,Decision::Deny("Workspace is read only"));
+                        });
+                    }
+                    Err(message)
+                },
                 Err(_)=>Err("File processing stopped.".into()),
             };
             let _=this.update(cx,|app,cx|{

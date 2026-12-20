@@ -6,7 +6,6 @@ mod runtime;
 mod surfaces;
 use super::{
     AgentKind, AgentTask, BrowserApp, TabExposurePolicy, TabId, TabState, ThemePreset, Uuid,
-    storage,
 };
 use crate::{omnibox::SearchEngine, settings::Preferences};
 use mcp_hub::{CanvasEnvironment, ToolDiscovery};
@@ -287,17 +286,13 @@ impl BrowserApp {
                         continue;
                     }
                     for t in &tab.tools {
-                        let blocked = self.settings.denied_origins.contains(&t.origin)
-                            || self
-                                .settings
-                                .denied_origins
-                                .contains(&storage::split_scope_key(&t.origin).0);
+                        let decision = self.review(owner,tab.id,crate::permissions::Area::Website,
+                            crate::permissions::classify(t,&json!({})),Some(t)).decision;
                         let namespaced = embedded || policy == TabExposurePolicy::AllTabsNamespaced;
                         let name = mcp_hub::page_tool_name(active, tab.id, &t.name, namespaced);
                         tools.push(json!({"tabId":tab.id.0,"name":clipped(&name),"source":t.source,
                             "origin":clipped(&t.origin),"readOnly":t.is_read_only(),
-                            "status":if blocked {"disabled"} else if self.settings.approved_origins.contains(&t.origin)
-                                || (t.is_read_only() && self.settings.auto_approve_readonly) {"available"} else {"approval required"}}));
+                            "status":if decision.blocked() {"disabled"} else if decision.automatic() {"available"} else {"approval required"}}));
                     }
                 }
                 page(&q, tools)

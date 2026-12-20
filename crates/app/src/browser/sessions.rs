@@ -69,11 +69,50 @@ impl Stream {
 }
 
 pub(super) struct Permission {
-    pub local: bool,
     pub id: Uuid,
+    pub area: Area,
     pub title: String,
-    pub reply: oneshot::Sender<bool>,
-    pub answer: Option<bool>,
+    pub decision: Decision,
+    pub reply: Reply,
+    pub answer: Option<Answer>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Answer {
+    Deny,
+    Once,
+    Provider(agent_host::PermissionReply),
+}
+
+pub(super) enum Reply {
+    Provider {
+        request: Box<agent_host::ProviderPermission>,
+        reply: oneshot::Sender<agent_host::PermissionReply>,
+    },
+    Local(oneshot::Sender<bool>),
+}
+
+impl Reply {
+    pub fn is_closed(&self) -> bool {
+        match self {
+            Self::Provider {reply,..} => reply.is_closed(),
+            Self::Local(reply) => reply.is_closed(),
+        }
+    }
+
+    pub fn send(self, answer: Answer) {
+        match self {
+            Self::Provider {request,reply} => {
+                let response = match answer {
+                    Answer::Deny => request.reject_once(),
+                    Answer::Once => request.allow_once(),
+                    Answer::Provider(option) => option,
+                };
+                let _ = reply.send(response);
+            }
+            Self::Local(reply) => { let _ = reply.send(matches!(answer, Answer::Once)); }
+        }
+    }
 }
 
 pub(super) struct AgentSession {
@@ -91,6 +130,7 @@ pub(super) struct AgentSession {
     pub direct_model: Entity<InputState>,
     pub custom_config: Option<agent_host::CustomAgentProfile>,
     pub permissions: Vec<Permission>,
+    pub consent: consent::Conversation,
     pub task: Option<AgentTask>,
     pub channel: Option<mcp_hub::AgentChannel>,
     pub pending: Option<QueuedPrompt>,
@@ -213,6 +253,7 @@ impl AgentSession {
             fresh_provider: true,
             provider_generation: saved.provider_generation,
             permissions: Vec::new(),
+            consent: consent::Conversation::fresh(),
             task: None,
             channel: None,
             pending: None,

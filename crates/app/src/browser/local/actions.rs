@@ -371,34 +371,7 @@ impl BrowserApp {
         cx.notify();
     }
 
-    pub(in crate::browser) fn review_navigation(
-        &mut self,
-        Caller { owner, stamp }: Caller,
-        tab_id: TabId,
-        url: String,
-        mut response_tx: oneshot::Sender<Result<String, String>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let answer = self.ask_once(
-            owner,
-            format!(
-                "Send this address to a site? Check for local information before continuing.\n{url}"
-            ),
-            window,
-            cx,
-        );
-        cx.spawn_in(window,async move|this,cx| {
-            let allow=tokio::select!{biased; _=response_tx.closed()=>false, answer=answer=>answer.unwrap_or(false)};
-            let _=this.update_in(cx,|app,win,cx| {
-                if allow && !response_tx.is_closed() && app.accepts_command(stamp,tab_id) {
-                    let command=Box::new(McpCommand::Navigate{tab_id,url,response_tx});
-                    app.dispatch_command(McpCommand::Agent{stamp,command},true,win,cx);
-                } else {let _=response_tx.send(Err("Navigation declined.".into()));}
-                app.drive_agents(win,cx);
-            });
-        }).detach();
-    }
+
 }
 
 #[cfg(test)]

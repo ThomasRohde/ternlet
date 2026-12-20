@@ -1,5 +1,8 @@
 mod canvas;
 mod lifecycle;
+mod consent;
+use crate::permissions::{Area, Decision, Effect};
+use consent::Choice;
 mod local;
 mod overview;
 mod parallel_settings;
@@ -607,6 +610,7 @@ struct PendingCdpCall {
 }
 
 enum PendingApprovalAction {
+    Browser(Box<McpCommand>),
     WebMcp {
         registration: Box<ToolDescriptor>,
         response_tx: oneshot::Sender<Result<ToolInvocationResult, String>>,
@@ -639,6 +643,11 @@ impl PendingApprovalAction {
     /// stopped), so approving it must not run anything.
     fn is_abandoned(&self) -> bool {
         match self {
+            PendingApprovalAction::Browser(cmd) => match &**cmd {
+                McpCommand::ReviewRead { response_tx, .. } => response_tx.is_closed(),
+                McpCommand::Navigate { response_tx, .. } | McpCommand::SwitchTab { response_tx, .. } => response_tx.is_closed(),
+                _ => true,
+            },
             PendingApprovalAction::WebMcp { response_tx, .. } => response_tx.is_closed(),
             PendingApprovalAction::Cdp { response_tx, .. }
             | PendingApprovalAction::SaveCustomTools { response_tx, .. }
@@ -650,7 +659,8 @@ impl PendingApprovalAction {
 
 struct PendingApproval {
     turn: Option<mcp_hub::TurnStamp>,
-    decision: Option<(bool, bool)>,
+    decision: Option<Choice>,
+    review: consent::Review,
     revision: u64,
     call_id: String,
     tab_id: TabId,
@@ -1024,6 +1034,7 @@ pub struct BrowserApp {
     /// busy until the late reply arrives or the tab navigates. Maps request id to tab.
     expired_custom_execs: HashMap<String, TabId>,
     pending_approvals: Vec<PendingApproval>,
+    centre: consent::Centre,
     /// Snapshots from all favorite surfaces, most recent last.
     favorites_undo: Vec<Vec<Bookmark>>,
     copied_notice: Option<String>,
@@ -1522,6 +1533,7 @@ impl BrowserApp {
             pending_custom_execs: HashMap::new(),
             expired_custom_execs: HashMap::new(),
             pending_approvals: Vec::new(),
+            centre: consent::Centre {trigger:Some(cx.focus_handle()), ..Default::default()},
             favorites_undo: Vec::new(),
             copied_notice: None,
             agents,
@@ -2630,6 +2642,10 @@ impl BrowserApp {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.permission_manager_open() && !self.settings_sheet_open && !self.overview.is_open() {
+            self.close_permission_manager(window, cx);
+            return;
+        }
         if self.overview.is_open() {
             self.close_agents_overview(window, cx);
             return;
@@ -4177,6 +4193,19 @@ impl BrowserApp {
                     );
                 }
             }
+            McpCommand::ReviewRead { tab_id, tool_name, response_tx } => {
+                if response_tx.is_closed() { return; }
+                let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
+                if reviewed || review.decision.automatic() {
+                    if !reviewed {
+                        self.record_decision(owner, review.area, review.decision);
+                    }
+                    let _ = response_tx.send(Ok(()));
+                } else {
+                    self.review_browser(turn, review, tab_id, tool_name.clone(),
+                        McpCommand::ReviewRead {tab_id, tool_name, response_tx}, cx);
+                }
+            }
             McpCommand::Describe { args, response_tx } => {
                 if !response_tx.is_closed() {
                     let result = self.describe_ternlet(args, owner).map(|v| v.to_string());
@@ -4187,20 +4216,7 @@ impl BrowserApp {
                 if response_tx.is_closed() {
                     return;
                 }
-                if !reviewed
-                    && let (Some(id), Some(stamp)) = (owner, turn)
-                    && self.agents[id].local.sensitive
-                {
-                    self.review_navigation(
-                        local::Caller { owner: id, stamp },
-                        tab_id,
-                        url,
-                        response_tx,
-                        window,
-                        cx,
-                    );
-                    return;
-                }
+
                 let target = self.tabs.iter().find(|t| t.id == tab_id);
                 if target.is_none_or(|t| !t.agent_visible()) {
                     let _ = response_tx.send(Err(
@@ -4227,6 +4243,12 @@ impl BrowserApp {
                     return;
                 }
                 let normalized = self.resolve_web_address(&url);
+                if !reviewed {
+                    let review = self.navigation_review(owner, tab_id, &normalized);
+                    self.review_browser(turn, review, tab_id, "browser_navigate".into(),
+                        McpCommand::Navigate {tab_id, url:normalized, response_tx}, cx);
+                    return;
+                }
                 if let Some(owner) = owner
                     && let Some(task) = self.agents[owner]
                         .task
@@ -4250,6 +4272,10 @@ impl BrowserApp {
                         let _ = response_tx.send(Err(
                             "MCP tools cannot switch to local file or InPrivate tabs.".to_string(),
                         ));
+                    } else if !reviewed {
+                        let review = self.review(owner, tab_id, Area::Browser, Effect::Edit, None);
+                        self.review_browser(turn, review, tab_id, "browser_switch_tab".into(),
+                            McpCommand::SwitchTab {tab_id, response_tx}, cx);
                     } else {
                         self.switch_tab(tab_id, window, cx);
                         let _ = response_tx.send(Ok(format!("Switched to {tab_id}")));
@@ -4353,51 +4379,17 @@ impl BrowserApp {
                     origin_from_url(&target_tab.url)
                 };
 
-                if !origin.is_empty() && self.settings.denied_origins.contains(&origin) {
-                    self.push_trace(
-                        tab_id,
-                        TraceKind::UserInteraction,
-                        format!("Blocked '{tool_name}' — origin {origin} is blocked"),
-                        None,
-                    );
-                    let _ = response_tx.send(Err(format!(
-                        "Execution of '{tool_name}' blocked because origin {origin} is denied."
-                    )));
-                    cx.notify();
-                    return;
-                }
-
-                let auto_allowed = self.settings.auto_approve_readonly
-                    || (!origin.is_empty() && self.settings.approved_origins.contains(&origin));
-
-                if auto_allowed {
+                let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
+                if review.decision.automatic() {
+                    self.record_decision(owner, review.area, review.decision);
                     self.dispatch_cdp_call(cx, turn, tab_id, &method, &params_json, response_tx);
                 } else {
-                    let call_id = Uuid::new_v4().to_string();
-                    self.push_trace(
-                        tab_id,
-                        TraceKind::UserInteraction,
-                        format!("Approval required before executing '{tool_name}' on {origin}"),
-                        None,
-                    );
-                    self.pending_approvals.push(PendingApproval {
-                        revision: self.tool_versions.revision(),
-                        decision: None,
-                        turn,
-                        call_id,
-                        favorites_preview: None,
-                        tab_id,
-                        tool_name,
-                        origin,
+                    self.queue_review(PendingApproval {
+                        review, revision: self.tool_versions.revision(), decision: None, turn,
+                        call_id: Uuid::new_v4().to_string(), favorites_preview: None, tab_id, tool_name, origin,
                         arguments: serde_json::json!({ "cdpMethod": method }),
-                        action: PendingApprovalAction::Cdp {
-                            method,
-                            params_json,
-                            response_tx,
-                        },
-                    });
-                    self.request_attention(owner.unwrap_or(tab_id));
-                    cx.notify();
+                        action: PendingApprovalAction::Cdp { method, params_json, response_tx },
+                    }, cx);
                 }
             }
             McpCommand::PruneAbandonedApprovals => {
@@ -4426,6 +4418,7 @@ impl BrowserApp {
                     return;
                 }
                 if target_tab.loading
+                    || registration.name != tool_name
                     || !target_tab.tools.contains(&registration)
                     || !storage::url_matches_approval_scope(
                         &target_tab.url,
@@ -4439,24 +4432,6 @@ impl BrowserApp {
                     return;
                 }
                 let origin = registration.origin.clone();
-                let read_only_hint = registration.is_read_only();
-                let (bare_origin, _) = storage::split_scope_key(&origin);
-                if self.settings.denied_origins.contains(&origin)
-                    || (!bare_origin.is_empty()
-                        && self.settings.denied_origins.contains(&bare_origin))
-                {
-                    self.push_trace(
-                        tab_id,
-                        TraceKind::UserInteraction,
-                        format!("Blocked '{tool_name}' — origin {origin} is blocked"),
-                        None,
-                    );
-                    let _ = response_tx.send(Err(format!(
-                        "Execution of '{tool_name}' blocked because origin {origin} is denied."
-                    )));
-                    cx.notify();
-                    return;
-                }
 
                 // On the built-in Favorites page, destructive tools always ask, even when
                 // the origin is allowed, and the card says which favorites change.
@@ -4479,48 +4454,28 @@ impl BrowserApp {
                     None
                 };
 
-                let auto_allowed = (self.settings.auto_approve_readonly && read_only_hint)
-                    || (!destructive_favorites_tool
-                        && (self.settings.approved_origins.contains(&origin)
-                            || (!bare_origin.is_empty()
-                                && self.settings.approved_origins.contains(&bare_origin))));
-
-                if auto_allowed && !owner.is_some_and(|id| self.agents[id].local.sensitive) {
-                    self.dispatch_mcp_tool_call(
-                        turn,
-                        call_id,
-                        tab_id,
-                        tool_name,
-                        arguments,
-                        response_tx,
-                        cx,
-                    );
+                let effect = if destructive_favorites_tool {
+                    Effect::Destructive
                 } else {
-                    self.push_trace(
-                        tab_id,
-                        TraceKind::UserInteraction,
-                        format!("Approval required before executing '{tool_name}' on {origin}"),
-                        if owner.is_some_and(|id| self.agents[id].local.sensitive) {
-                            None
-                        } else {
-                            Some(arguments.clone())
-                        },
-                    );
-                    self.pending_approvals.push(PendingApproval {
-                        revision: self.tool_versions.revision(),
-                        decision: None,
-                        turn,
-                        call_id,
-                        favorites_preview: approval_preview,
-                        tab_id,
-                        tool_name,
-                        origin,
-                        arguments,
-                        action: PendingApprovalAction::WebMcp { registration, response_tx },
-                    });
-                    self.request_attention(owner.unwrap_or(tab_id));
+                    crate::permissions::classify(&registration, &arguments)
+                };
+                let canvas = turn.is_none() && self.canvas_site_call(&call_id);
+                let area = if canvas { Area::Canvas } else { Area::Website };
+                let review = self.review(owner, tab_id, area, effect, Some(&registration));
+                if canvas && !review.decision.automatic() {
+                    let _ = response_tx.send(Err("This website operation needs separate review. Use the site directly.".into()));
+                    return;
                 }
-                cx.notify();
+                if review.decision.automatic() {
+                    self.record_decision(owner, review.area, review.decision);
+                    self.dispatch_mcp_tool_call(turn, call_id, tab_id, tool_name, arguments, response_tx, cx);
+                } else {
+                    self.queue_review(PendingApproval {
+                        review, revision: self.tool_versions.revision(), decision: None,
+                        turn, call_id, favorites_preview: approval_preview, tab_id, tool_name, origin,
+                        arguments, action: PendingApprovalAction::WebMcp {registration, response_tx},
+                    }, cx);
+                }
             }
             McpCommand::SaveCustomTools {
                 tab_id,
@@ -4579,7 +4534,8 @@ impl BrowserApp {
                         "code": t.code,
                     })).collect::<Vec<_>>()
                 });
-                self.pending_approvals.push(PendingApproval {
+                self.queue_review(PendingApproval {
+                    review: self.review(owner, tab_id, Area::Privileged, Effect::Mandatory("Review the JavaScript before saving"), None),
                     revision: self.tool_versions.revision(),
                     decision: None,
                     turn,
@@ -4594,9 +4550,7 @@ impl BrowserApp {
                         tools,
                         response_tx,
                     },
-                });
-                self.request_attention(owner.unwrap_or(tab_id));
-                cx.notify();
+                }, cx);
             }
             McpCommand::DeleteCustomTools {
                 tab_id,
@@ -4629,7 +4583,8 @@ impl BrowserApp {
                     None => "Delete all custom tools for site".to_string(),
                 };
                 let call_id = Uuid::new_v4().to_string();
-                self.pending_approvals.push(PendingApproval {
+                self.queue_review(PendingApproval {
+                    review: self.review(owner, tab_id, Area::Privileged, Effect::Mandatory("Remove cached tools"), None),
                     revision: self.tool_versions.revision(),
                     decision: None,
                     turn,
@@ -4646,9 +4601,7 @@ impl BrowserApp {
                         tool_name,
                         response_tx,
                     },
-                });
-                self.request_attention(owner.unwrap_or(tab_id));
-                cx.notify();
+                }, cx);
             }
             McpCommand::GetAuthoringSkill {
                 tab_id,
@@ -4764,7 +4717,8 @@ impl BrowserApp {
                 };
                 let call_id = Uuid::new_v4().to_string();
                 self.push_trace(bound_tab_id, TraceKind::UserInteraction, trace_label, None);
-                self.pending_approvals.push(PendingApproval {
+                self.queue_review(PendingApproval {
+                    review: self.review(owner, bound_tab_id, Area::Privileged, Effect::Mandatory("Change future agent instructions"), None),
                     revision: self.tool_versions.revision(),
                     decision: None,
                     turn,
@@ -4786,14 +4740,7 @@ impl BrowserApp {
                         rule_markdown,
                         response_tx,
                     },
-                });
-                let fallback = if bound_tab_id == TabId(0) {
-                    self.active_tab_id
-                } else {
-                    bound_tab_id
-                };
-                self.request_attention(owner.unwrap_or(fallback));
-                cx.notify();
+                }, cx);
             }
         }
     }
@@ -5744,17 +5691,7 @@ impl BrowserApp {
         for req in self.pending_approvals.drain(..) {
             if req.tab_id == tab_id {
                 let err_msg = format!("{} ('{}')", reason, req.tool_name);
-                match req.action {
-                    PendingApprovalAction::WebMcp { response_tx, .. } => {
-                        let _ = response_tx.send(Err(err_msg));
-                    }
-                    PendingApprovalAction::Cdp { response_tx, .. }
-                    | PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                    | PendingApprovalAction::DeleteCustomTools { response_tx, .. }
-                    | PendingApprovalAction::SkillUpdate { response_tx, .. } => {
-                        let _ = response_tx.send(Err(err_msg));
-                    }
-                }
+                req.action.reject(err_msg);
             } else {
                 remaining.push(req);
             }
@@ -5775,17 +5712,7 @@ impl BrowserApp {
             .extract_if(.., |r| r.turn.is_some_and(|turn| channel.owns(turn)))
         {
             let err_msg = format!("{} ('{}')", reason, req.tool_name);
-            match req.action {
-                PendingApprovalAction::WebMcp { response_tx, .. } => {
-                    let _ = response_tx.send(Err(err_msg));
-                }
-                PendingApprovalAction::Cdp { response_tx, .. }
-                | PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                | PendingApprovalAction::DeleteCustomTools { response_tx, .. }
-                | PendingApprovalAction::SkillUpdate { response_tx, .. } => {
-                    let _ = response_tx.send(Err(err_msg));
-                }
-            }
+            req.action.reject(err_msg);
         }
         self.sync_taskbar_attention(false);
     }
@@ -5818,8 +5745,7 @@ impl BrowserApp {
     fn apply_approval(
         &mut self,
         call_id: &str,
-        approve: bool,
-        remember_origin: bool,
+        choice: Choice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5831,6 +5757,7 @@ impl BrowserApp {
             return;
         };
         let req = self.pending_approvals.remove(pos);
+        let approve = choice.approved();
 
         if req.action.is_abandoned() || req.turn.is_some_and(|stamp| !self.accepts_command(stamp, req.tab_id)) {
             self.sync_taskbar_attention(false);
@@ -5848,20 +5775,23 @@ impl BrowserApp {
             return;
         }
 
+        if !self.still_authorized(&req) || self.stale_proposal(&req) {
+            let message = "Access, the tab or the tool changed before approval. Request this operation again.";
+            req.action.reject(message.into());
+            self.set_status_toast(message, true, cx);
+            self.sync_taskbar_attention(false);
+            cx.notify();
+            return;
+        }
+
         if approve {
-            if self.stale_proposal(&req) {
-                let message = "These tools changed while the request was pending. Review the current tools and make a fresh request.";
-                match req.action {
-                    PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                    | PendingApprovalAction::DeleteCustomTools { response_tx, .. } => {
-                        let _ = response_tx.send(Err(message.into()));
-                    }
-                    PendingApprovalAction::WebMcp { response_tx, .. } => {
-                        let _ = response_tx.send(Err(message.into()));
-                    }
-                    _ => {}
-                }
-                self.set_status_toast(message, true, cx);
+            if let PendingApprovalAction::Browser(cmd) = req.action {
+                let cmd = if let Some(stamp) = req.turn {
+                    McpCommand::Agent { stamp, command: cmd }
+                } else { *cmd };
+                self.dispatch_command(cmd, true, window, cx);
+                self.sync_taskbar_attention(false);
+                cx.notify();
                 return;
             }
             // Global skill updates are profile-wide (not bound to a tab origin).
@@ -5919,19 +5849,7 @@ impl BrowserApp {
                     if !storage::url_matches_approval_scope(&tab.url, &tab.origin, &req.origin) {
                         return false;
                     }
-                    let bare_origin = {
-                        let from_url = origin_from_url(&tab.url);
-                        if !from_url.is_empty() {
-                            from_url
-                        } else {
-                            tab.origin.clone()
-                        }
-                    };
-                    let denied = (!req.origin.is_empty()
-                        && self.settings.denied_origins.contains(&req.origin))
-                        || (!bare_origin.is_empty()
-                            && self.settings.denied_origins.contains(&bare_origin));
-                    !denied
+                    true
                 });
             if !scope_valid {
                 let err_msg = format!(
@@ -5944,34 +5862,18 @@ impl BrowserApp {
                     err_msg.clone(),
                     None,
                 );
-                match req.action {
-                    PendingApprovalAction::WebMcp { response_tx, .. } => {
-                        let _ = response_tx.send(Err(err_msg));
-                    }
-                    PendingApprovalAction::Cdp { response_tx, .. }
-                    | PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                    | PendingApprovalAction::DeleteCustomTools { response_tx, .. }
-                    | PendingApprovalAction::SkillUpdate { response_tx, .. } => {
-                        let _ = response_tx.send(Err(err_msg));
-                    }
-                }
+                req.action.reject(err_msg);
                 self.sync_taskbar_attention(false);
                 cx.notify();
                 return;
             }
 
-            if remember_origin
-                && !req.origin.is_empty()
-                && matches!(
-                    req.action,
-                    PendingApprovalAction::WebMcp { .. } | PendingApprovalAction::Cdp { .. }
-                )
-            {
-                self.settings.denied_origins.remove(&req.origin);
-                self.settings.approved_origins.insert(req.origin.clone());
-                self.save_settings();
+            if !self.remember_choice(&req, choice) {
+                req.action.reject("This permission is no longer available.".into());
+                return;
             }
             match req.action {
+                PendingApprovalAction::Browser(_) => unreachable!(),
                 PendingApprovalAction::WebMcp { response_tx, .. } => {
                     self.dispatch_mcp_tool_call(
                         req.turn,
@@ -6117,29 +6019,10 @@ impl BrowserApp {
                 } => {}
             }
         } else {
-            if remember_origin
-                && !req.origin.is_empty()
-                && matches!(
-                    req.action,
-                    PendingApprovalAction::WebMcp { .. } | PendingApprovalAction::Cdp { .. }
-                )
-            {
-                self.settings.approved_origins.remove(&req.origin);
-                self.settings.denied_origins.insert(req.origin.clone());
-                self.save_settings();
+            if self.remember_choice(&req, choice) && choice != Choice::Deny {
+                self.invalidate_reviews();
             }
-            let err_msg = format!("User declined '{}'", req.tool_name);
-            match req.action {
-                PendingApprovalAction::WebMcp { response_tx, .. } => {
-                    let _ = response_tx.send(Err(err_msg));
-                }
-                PendingApprovalAction::Cdp { response_tx, .. }
-                | PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                | PendingApprovalAction::DeleteCustomTools { response_tx, .. }
-                | PendingApprovalAction::SkillUpdate { response_tx, .. } => {
-                    let _ = response_tx.send(Err(err_msg));
-                }
-            }
+            req.action.reject(format!("User declined '{}'", req.tool_name));
         }
         self.sync_taskbar_attention(false);
         cx.notify();
@@ -6382,7 +6265,7 @@ impl BrowserApp {
                     };
                     let new_scope = new_pack_scope
                         .unwrap_or_else(|| storage::default_site_scope_from_url(&url));
-                    !old_scope.eq_ignore_ascii_case(&new_scope)
+                    old_scope != new_scope
                 } else {
                     false
                 };
@@ -6425,17 +6308,7 @@ impl BrowserApp {
                                 "Cancelled '{}': tab navigated away from {} before approval completed.",
                                 req.tool_name, req.origin
                             );
-                            match req.action {
-                                PendingApprovalAction::WebMcp { response_tx, .. } => {
-                                    let _ = response_tx.send(Err(err_msg));
-                                }
-                                PendingApprovalAction::Cdp { response_tx, .. }
-                                | PendingApprovalAction::SaveCustomTools { response_tx, .. }
-                                | PendingApprovalAction::DeleteCustomTools { response_tx, .. }
-                                | PendingApprovalAction::SkillUpdate { response_tx, .. } => {
-                                    let _ = response_tx.send(Err(err_msg));
-                                }
-                            }
+                            req.action.reject(err_msg);
                         } else {
                             remaining.push(req);
                         }
@@ -9022,7 +8895,6 @@ impl BrowserApp {
         let is_ready = is_connected && self.agent().connected.is_some();
         let selected = self.agent().kind;
         let busy = self.agent().busy();
-        let auto_ro = self.settings.auto_approve_readonly;
         let app_entity = cx.entity().clone();
 
         let all_agents = [
@@ -9083,17 +8955,6 @@ impl BrowserApp {
         let thinking_sub_label = thinking_sel
             .as_ref()
             .and_then(|s| s.current_name().map(String::from));
-        let mode_button_label = mode_sel
-            .as_ref()
-            .and_then(|s| s.current_name().map(String::from))
-            .unwrap_or_else(|| {
-                if auto_ro {
-                    "Auto".to_string()
-                } else {
-                    "Ask".to_string()
-                }
-            });
-
         let history_items: Vec<(usize, String, &'static str, usize)> = self
             .chat_history
             .iter()
@@ -9296,381 +9157,11 @@ impl BrowserApp {
                         .child(Button::new("task-cancel").small().label("Stop")
                             .on_click(cx.listener(|this, _, window, cx| this.stop_agent_turn(window, cx))))))
             })
-            // Agent permissions are separate from remembered website permissions.
-            .children(self.agent().permissions.iter().filter(|p| p.answer.is_none()).map(|p| {
-                let id = p.id;
-                let title = &p.title;
-                div().flex().flex_col().gap_1().px_3().py_2()
-                    .child(div().text_sm().font_medium().child(match work_tab {
-                        _ if p.local => format!("Review request · {}", selected.short_label()),
-                        Some(tab) => format!("Allow {} once? Working tab · {}", selected.short_label(), self.tab_site_scope(tab)),
-                        None => format!("Allow {} once?", selected.short_label()),
-                    }))
-                    .child(div().id(SharedString::from(format!("permission-{id}")))
-                        .max_h(px(if p.local && self.agent().local.view == local::View::Composer {
-                            226.
-                        } else if p.local {
-                            // Keep Revoke, Deny and Stop visible together.
-                            100.
-                        } else {
-                            120.
-                        })).overflow_y_scroll().text_xs()
-                        .when(p.local,|d|d.p_2().rounded_md().bg(theme.muted).font_family("Consolas").line_height(px(16.)))
-                        .when(!p.local,|d|d.child(title.clone()))
-                        .when(p.local,|d|d.children(title.lines().map(|line|{
-                            let add=line.starts_with('+') && !line.starts_with("+++ ");
-                            let remove=line.starts_with('-') && !line.starts_with("--- ");
-                            div().min_h(px(8.)).when(add,|d|d.bg(theme.success.opacity(0.13)))
-                                .when(remove,|d|d.bg(theme.danger.opacity(0.13))).child(line.to_owned())
-                        }))))
-                    .child(div().flex().gap_2()
-                        .child(Button::new(SharedString::from(format!("deny-{id}")))
-                            .small().label("Deny").on_click(cx.listener(move |this, _, window, cx| {
-                                this.answer_agent_permission(id, false, window, cx);
-                            })))
-                        .child(Button::new(SharedString::from(format!("allow-{id}")))
-                            .small().primary().label("Allow once").on_click(cx.listener(move |this, _, window, cx| {
-                                this.answer_agent_permission(id, true, window, cx);
-                            }))))
-            }))
-            // Inline HITL Approval Cards (surface above transcript when a mutating tool,
-            // custom tool save, or skill update proposal needs explicit human approval)
-            .when(self.pending_for(owner).next().is_some(), |this| {
-                this.child(
-                    div()
-                        .id(("pending-approvals-scroll", owner.0))
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
-                        .gap_2()
-                        .px_3()
-                        .pt_2()
-                        // Leave the composer and Stop accessible above the adjustable split.
-                        .max_h(relative(0.48))
-                        .overflow_y_scroll()
-                        .children(self.pending_for(owner).map(|req| {
-                            let call_id = req.call_id.clone();
-                            let is_save_custom = matches!(
-                                req.action,
-                                PendingApprovalAction::SaveCustomTools { .. }
-                            );
-                            let is_delete_custom = matches!(
-                                req.action,
-                                PendingApprovalAction::DeleteCustomTools { .. }
-                            );
-                            let skill_scope = match &req.action {
-                                PendingApprovalAction::SkillUpdate { scope, .. } => Some(*scope),
-                                _ => None,
-                            };
-                            let is_skill_update = skill_scope.is_some();
-                            let sensitive = req.turn.is_some() && self.agents[owner].local.sensitive;
-
-                            let accent = match skill_scope {
-                                Some(SkillScope::Global) => theme.primary,
-                                Some(SkillScope::Site) => theme.info,
-                                None => theme.warning,
-                            };
-
-                            let provider = if req.turn.is_some() { selected.short_label() } else { "External MCP" };
-                            let requester = self.tabs.iter().find(|t| t.id == req.tab_id)
-                                .map(|t| format!("{provider} · {} (tab {})", truncate_str(&t.title, 36), t.id.0))
-                                .unwrap_or_else(|| format!("{provider} · Profile"));
-                            let header_text = match &req.action {
-                                PendingApprovalAction::SaveCustomTools { tools, .. } => format!(
-                                    "Review & cache {} custom JS tool(s) for {}?",
-                                    tools.len(),
-                                    req.origin
-                                ),
-                                PendingApprovalAction::DeleteCustomTools { .. } => format!(
-                                    "{} on {}?",
-                                    req.tool_name, req.origin
-                                ),
-                                PendingApprovalAction::SkillUpdate {
-                                    scope: SkillScope::Global,
-                                    title,
-                                    ..
-                                } => format!("GLOBAL SKILL · Add lesson: {title}"),
-                                PendingApprovalAction::SkillUpdate {
-                                    scope: SkillScope::Site,
-                                    title,
-                                    ..
-                                } => format!("SITE SKILL ({}) · Add lesson: {title}", req.origin),
-                                _ if sensitive => format!("Send these arguments to {} for `{}`? Check for local information.", req.origin, req.tool_name),
-                                _ => format!("Allow `{}` on {}?", req.tool_name, req.origin),
-                            };
-
-                            let body_element = match &req.action {
-                                PendingApprovalAction::SaveCustomTools { tools, .. } => div()
-                                    .id(SharedString::from(format!("approve-tools-scroll-{call_id}")))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .max_h(px(220.0))
-                                    .overflow_y_scroll()
-                                    .children(tools.iter().map(|t| {
-                                        let code_md = format!("```js\n{}\n```", t.code);
-                                        div()
-                                            .p_2()
-                                            .rounded_md()
-                                            .bg(theme.background)
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .text_xs()
-                                                    .child(
-                                                        div()
-                                                            .font_semibold()
-                                                            .text_color(theme.foreground)
-                                                            .child(t.name.clone()),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(theme.muted_foreground)
-                                                            .child(
-                                                                if t.annotations
-                                                                    .read_only_hint
-                                                                    .unwrap_or(false)
-                                                                {
-                                                                    "readOnly"
-                                                                } else {
-                                                                    "action"
-                                                                },
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(theme.muted_foreground)
-                                                    .child(t.description.clone()),
-                                            )
-                                            .child(
-                                                TextView::markdown(
-                                                    SharedString::from(format!(
-                                                        "approve-code-{}-{}",
-                                                        call_id, t.name
-                                                    )),
-                                                    code_md,
-                                                )
-                                                .on_link_click(ui_link_handler(cx.entity().downgrade()))
-                                                .selectable(true)
-                                                .text_xs(),
-                                            )
-                                    }))
-                                    .into_any_element(),
-                                PendingApprovalAction::SkillUpdate {
-                                    rationale,
-                                    rule_markdown,
-                                    ..
-                                } => div()
-                                    .id(SharedString::from(format!("approve-skill-scroll-{call_id}")))
-                                    .p_2()
-                                    .rounded_md()
-                                    .bg(theme.background)
-                                    .max_h(px(190.0))
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .when(!rationale.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground)
-                                                .child(format!("Why: {rationale}")),
-                                        )
-                                    })
-                                    .child(
-                                        TextView::markdown(
-                                            SharedString::from(format!("skill-prop-{call_id}")),
-                                            rule_markdown.clone(),
-                                        )
-                                        .on_link_click(ui_link_handler(cx.entity().downgrade()))
-                                        .selectable(true)
-                                        .text_xs(),
-                                    )
-                                    .into_any_element(),
-                                _ => {
-                                    let raw_pretty = serde_json::to_string_pretty(&req.arguments)
-                                        .unwrap_or_else(|_| "{}".to_string());
-                                    let args_pretty = if raw_pretty.len() > 16_000 {
-                                        let preview: String =
-                                            raw_pretty.chars().take(16_000).collect();
-                                        format!(
-                                            "{preview}\n\n... [truncated; {} chars total]",
-                                            raw_pretty.chars().count()
-                                        )
-                                    } else {
-                                        raw_pretty
-                                    };
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .when_some(req.favorites_preview.clone(), |d, preview| {
-                                            d.child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(theme.foreground)
-                                                    .child(preview),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("approve-args-scroll-{call_id}")))
-                                                .p_2()
-                                                .rounded_md()
-                                                .bg(theme.background)
-                                                .max_h(px(190.0))
-                                                .overflow_y_scroll()
-                                                .text_xs()
-                                                .text_color(theme.foreground)
-                                                .child(args_pretty),
-                                        )
-                                        .into_any_element()
-                                }
-                            };
-
-                            let action_buttons = div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "approve-once-{}",
-                                        call_id
-                                    )))
-                                    .xsmall()
-                                    .primary()
-                                    .label(if is_save_custom {
-                                        "Approve & Cache Tools"
-                                    } else if skill_scope == Some(SkillScope::Global) {
-                                        "Add to Global Skill"
-                                    } else if skill_scope == Some(SkillScope::Site) {
-                                        "Add to Site Skill"
-                                    } else if is_delete_custom {
-                                        "Confirm Delete"
-                                    } else {
-                                        "Allow Once"
-                                    })
-                                    .on_click(cx.listener({
-                                        let cid = call_id.clone();
-                                        move |this, _, window, cx| {
-                                            this.resolve_approval(&cid, true, false, window, cx);
-                                        }
-                                    })),
-                                )
-                                .when(
-                                    !sensitive && !is_save_custom && !is_delete_custom && !is_skill_update,
-                                    |row| {
-                                        row.child(
-                                            Button::new(SharedString::from(format!(
-                                                "allow-origin-{}",
-                                                call_id
-                                            )))
-                                            .xsmall()
-                                            .outline()
-                                            .label("Always Allow Origin")
-                                            .on_click(cx.listener({
-                                                let cid = call_id.clone();
-                                                move |this, _, window, cx| {
-                                                    this.resolve_approval(
-                                                        &cid, true, true, window, cx,
-                                                    );
-                                                }
-                                            })),
-                                        )
-                                    },
-                                )
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "deny-once-{}",
-                                        call_id
-                                    )))
-                                    .xsmall()
-                                    .danger()
-                                    .label(if is_skill_update {
-                                        "Dismiss"
-                                    } else if is_save_custom {
-                                        "Reject"
-                                    } else {
-                                        "Deny"
-                                    })
-                                    .on_click(cx.listener({
-                                        let cid = call_id.clone();
-                                        move |this, _, window, cx| {
-                                            this.resolve_approval(&cid, false, false, window, cx);
-                                        }
-                                    })),
-                                )
-                                .when(
-                                    !is_save_custom && !is_delete_custom && !is_skill_update,
-                                    |row| {
-                                        row.child(
-                                            Button::new(SharedString::from(format!(
-                                                "deny-origin-{}",
-                                                call_id
-                                            )))
-                                            .xsmall()
-                                            .ghost()
-                                            .label("Block Origin")
-                                            .on_click(cx.listener({
-                                                let cid = call_id.clone();
-                                                move |this, _, window, cx| {
-                                                    this.resolve_approval(
-                                                        &cid, false, true, window, cx,
-                                                    );
-                                                }
-                                            })),
-                                        )
-                                    },
-                                );
-
-                            div()
-                                .p_3()
-                                .rounded_lg()
-                                .border_1()
-                                .border_color(accent.opacity(0.55))
-                                .bg(accent.opacity(0.10))
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(accent)
-                                        .child(
-                                            Icon::new(if is_skill_update {
-                                                IconName::Sparkles
-                                            } else {
-                                                IconName::Shield
-                                            })
-                                            .size(px(13.0)),
-                                        )
-                                        .child(div().min_w_0().flex_1().child(format!("{requester} · {header_text}"))),
-                                )
-                                // Keep Approve/Deny controls pinned right below the header so
-                                // large tool arguments or code previews can never push them off-screen.
-                                .child(action_buttons)
-                                .child(body_element)
-                        })),
-                )
-            })
+            .when(!self.permission_manager_open(), |panel| panel.children(self.approval_cards(cx)))
             // Auto-scrolling MessageScroller + Collapsible Tool Cards + MessageFooter
-            .child(if self.agent().entries.is_empty() {
+            .child(if self.permission_manager_open() {
+                self.permission_manager(cx)
+            } else if self.agent().entries.is_empty() {
                 let active = self.active_tab();
                 let new_tab = active.is_some_and(TabState::is_new_tab);
                 let private = active.is_some_and(|tab| tab.is_inprivate);
@@ -10430,7 +9921,7 @@ impl BrowserApp {
                                             )
                                             .child(
                                                 Button::new("composer-tools").xsmall().ghost().icon(IconName::SlidersHorizontal)
-                                                    .tooltip("Tools and permissions")
+                                                    .tooltip("Tools · Choose what the agent can access")
                                                     .on_click(cx.listener(|app,_,win,cx|app.local_action(local::LocalAction::Tools,win,cx)))
                                             )
                                             .child(
@@ -10440,7 +9931,7 @@ impl BrowserApp {
                                                     .tooltip(if selected == AgentKind::DirectApi {
                                                         "Change the API model in Settings"
                                                     } else if is_connected {
-                                                        "Choose model and effort"
+                                                        "Choose provider model, effort and execution mode"
                                                     } else {
                                                         "Choose saved settings or load models without sending a message"
                                                     })
@@ -10488,6 +9979,7 @@ impl BrowserApp {
                                                             let model_s = model_sel.clone();
                                                             let think_s = thinking_sel.clone();
                                                             let others = other_sels.clone();
+                                                            let mode_s = mode_sel.clone();
                                                             move |menu, _, _| {
                                                                 let mut m = menu
                                                                     .min_w(px(230.0))
@@ -10631,6 +10123,25 @@ impl BrowserApp {
                                                                         );
                                                                     }
                                                                 }
+                                                                if let Some(sel) = &mode_s {
+                                                                    m = m.separator().label("Provider mode");
+                                                                    for ch in &sel.choices {
+                                                                        let e = entity.clone();
+                                                                        let id = sel.config_id.clone();
+                                                                        let mode = sel.is_mode;
+                                                                        let value = ch.id.clone();
+                                                                        let name = ch.name.clone();
+                                                                        m = m.item(PopupMenuItem::new(name.clone())
+                                                                            .checked(value == sel.current_id)
+                                                                            .on_click(move |_, _, cx| {
+                                                                                e.update(cx,|this,cx| {
+                                                                                    if this.active_tab_id == owner && this.agent().kind == selected {
+                                                                                        this.apply_agent_selector(mode,id.clone(),value.clone(),name.clone(),cx);
+                                                                                    }
+                                                                                });
+                                                                            }));
+                                                                    }
+                                                                }
                                                                 m = m.separator().label("Agent");
                                                                 for kind in all_agents {
                                                                     let e = entity.clone();
@@ -10657,115 +10168,13 @@ impl BrowserApp {
                                                     ),
                                             ),
                                     )
-                                    // Right controls: `🛡️ Mode ⌄` menu + circular Send / Stop button
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
                                             .gap_1()
                                             .flex_shrink_0()
-                                            .child(
-                                                Button::new("composer-mode-menu")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .dropdown_caret(true)
-                                                    .icon(IconName::Shield)
-                                                    .label(mode_button_label)
-                                                    .dropdown_menu_with_anchor(
-                                                        Anchor::BottomRight,
-                                                        {
-                                                            let entity = app_entity.clone();
-                                                            let mode_s = mode_sel.clone();
-                                                            move |menu, _, _| {
-                                                                let mut m = menu.min_w(px(215.0));
-                                                                if let Some(sel) = &mode_s {
-                                                                    m = m.label("Agent Mode");
-                                                                    for ch in &sel.choices {
-                                                                        let e = entity.clone();
-                                                                        let cid =
-                                                                            sel.config_id.clone();
-                                                                        let is_m = sel.is_mode;
-                                                                        let ch_id = ch.id.clone();
-                                                                        let ch_name =
-                                                                            ch.name.clone();
-                                                                        let active =
-                                                                            ch.id == sel.current_id;
-                                                                        m = m.item(
-                                                                            PopupMenuItem::new(
-                                                                                ch.name.clone(),
-                                                                            )
-                                                                            .checked(active)
-                                                                            .on_click(
-                                                                                move |_, _, cx| {
-                                                                                    e.update(
-                                                                                        cx,
-                                                                                        |this, cx| {
-                                                                                            this.apply_agent_selector(
-                                                                                                is_m,
-                                                                                                cid.clone(),
-                                                                                                ch_id.clone(),
-                                                                                                ch_name.clone(),
-                                                                                                cx,
-                                                                                            );
-                                                                                        },
-                                                                                    );
-                                                                                },
-                                                                            ),
-                                                                        );
-                                                                    }
-                                                                    m = m.separator();
-                                                                }
-                                                                let e_auto = entity.clone();
-                                                                let e_ask = entity.clone();
-                                                                m.label("WebMCP Tool Safety")
-                                                                    .item(
-                                                                        PopupMenuItem::new(
-                                                                            "Auto-approve readOnly",
-                                                                        )
-                                                                        .checked(auto_ro)
-                                                                        .on_click(
-                                                                            move |_, _, cx| {
-                                                                                e_auto.update(
-                                                                                    cx,
-                                                                                    |this, cx| {
-                                                                                        this.settings.auto_approve_readonly = true;
-                                                                                        this.save_settings();
-                                                                                        this.set_status_toast(
-                                                                                            "Auto-approve readOnly ON",
-                                                                                            false,
-                                                                                            cx,
-                                                                                        );
-                                                                                    },
-                                                                                );
-                                                                            },
-                                                                        ),
-                                                                    )
-                                                                    .item(
-                                                                        PopupMenuItem::new(
-                                                                            "Ask before every tool",
-                                                                        )
-                                                                        .checked(!auto_ro)
-                                                                        .on_click(
-                                                                            move |_, _, cx| {
-                                                                                e_ask.update(
-                                                                                    cx,
-                                                                                    |this, cx| {
-                                                                                        this.settings.auto_approve_readonly = false;
-                                                                                        this.save_settings();
-                                                                                        this.set_status_toast(
-                                                                                            "Ask before every tool",
-                                                                                            false,
-                                                                                            cx,
-                                                                                        );
-                                                                                    },
-                                                                                );
-                                                                            },
-                                                                        ),
-                                                                    )
-                                                            }
-                                                        },
-                                                    ),
-                                            )
+                                            .child(self.permission_button(cx))
                                             .child(if busy {
                                                 Button::new("btn-cancel-agent")
                                                     .small()
@@ -12345,8 +11754,7 @@ impl BrowserApp {
             .as_ref()
             .is_some_and(|h| h.native_webmcp_flag_active());
         let restart_needed = native_active_now != cfg.enable_native_webmcp_flag;
-        let approved: Vec<String> = self.settings.approved_origins.iter().cloned().collect();
-        let denied: Vec<String> = self.settings.denied_origins.iter().cloned().collect();
+
         let cdp_output = self.cdp_probe_output.clone();
         let saved_notice = self.settings_saved_notice.clone();
         let mcp_url = self.mcp_hub.endpoint_url().to_string();
@@ -12385,7 +11793,7 @@ impl BrowserApp {
         } else {
             format!("{} profiles", edge_profiles.len())
         };
-        let webmcp_rules_count = approved.len() + denied.len();
+        let webmcp_rules_count = self.settings.permissions.rules.len() + self.settings.denied_origins.len() + self.settings.approved_origins.len();
         let approval_wait = if self.settings.approval_timeout_secs == 0 {
             "no approval timeout".to_string()
         } else {
@@ -13242,125 +12650,10 @@ impl BrowserApp {
                                         .child("How long an agent waits for you to approve a tool call before it gives up. Choose Never to wait until you answer."),
                                 ),
                         )
-                        // Origin Permission Memory
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .pt_2()
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .flex_col()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_medium()
-                                                .text_color(theme.foreground)
-                                                .child("Origin Permission Memory"),
-                                        )
-                                        .when(!approved.is_empty() || !denied.is_empty(), |d| {
-                                            d.child(
-                                                Button::new("btn-clear-origins")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .label("Clear All")
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.settings.approved_origins.clear();
-                                                        this.settings.denied_origins.clear();
-                                                        this.save_settings();
-                                                        cx.notify();
-                                                    })),
-                                            )
-                                        }),
-                                )
-                                .when(approved.is_empty() && denied.is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child("No saved origin rules yet."),
-                                    )
-                                })
-                                .children(approved.into_iter().map(|origin| {
-                                    let orig_for_rm = origin.clone();
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(theme.success.opacity(0.12))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(theme.success)
-                                                .child(format!("ALLOW · {origin}")),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "rm-allow-{origin}"
-                                            )))
-                                            .xsmall()
-                                            .ghost()
-                                            .label("Revoke")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.settings
-                                                    .approved_origins
-                                                    .remove(&orig_for_rm);
-                                                this.save_settings();
-                                                cx.notify();
-                                            })),
-                                        )
-                                }))
-                                .children(denied.into_iter().map(|origin| {
-                                    let orig_for_rm = origin.clone();
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(theme.danger.opacity(0.12))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(theme.danger)
-                                                .child(format!("BLOCK · {origin}")),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "rm-deny-{origin}"
-                                            )))
-                                            .xsmall()
-                                            .ghost()
-                                            .label("Revoke")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.settings.denied_origins.remove(&orig_for_rm);
-                                                this.save_settings();
-                                                cx.notify();
-                                            })),
-                                        )
-                                })),
-                        )
+                        .child(Button::new("webmcp-permissions").small().outline()
+                            .icon(IconName::Shield)
+                            .label(format!("Manage agent permissions · {webmcp_rules_count} saved"))
+                            .on_click(cx.listener(|app,_,win,cx| app.open_permission_manager(win,cx))))
                         .into_any_element()
                 },
                 cx,
@@ -15936,6 +15229,7 @@ mod tests {
             (
                 PendingApproval {
                     revision: 0,
+                    review: consent::Review::fixture(),
                     decision: None,
                     turn: None,
                     call_id: Uuid::new_v4().to_string(),

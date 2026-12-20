@@ -19,7 +19,7 @@ pub(in crate::browser) struct Share {
     tab: TabId,
     generation: u64,
     url: String,
-    name: String,
+    pub(super) name: String,
     path: PathBuf,
     hash: String,
     mode: Mode,
@@ -482,7 +482,7 @@ impl BrowserApp {
                 return;
             }
             let consent = self.ask_once(
-                owner,
+                owner, Area::Document, Effect::Mandatory("Local application calls require confirmation"),
                 format!(
                     "Run {} in {}?\n{}\n\n{}\n\n{}",
                     reg.name,
