@@ -27,9 +27,9 @@ if (getComputedStyle(document.body).color === 'rgb(1, 2, 3)' &&
     document.title = 'Unexpected local environment';
 }
 '@, $utf8)
-function Write-PreviewPage([int]$Version) {
+function Write-PreviewPage([int]$Version, [string]$Destination = $page) {
     $html = "<!doctype html><link rel=stylesheet href=style.css><body data-version=$Version>Report<script src=test.js></script>"
-    [IO.File]::WriteAllText($page, $html, $utf8)
+    [IO.File]::WriteAllText($Destination, $html, $utf8)
 }
 function Wait-PreviewTitle([int]$Version) {
     $until = (Get-Date).AddSeconds(35)
@@ -119,8 +119,19 @@ try {
     Start-Sleep -Milliseconds 1200
     Write-PreviewPage 3
     Wait-PreviewTitle 3
+    # Match the previous size and timestamp exactly. Only the file ID changes.
+    $before = Get-Item -LiteralPath $page
+    $replacement = "$page.new"
+    Write-PreviewPage 4 $replacement
+    [IO.File]::SetLastWriteTimeUtc($replacement, $before.LastWriteTimeUtc)
+    [IO.File]::Replace($replacement, $page, "$page.previous")
+    $after = Get-Item -LiteralPath $page
+    if ($after.Length -ne $before.Length -or $after.LastWriteTimeUtc -ne $before.LastWriteTimeUtc) {
+        throw 'Expected an equal-size replacement with the same timestamp.'
+    }
+    Wait-PreviewTitle 4
     Test-LocalIsolation
-    Write-Output "Verified local HTML, relative CSS and JavaScript, bridge isolation, reload and file recreation in $dir"
+    Write-Output "Verified local HTML, relative CSS and JavaScript, bridge isolation, reload, file recreation and equal-timestamp replacement in $dir"
 } finally {
     if ($window -and !$window.HasExited) {
         $null = $window.CloseMainWindow()

@@ -442,30 +442,6 @@ fn opaque_snapshot_cache_and_documents_remain_independent() -> Test {
 }
 
 #[test]
-fn same_length_updates_publish_a_distinct_stamp_for_the_file_watcher() -> Test {
-    let dir = tempdir()?;
-    let ws = Workspace::managed(dir.path())?;
-    let mut previous = None;
-    for i in 0..12 {
-        let html = format!("<main>Revision {i:03}</main>");
-        let item = change(&ws, write("report.html", &html))?
-            .commit(|| true)?
-            .artifact
-            .unwrap();
-        let meta = fs::metadata(&item.path)?;
-        let stamp = (meta.modified()?, meta.len());
-        assert_ne!(
-            previous,
-            Some(stamp),
-            "automatic reload would miss revision {i}"
-        );
-        previous = Some(stamp);
-        assert_eq!(fs::read_to_string(&item.path)?, html);
-    }
-    Ok(())
-}
-
-#[test]
 fn previews_and_artifact_receipts_omit_machine_local_paths() -> Test {
     let dir = tempdir()?;
     let root = dir.path().join("Reports");

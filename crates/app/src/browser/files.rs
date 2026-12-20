@@ -1,7 +1,14 @@
 //! User-initiated file opening and per-tab save monitoring.
 use super::*;
+use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+use windows::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::{
+        FILE_ID_INFO, FILE_READ_ATTRIBUTES, FileIdInfo, GetFileInformationByHandleEx,
+    },
+};
 
 pub(super) fn launch_target(raw: &str) -> Result<String, &'static str> {
     if local_file::is_file(raw) {
@@ -25,16 +32,48 @@ pub(super) fn filename(url: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Stamp(Option<(SystemTime, u64)>);
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Revision {
+    modified: SystemTime,
+    length: u64,
+    identity: Option<FILE_ID_INFO>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Stamp(Option<Revision>);
 
 impl Stamp {
     fn read(path: &Path) -> Self {
-        Self(
-            std::fs::metadata(path)
-                .ok()
-                .and_then(|m| Some((m.modified().ok()?, m.len()))),
-        )
+        Self(Self::revision(path).ok())
+    }
+
+    fn revision(path: &Path) -> std::io::Result<Revision> {
+        // Editors can replace a file without changing either its size or
+        // timestamp. Read all three fields from the same metadata-only handle.
+        // Leave sharing enabled so an open preview never blocks the next save.
+        let file = std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        let mut id = FILE_ID_INFO::default();
+        // SAFETY: file owns the live handle and id is the output buffer of
+        // the size and type required by FileIdInfo.
+        let identity = unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(file.as_raw_handle()),
+                FileIdInfo,
+                (&raw mut id).cast(),
+                size_of::<FILE_ID_INFO>() as u32,
+            )
+        }
+        .ok()
+        .map(|()| id);
+        // Keep watching time and length on volumes without file IDs.
+        Ok(Revision {
+            modified: metadata.modified()?,
+            length: metadata.len(),
+            identity,
+        })
     }
 }
 
@@ -172,7 +211,13 @@ mod tests {
     #[::core::prelude::v1::test]
     fn saves_are_coalesced_and_recreation_is_detected() {
         let mut w = Changes::default();
-        let s = |n| Stamp(Some((SystemTime::UNIX_EPOCH, n)));
+        let s = |length| {
+            Stamp(Some(Revision {
+                modified: SystemTime::UNIX_EPOCH,
+                length,
+                identity: None,
+            }))
+        };
         let observations = [
             s(1),
             Stamp(None),
@@ -191,6 +236,52 @@ mod tests {
                 false, false, false, false, true, false, false, true, false, true
             ]
         );
+    }
+
+    // Exercise the real polling comparison. An atomic replace can reuse the
+    // timestamp of the previous revision, even on a high-resolution volume.
+    #[::core::prelude::v1::test]
+    fn same_length_updates_publish_a_distinct_stamp_for_the_file_watcher()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use workspace_files::{Prepared, Workspace, prepare};
+
+        let dir = tempfile::tempdir()?;
+        let ws = Workspace::managed(dir.path())?;
+        let mut watcher = Changes::default();
+        let same_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_750_000_000);
+        let mut previous = None;
+        for i in 0..12 {
+            let html = format!("<main>Revision {i:03}</main>");
+            let args = serde_json::json!({
+                "workspace": ws.id(), "action": "write", "path": "report.html", "content": html
+            });
+            let Prepared::Change(change) =
+                prepare(std::slice::from_ref(&ws), "files_change", &args)?
+            else {
+                panic!("expected a file change");
+            };
+            let item = change.commit(|| true)?.artifact.unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&item.path)?
+                .set_modified(same_time)?;
+            let meta = std::fs::metadata(&item.path)?;
+            assert_eq!(meta.modified()?, same_time);
+            assert_eq!(meta.len(), html.len() as u64);
+            let stamp = Stamp::read(&item.path);
+            assert!(stamp.0.is_some());
+            assert_ne!(
+                previous,
+                Some(stamp),
+                "automatic reload would miss revision {i}"
+            );
+            previous = Some(stamp);
+            assert!(!watcher.observe(stamp));
+            assert_eq!(watcher.observe(Stamp::read(&item.path)), i > 0);
+            assert!(!watcher.observe(Stamp::read(&item.path)));
+            assert_eq!(std::fs::read_to_string(&item.path)?, html);
+        }
+        Ok(())
     }
 
     #[::core::prelude::v1::test]

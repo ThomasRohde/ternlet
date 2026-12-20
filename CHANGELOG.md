@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [1.22.0] - 2026-12-20
+## [1.22.1] - 2026-12-20
 
 ### Added
 
@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Recognized local paths stay out of web search, including unsupported or missing files. Opening a local file keeps it out of automatic agent context, external MCP and Canvas tab feeds.
 - You can explicitly share a file’s contents, its rendered page or its local WebMCP tools with one chat. Each local tool call requires approval. Reloading or closing the document ends the live share.
+
+### Fixed
+
+- Automatic reload detects a replacement even when two revisions have the same size and timestamp on drives with Windows file IDs. This is the first Windows release of the 1.22 series.
 
 ## [1.21.0] - 2026-12-20
 
