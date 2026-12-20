@@ -1,6 +1,7 @@
 // Run with node --test tests/webmcp/bridge.test.mjs. Use the actual injected
 // runtime with synthetic controls and a local stand-in for WebView2 messages.
 import { strict as assert } from "node:assert";
+import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -27,13 +28,16 @@ function bridge(forms = []) {
   };
   runInNewContext(source, {
     navigator, document, MutationObserver, queueMicrotask, performance, AbortController, DOMException,
+    crypto: webcrypto,
     window: { chrome: { webview }, location: { origin: "https://fixture.test", href: "https://fixture.test/" } },
   });
   return {
     api: document.modelContext, navigator, send, messages,
     mutate: (attribute) => { if (options.attributeFilter.includes(attribute)) changed(); },
     tools: () => structuredClone(document.modelContext.getRegisteredTools()),
-    invoke: (toolName, args = {}) => send({ type: "invokeTool", callId: "call", toolName, arguments: args }),
+    invoke: (toolName, args = {}, registrationId = document.modelContext.getRegisteredTools()
+      .find((t) => t.name === toolName)?.registrationId) =>
+      send({ type: "invokeTool", callId: "call", toolName, arguments: args, registrationId }),
     cancel: () => send({ type: "cancelInvocation", callId: "call" }),
     results: () => messages.filter((event) => event.type === "invocationResult"),
   };
@@ -114,6 +118,93 @@ test("reusing an execute function keeps the new registration after the old grant
   assert.equal(tools().length, 1);
   latest.abort();
   assert.equal(tools().length, 0);
+});
+
+test("the live registration is stable on refresh but never reused across documents or replacements", async () => {
+  let calls = 0;
+  const definition = {
+    name: "inspect",
+    inputSchema: { type: "object", properties: { topic: { type: "string" } } },
+    execute() { calls++; },
+  };
+  const page = bridge();
+  page.api.registerTool(definition);
+  await tick();
+  const ready = page.messages.find((m) => m.type === "bridgeReady");
+  const snapshot = () => page.messages.filter((m) => m.type === "toolsSnapshot").at(-1);
+  const original = snapshot().tools[0].registrationId;
+  assert.match(ready.documentId, /^[0-9a-f]{32}$/);
+  assert.equal(ready.documentId, snapshot().documentId);
+  assert.equal(original, ready.documentId + ":1");
+
+  const viewed = page.api.getRegisteredTools()[0];
+  viewed.registrationId = "changed";
+  viewed.inputSchema.properties.topic.type = "boolean";
+  page.send({ type: "refreshTools" });
+  await tick();
+  assert.equal(snapshot().tools[0].registrationId, original);
+  assert.equal(snapshot().tools[0].inputSchema.properties.topic.type, "string");
+
+  // Replacement happened after approval and before the browser delivered it.
+  page.api.registerTool(definition);
+  page.invoke("inspect", {}, original);
+  await tick();
+  assert.equal(page.results().at(-1).ok, false);
+  assert.notEqual(snapshot().tools[0].registrationId, original);
+  page.send({ type: "invokeTool", callId: "unbound", toolName: "inspect", arguments: {} });
+  await tick();
+  assert.equal(page.results().at(-1).ok, false);
+  assert.equal(calls, 0);
+
+  const reloaded = bridge();
+  reloaded.api.registerTool(definition);
+  reloaded.invoke("inspect", {}, original);
+  await tick();
+  assert.notEqual(reloaded.tools()[0].registrationId, original);
+  assert.equal(reloaded.results()[0].ok, false);
+  assert.equal(calls, 0);
+  reloaded.invoke("inspect");
+  await tick();
+  assert.equal(reloaded.results().at(-1).ok, true);
+  assert.equal(calls, 1);
+});
+
+test("form replacement or a changed destination invalidates a request still in transit", async () => {
+  const forms = [form([control("password", "password")])];
+  const page = bridge(forms);
+  const initial = page.tools()[0].registrationId;
+  page.send({ type: "refreshTools" });
+  assert.equal(page.tools()[0].registrationId, initial);
+  forms[0] = form([control("password", "password")]);
+  // Deliberately invoke before the asynchronous mutation observer runs.
+  page.invoke("search", {}, initial);
+  await tick();
+  assert.equal(page.results().at(-1).ok, false);
+  const replacement = page.tools()[0].registrationId;
+  assert.notEqual(replacement, initial);
+  forms[0].action = "https://example.test/submit?token=private-marker";
+  page.invoke("search", {}, replacement);
+  await tick();
+  assert.equal(page.results().at(-1).ok, false);
+  assert.notEqual(page.tools()[0].registrationId, replacement);
+  assert.ok(!JSON.stringify(page.messages).includes("private-marker"));
+});
+
+test("changing compatibility cannot revive previously advertised registrations", async () => {
+  const page = bridge([form([control("password", "password")])]);
+  let calls = 0;
+  page.navigator.modelContext.registerTool({ name: "legacy", execute() { calls++; } });
+  const old = page.tools();
+  for (const enabled of [false, true]) {
+    page.send({ type: "updateConfig", enableDeclarativeForms: enabled,
+      enableLegacyNavigatorCompat: enabled });
+  }
+  for (const tool of old) {
+    page.invoke(tool.name, {}, tool.registrationId);
+    await tick();
+    assert.equal(page.results().at(-1).ok, false);
+  }
+  assert.equal(calls, 0);
 });
 
 test("cancelling while waiting for initialization never invokes the tool", async () => {

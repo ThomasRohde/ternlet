@@ -202,6 +202,9 @@ pub enum HostEvent {
     /// The renderer has committed a new document. Downloads never reach this point.
     ContentLoading {
         tab_id: TabId,
+        /// Controller URL at document commit. Later history changes cannot
+        /// confer permissions for a sibling application on the same origin.
+        source: Option<String>,
     },
     NavigationCompleted {
         tab_id: TabId,
@@ -2092,7 +2095,10 @@ mod win {
                 });
                 let url = view.and_then(|v| unsafe { v.Source(&mut raw) }.ok().map(|_| take_pwstr(raw)));
                 published.borrow_mut().commit(committed, url.as_deref().unwrap_or(""));
-                let _ = tx.send(HostEvent::ContentLoading { tab_id });
+                let _ = tx.send(HostEvent::ContentLoading {
+                    tab_id,
+                    source: committed.and(url),
+                });
                 Ok(())
             }));
             let mut token = 0i64;

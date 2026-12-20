@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub mod permissions;
+
 /// Unique identifier for a browser tab within a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TabId(pub u64);
@@ -61,16 +63,21 @@ pub struct CustomToolSpec {
 
 impl CustomToolSpec {
     pub fn to_descriptor(&self, origin: &str) -> ToolDescriptor {
-        ToolDescriptor {
+        let mut tool = ToolDescriptor {
             name: self.name.clone(),
             description: self.description.clone(),
             input_schema: self.input_schema.clone(),
             output_schema: None,
             annotations: self.annotations.clone(),
             source: ToolSource::CustomCached,
+            registration_id: String::new(),
             auto_submit: false,
             origin: origin.to_string(),
-        }
+        };
+        // Cached JavaScript bypasses the page registry. Include its body in
+        // the descriptor comparison without publishing the script to agents.
+        tool.registration_id = permissions::tool_identity(&tool, Some(&self.code));
+        tool
     }
 }
 
@@ -103,6 +110,10 @@ pub struct ToolDescriptor {
     #[serde(default)]
     pub annotations: ToolAnnotations,
     pub source: ToolSource,
+    /// Opaque, per-registration bridge token. An identical re-registration
+    /// still invalidates outstanding calls. Never use as a persistent grant.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub registration_id: String,
     /// True if this is a declarative form with the `toolautosubmit` attribute.
     #[serde(default)]
     pub auto_submit: bool,
@@ -119,6 +130,19 @@ fn default_object_schema() -> Value {
 }
 
 impl ToolDescriptor {
+    /// Validate the bridge's live document binding. A separate controller
+    /// URL check is required to establish where that document was loaded.
+    pub fn belongs_to_document(&self, document_id: &str) -> bool {
+        document_id.len() == 32
+            && document_id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && self.registration_id.split_once(':').is_some_and(|(id, sequence)| {
+                id == document_id
+                    && sequence.len() <= 20
+                    && sequence.starts_with(|c| matches!(c, '1'..='9'))
+                    && sequence.parse::<u64>().is_ok()
+            })
+    }
+
     pub fn is_read_only(&self) -> bool {
         self.annotations.read_only_hint.unwrap_or(false)
     }
@@ -221,6 +245,7 @@ pub struct ToolInvocationResult {
 pub enum BridgeToHostMessage {
     /// Bridge initialized on a new document.
     BridgeReady {
+        document_id: String,
         url: String,
         origin: String,
         native_document_model_context: bool,
@@ -228,6 +253,7 @@ pub enum BridgeToHostMessage {
     },
     /// Full snapshot of currently registered tools in the document.
     ToolsSnapshot {
+        document_id: String,
         url: String,
         origin: String,
         /// Advisory only. A matching control grants no authority.
@@ -273,6 +299,7 @@ pub enum HostToBridgeMessage {
     InvokeTool {
         call_id: String,
         tool_name: String,
+        registration_id: String,
         arguments: Value,
     },
     /// Abort an in-flight tool execution via its `AbortSignal`.
@@ -430,6 +457,7 @@ mod tests {
     #[test]
     fn roundtrip_bridge_to_host_snapshot() {
         let msg = BridgeToHostMessage::ToolsSnapshot {
+            document_id: "0123456789abcdef0123456789abcdef".into(),
             has_site_tools_control: true,
             url: "http://127.0.0.1:4567/".into(),
             origin: "http://127.0.0.1:4567".into(),
@@ -451,6 +479,7 @@ mod tests {
                     ..Default::default()
                 },
                 source: ToolSource::DeclarativeForm,
+                registration_id: "0123456789abcdef0123456789abcdef:1".into(),
                 auto_submit: true,
                 origin: "http://127.0.0.1:4567".into(),
             }],
@@ -484,6 +513,7 @@ mod tests {
             output_schema: None,
             annotations: ToolAnnotations::default(),
             source: ToolSource::ImperativeDocument,
+            registration_id: String::new(),
             auto_submit: false,
             origin: "http://127.0.0.1:4567".into(),
         };
@@ -501,12 +531,14 @@ mod tests {
     fn roundtrip_host_to_bridge_invoke() {
         let msg = HostToBridgeMessage::InvokeTool {
             call_id: "call-123".into(),
+            registration_id: "0123456789abcdef0123456789abcdef:1".into(),
             tool_name: "add_to_cart".into(),
             arguments: serde_json::json!({ "sku": "SKU-42", "qty": 2 }),
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(json.contains("\"callId\""), "expected camelCase callId in {json}");
         assert!(json.contains("\"toolName\""), "expected camelCase toolName in {json}");
+        assert!(json.contains("\"registrationId\""));
         let parsed: HostToBridgeMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, msg);
 

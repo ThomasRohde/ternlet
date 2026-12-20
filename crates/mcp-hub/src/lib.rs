@@ -2363,6 +2363,7 @@ mod tests {
         assert!(handle.endpoint_url().ends_with("/mcp"));
 
         let t1 = ToolDescriptor {
+            registration_id: String::new(),
             name: "filter_products".into(),
             description: "Filter store items".into(),
             input_schema: serde_json::json!({ "type": "object", "properties": {} }),
@@ -2376,6 +2377,7 @@ mod tests {
             origin: "http://127.0.0.1:9999".into(),
         };
         let t2 = ToolDescriptor {
+            registration_id: String::new(),
             name: "get_weather".into(),
             description: "Read forecast".into(),
             input_schema: serde_json::json!({ "type": "object", "properties": {} }),

@@ -224,6 +224,8 @@ struct TabState {
     evidence: chrome::Evidence,
     binding_epoch: Uuid,
     document_epoch: Uuid,
+    committed_url: Option<String>,
+    bridge_id: Option<String>,
     // The address can change while WebView2 is still rendering the old file.
     departing_local: bool,
     preview_chat: Option<(TabId, Uuid)>,
@@ -286,6 +288,8 @@ impl TabState {
             native_tools: Vec::new(),
             binding_epoch: Uuid::new_v4(),
             document_epoch: Uuid::new_v4(),
+            committed_url: None,
+            bridge_id: None,
             departing_local: false,
             preview_chat: None,
             has_site_tools_control: false,
@@ -5698,6 +5702,7 @@ impl BrowserApp {
         }
 
         let msg = HostToBridgeMessage::InvokeTool {
+            registration_id: tool.registration_id.clone(),
             call_id: call_id.clone(),
             tool_name: tool_name.clone(),
             arguments: arguments.clone(),
@@ -6283,7 +6288,14 @@ impl BrowserApp {
                 }
                 self.sync_mcp_hub();
             }
-            HostEvent::ContentLoading { tab_id } => self.forget_document_state(tab_id),
+            HostEvent::ContentLoading { tab_id, source } => {
+                self.forget_document_state(tab_id);
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.committed_url = source;
+                    tab.bridge_id = None;
+                    tab.reset_tools();
+                }
+            }
             HostEvent::NavigationCompleted { tab_id, success, retained_source, document, connection } => {
                 if !success { self.interrupt_handoff(tab_id); }
                 let mut completed_url_title: Option<(String, String, bool)> = None;
@@ -7160,6 +7172,7 @@ impl BrowserApp {
     ) {
         match msg {
             BridgeToHostMessage::BridgeReady {
+                document_id,
                 url,
                 origin,
                 native_document_model_context,
@@ -7168,6 +7181,11 @@ impl BrowserApp {
                 let Some(tab) = self.tab_mut(tab_id).filter(|tab| tab.accepts_bridge_document(&url)) else {
                     return;
                 };
+                if document_id.len() != 32 || !document_id.bytes().all(|b| b.is_ascii_hexdigit())
+                    || tab.bridge_id.as_ref().is_some_and(|id| id != &document_id) {
+                    return;
+                }
+                tab.bridge_id = Some(document_id);
                 tab.native_doc_api = native_document_model_context;
                 tab.native_nav_api = native_navigator_model_context;
                 self.reconcile_tab_tools(tab_id, window, cx);
@@ -7179,6 +7197,7 @@ impl BrowserApp {
                 );
             }
             BridgeToHostMessage::ToolsSnapshot {
+                document_id,
                 url,
                 tools,
                 has_site_tools_control,
@@ -7187,14 +7206,27 @@ impl BrowserApp {
                 let Some(tab) = self.tab_mut(tab_id).filter(|tab| tab.accepts_bridge_document(&url)) else {
                     return;
                 };
+                if tab.bridge_id.as_ref() != Some(&document_id) {
+                    return;
+                }
                 let rescanned = (std::mem::take(&mut tab.rescan_pending) && !tab.is_inprivate)
                     .then(|| tab.tools.clone());
                 tab.has_site_tools_control = has_site_tools_control;
                 // A bridge message cannot confer a different origin's grants.
+                let mut names = HashSet::new();
+                let mut duplicates = HashSet::new();
+                for tool in &tools {
+                    if !names.insert(&tool.name) {
+                        duplicates.insert(tool.name.clone());
+                    }
+                }
                 tab.native_tools = tools
                     .into_iter()
                     .filter(|tool| {
-                        !tool.source.is_custom()
+                        matches!(tool.source, ToolSource::ImperativeDocument
+                            | ToolSource::ImperativeNavigatorLegacy | ToolSource::DeclarativeForm)
+                            && !duplicates.contains(&tool.name)
+                            && tool.belongs_to_document(&document_id)
                             && storage::url_matches_approval_scope(
                                 &tab.url,
                                 &tab.origin,

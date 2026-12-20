@@ -8,4 +8,6 @@ license.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
+url = "2"
 uuid.workspace = true

@@ -270,6 +270,7 @@ mod tests {
     fn report_detects_legacy_and_missing_annotations() {
         let tools = vec![
             ToolDescriptor {
+                registration_id: String::new(),
                 name: "good_tool".into(),
                 description: "Well-formed tool".into(),
                 input_schema: serde_json::json!({ "type": "object", "properties": {} }),
@@ -283,6 +284,7 @@ mod tests {
                 origin: "https://demo.test".into(),
             },
             ToolDescriptor {
+                registration_id: String::new(),
                 name: "legacy_tool".into(),
                 description: "".into(),
                 input_schema: serde_json::json!({ "type": "object", "properties": {} }),

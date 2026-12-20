@@ -6,6 +6,13 @@
   }
   window.__TERNLET_BRIDGE_INSTALLED__ = true;
 
+  // Correlate a host request with the exact registration that advertised it.
+  // These identifiers confer no authority. The controller owns site identity.
+  const documentId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let generation = 0;
+  const nextId = () => documentId + ":" + (++generation);
+
   const initialConfig = Object.assign(
     {
       enableLegacyNavigatorCompat: true,
@@ -98,13 +105,18 @@
 
   function collectAllTools() {
     const list = [];
+    // Neither getRegisteredTools nor a posted snapshot may hand out a
+    // mutable reference to the registry's own schema.
+    const snapshot = (entry) => ({
+      ...safeCloneJson(entry.descriptor), registrationId: entry.registrationId,
+    });
     for (const [name, entry] of state.imperativeTools) {
-      if (activeImperativeTool(name)) list.push(entry.descriptor);
+      if (activeImperativeTool(name)) list.push(snapshot(entry));
     }
     if (state.config.enableDeclarativeForms) {
       for (const entry of state.declarativeTools.values()) {
         if (!activeImperativeTool(entry.descriptor.name)) {
-          list.push(entry.descriptor);
+          list.push(snapshot(entry));
         }
       }
     }
@@ -121,6 +133,7 @@
       state.snapshotScheduled = false;
       postToHost({
         type: "toolsSnapshot",
+        documentId,
         url: currentUrl(),
         origin: currentOrigin(),
         tools: collectAllTools(),
@@ -185,7 +198,11 @@
       origin: currentOrigin(),
     };
 
-    const registration = { descriptor, execute, source };
+    const registration = { descriptor, execute, source, registrationId: nextId() };
+    // A shadowed form cannot resume an earlier pending call when this
+    // imperative registration is later removed.
+    const form = state.declarativeTools.get(name);
+    if (form) form.registrationId = nextId();
     state.imperativeTools.set(name, registration);
     emitTrace("toolRegistered", `Registered '${name}' (${source})`, {
       name,
@@ -338,6 +355,10 @@
 
   function scanDeclarativeForms() {
     if (!state.config.enableDeclarativeForms || !document.body) {
+      if (state.declarativeTools.size) {
+        state.declarativeTools.clear();
+        emitToolsSnapshot();
+      }
       return;
     }
 
@@ -362,25 +383,27 @@
         origin: currentOrigin(),
       };
       const previous = state.declarativeTools.get(name);
+      // Form routes can contain private query parameters. Compare locally,
+      // never include the submission URL in an advertised tool definition.
+      const route = JSON.stringify([
+        form.getAttribute("method"), form.getAttribute("action"),
+        String(form.action || ""), form.getAttribute("target"), form.getAttribute("enctype"),
+      ]);
       // Mutation observers also run for unrelated DOM updates. Keep the identity
       // of an unchanged form, but invalidate calls if its element or schema changed.
-      nextMap.set(name, previous?.form === form &&
+      nextMap.set(name, previous?.form === form && previous.route === route &&
         JSON.stringify(previous.descriptor) === JSON.stringify(descriptor)
-        ? previous : { descriptor, form });
+        ? previous : { descriptor, form, route, registrationId: nextId() });
     }
 
     const prevNames = Array.from(state.declarativeTools.keys()).sort().join("|");
     const nextNames = Array.from(nextMap.keys()).sort().join("|");
-    const prevJson = JSON.stringify(
-      Array.from(state.declarativeTools.values()).map((v) => v.descriptor)
-    );
-    const nextJson = JSON.stringify(
-      Array.from(nextMap.values()).map((v) => v.descriptor)
-    );
+    const changed = state.declarativeTools.size !== nextMap.size ||
+      Array.from(nextMap).some(([name, entry]) => state.declarativeTools.get(name) !== entry);
 
     state.declarativeTools = nextMap;
 
-    if (prevJson !== nextJson) {
+    if (changed) {
       if (prevNames !== nextNames) {
         emitTrace(
           "declarativeScan",
@@ -548,7 +571,7 @@
 
   // --- Tool Invocation Dispatcher ---
 
-  async function handleInvokeTool(callId, toolName, args) {
+  async function handleInvokeTool(callId, toolName, args, registrationId) {
     const start = performance.now();
     emitTrace("invocationStart", `Calling '${toolName}'`, { callId, toolName });
 
@@ -560,15 +583,20 @@
     });
 
     try {
-      // The host checked the registration before dispatch. A page may withdraw or
-      // replace it under the same name while its initialization promise is pending.
+      // Registration can change even between host dispatch and delivery to
+      // this listener, before the mutation observer's next scheduled scan.
       const imp = activeImperativeTool(toolName);
+      if (!imp) scanDeclarativeForms();
       const decl = !imp && state.config.enableDeclarativeForms && state.declarativeTools.get(toolName);
+      if (!registrationId || (imp || decl)?.registrationId !== registrationId) {
+        throw new Error(`WebMCP tool '${toolName}' changed before execution. Review it and try again.`);
+      }
       if (state.pendingWaitPromises.size > 0) {
         await Promise.race([Promise.allSettled(Array.from(state.pendingWaitPromises)), cancelled]);
         signal.throwIfAborted();
         if (decl) scanDeclarativeForms();
-        if (imp !== activeImperativeTool(toolName) ||
+        if ((imp || decl).registrationId !== registrationId ||
+            imp !== activeImperativeTool(toolName) ||
             (decl && (!state.config.enableDeclarativeForms || state.declarativeTools.get(toolName) !== decl))) {
           throw new Error(`WebMCP tool '${toolName}' changed while waiting. Review it and try again.`);
         }
@@ -766,7 +794,7 @@
 
       switch (msg.type) {
         case "invokeTool":
-          handleInvokeTool(msg.callId, msg.toolName, msg.arguments);
+          handleInvokeTool(msg.callId, msg.toolName, msg.arguments, msg.registrationId);
           break;
         case "cancelInvocation": {
           const ctrl = state.inFlightCalls.get(msg.callId);
@@ -782,6 +810,11 @@
           emitToolsSnapshot();
           break;
         case "updateConfig":
+          if (state.config.enableLegacyNavigatorCompat && !msg.enableLegacyNavigatorCompat) {
+            for (const entry of state.imperativeTools.values()) {
+              if (entry.source === "imperativeNavigatorLegacy") entry.registrationId = nextId();
+            }
+          }
           state.config.enableLegacyNavigatorCompat = !!msg.enableLegacyNavigatorCompat;
           state.config.enableDeclarativeForms = !!msg.enableDeclarativeForms;
           syncNavigatorCompatExposure();
@@ -833,6 +866,7 @@
         "aria-label", "aria-hidden", "hidden", "toolname", "tooldescription", "toolautosubmit",
         "toolparamdescription", "name", "required", "method", "disabled", "type", "autocomplete",
         "min", "max", "checked", "selected", "value", "placeholder",
+        "action", "target", "enctype", "href",
       ],
     });
   }
@@ -845,6 +879,7 @@
 
   postToHost({
     type: "bridgeReady",
+    documentId,
     url: currentUrl(),
     origin: currentOrigin(),
     nativeDocumentModelContext,
