@@ -449,13 +449,15 @@ mod tests {
                     {"kind":"reject_once","optionId":"no","name":"Deny"}
                 ]
             })).unwrap();
+            let request = ProviderPermission::new(AgentKind::OpenAiCodex, request, None, "");
             let (response, ()) = tokio::join!(permission_response(request, &tx), async {
-                let Some(AgentEvent::Permission { title, reply }) = rx.recv().await else {
+                let Some(AgentEvent::Permission { request, reply }) = rx.recv().await else {
                     panic!()
                 };
-                assert!(title.contains("example"));
+                assert_eq!(request.title, "Run");
+                assert!(request.details().contains("example"));
                 if let Some(allow) = decision {
-                    reply.send(allow).unwrap();
+                    reply.send(if allow { request.allow_once() } else { request.reject_once() }).unwrap();
                 }
             });
             assert_eq!(

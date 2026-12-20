@@ -121,9 +121,12 @@ async fn exercise(acp: bool) {
                     reply.clear();
                     handle.send_prompt("Repeat the previous title from memory exactly. No tools.".into())?;
                 }
-                AgentEvent::Permission {title,reply} => {
-                    let _ = reply.send(!greeting && !resumed && title.contains("browser_list_tabs"));
-                    eprintln!("Permission: {title}");
+                AgentEvent::Permission {request,reply} => {
+                    let fields = &request.acp().tool_call.fields;
+                    let allowed = !greeting && !resumed &&
+                        matches!(fields.name.as_deref(), Some("mcp__ternlet__browser_list_tabs" | "browser_list_tabs"));
+                    let _ = reply.send(if allowed { request.allow_once() } else { request.reject_once() });
+                    eprintln!("Provider question for browser_list_tabs matched: {allowed}");
                 }
                 AgentEvent::Warning(w) => eprintln!("Warning: {w}"),
                 AgentEvent::Error(e) => anyhow::bail!("{e}"),

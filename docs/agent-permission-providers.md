@@ -1,0 +1,57 @@
+# Provider permissions in Ternlet
+
+A provider may ask whether it can send a tool call. Ternlet decides separately whether the actual tool can run. The **Tools** panel controls which capabilities are available. **Agent permissions** govern operations within that access. The provider's **Mode** menu, when offered, changes how the external agent works. Ternlet does not change that mode when you trust an application.
+
+A provider approval cannot enable disabled tools, select a website or workspace, authorize shell access through an application grant, or waive a sensitive disclosure review. An external agent can have its own tools, permissions and saved settings. Ternlet controls only the capabilities it supplies.
+
+## Compatibility matrix
+
+Results below distinguish live provider checks on Windows on 20 December 2026 from installed adapter inspection and offline protocol fixtures. The live checks used disposable working directories and synthetic tools. The desktop verification report covers the native application and Kinetic Studio.
+
+| Route and installed version | Identity and provider choices | What happens in Ternlet | Evidence |
+| --- | --- | --- | --- |
+| [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) 1.5.18 | Programmatic tool name, call ID and raw input. The tested requests offered only Allow and Deny, both once. CLI permission rules can also apply. | A verified private stdio call can proceed to Ternlet for the real decision. Other requests require review. | Live before and after results below. |
+| [GitHub Copilot ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) 1.0.39 | The installed MCP permission mapper sends a title, kind and arguments. It omits separate server and tool identity. Its “Always allow” can cover different categories for the provider session. | Review once. Ternlet cannot reliably distinguish a narrowly scoped MCP grant from a broader provider action. | Inspected installed adapter. No live permission claim. |
+| [Claude Code ACP](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/permissions/options/tools.ts) 0.88.0 with Claude Code 2.1.353 | ACP name, input and Claude metadata. The adapter can offer a one-time choice or a provider settings update. Plan changes can use different option IDs. | One-time provider review when requested. No automatic provider settings updates. The host requests an empty built-in tool set and disables bypass mode. | Live synthetic `studio_describe` and `scene_apply` in separate ACP sessions each reached the test server once with zero ACP questions. The fixture used strict MCP configuration. |
+| [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) 2.1.353 | Non-interactive stream JSON. The CLI has its own tool and permission settings. | The existing command supplies only the Ternlet MCP configuration, disables built-in tools and permits that server for this process. No ACP card. Ternlet still checks each operation. | Installed flags and offline launcher tests. |
+| [Codex ACP](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/air-extensions.md) 2.1.1 with Codex CLI 0.178.0 | ACP call ID and metadata. The adapter distinguishes MCP tool approval, ordinary elicitation, commands, file changes and sandbox requests. Available choices vary. | Explicit provider review. A marked MCP tool approval can offer a Codex-session choice. Turn-scoped permission requests have their own labels. Provider policy amendments and external persistent choices are excluded. | Live synthetic `studio_describe` reached the server once with zero ACP questions. Offline tests verify the distinct response IDs. |
+| [Codex CLI](https://developers.openai.com/codex/cli/reference/) 0.178.0 | Non-interactive JSON events. The CLI controls its own sandbox. | The existing runner requests read-only sandboxing and no interactive privilege escalation. No ACP card. Ternlet checks calls received on the private endpoint. | Installed version and offline launcher tests. |
+| [Gemini CLI ACP](https://geminicli.com/docs/cli/acp-mode/) 0.65.0 | Current documentation describes `_meta["gemini-cli"].mcp` with server and tool names. The installed permission mapper omits this metadata. It has separate tool, server and saved choices. | Review once. A tool-only Gemini session choice is available only with the documented structured Ternlet target and matching option ID. Server-wide and permanently saved choices are excluded. | Installed adapter inspection and protocol fixtures. No live permission claim. |
+| [Custom ACP](https://agentclientprotocol.com/protocol/v1/tool-calls) | The executable chooses its options, metadata and modes. Labels and names are untrusted. | Explicit one-time review when available. No Antigravity forwarding, implicit persistence or inferred permission from a matching name. | Local subprocess fixtures including concurrent sessions, cancellation and stale responses. |
+| [Native Claude Messages API](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) | Structured client tool use with call ID, name and input. | Ternlet receives the operation directly. No separate ACP decision. | Offline streaming fixture. |
+| [OpenAI-compatible APIs](https://developers.openai.com/api/docs/guides/function-calling) and local models | Function call ID, name and JSON arguments. Actual model support varies. | Ternlet receives the operation directly. No ACP decision. Tools-off conversations reject unsolicited calls. | Offline Chat Completions fixture. |
+
+The earlier [attachment compatibility checks](agent-provider-support.md) encountered a Copilot usage limit and a Gemini client compatibility error. They did not verify permission behavior for either provider. Credentials, usage limits, model support and external configuration can change the observed results.
+
+## How Antigravity forwarding works
+
+The host launches the installed Windows `agy.exe` with `acp --stdio`. The tested adapter emits an in-progress tool call, a pending update and a permission request. The host checks the active ACP session and one unused call ID. The programmatic name and structured input must agree across the sequence. A display title, tool summary or look-alike name cannot establish identity.
+
+The host binds a fresh, random server name to the private Ternlet stdio bridge for one connection. This name is visible to the model. It is independent of the private endpoint credential. The host verifies that the tool is currently advertised, checks the tested option IDs and allows only the one-time forwarding response. The application checks the active task and tool availability again. No approval is stored for the eventual MCP call.
+
+The actual MCP request carries its own arguments. At that boundary Ternlet resolves the current destination, registered tool and applicable policy. A different payload has no earlier approval to consume. A cancelled turn clears pending matches. A retired call ID cannot be reused on that connection. A new connection has a different server name and a fresh ledger. No provider response alone causes an operation.
+
+### When a separate provider question remains
+
+- An unrecognized adapter version, a custom launcher, a public or HTTP endpoint, an ambiguous tool or missing call information falls back to review. The verified version is 1.5.18 at the default Windows installation under `AppData/Local/agy/bin` in the user's home directory. The integration does not depend on a particular model.
+- [Antigravity permissions](https://antigravity.google/docs/permissions/?tab=cli) support rules such as `mcp(ternlet/studio_describe)`. Denials take priority over review rules, then allowances. To preserve existing rules, the host keeps the original server name and manual path when it finds MCP rules or cannot safely interpret the default settings file. Ternlet only reads the relevant settings and never writes provider preferences.
+- In the installed version, `agy acp --settings` rejected the flag. Putting a session-only `--settings` override before `acp` initialized successfully, but the narrowly named synthetic read still prompted. Ternlet does not rely on this override or use a blanket permission flag.
+- For other ACP agents, a response is bound to the exact question, including when two sessions use identical IDs. Missing or duplicate option identifiers fail closed. An unsupported or ambiguous choice is never replaced with an “always” response. An ACP option labeled “always” can have materially different effects across providers.
+- If the remaining question is about sharing private information, changing a file or a privileged operation, review the destination and proposed action. An application grant cannot remove those safeguards.
+
+## Reproducing the checks
+
+Run the offline host and parallel ACP fixtures with `cargo test --locked -p agent-host`. They include malformed choices, changed arguments, missing metadata, cross-request replies, concurrent calls, expired matches and provider restrictions.
+
+The opt-in probe below uses the installed Antigravity login and can consume account quota. It creates temporary data and working directories. Its three synthetic tools return receipts without reading a website or applying changes to a real scene.
+
+```powershell
+cargo run --locked -p agent-host --example permission_probe -- --live
+```
+
+| Synthetic studio sequence | ACP questions received | Automatic forwarding decisions | Provider questions requiring manual review | Verified MCP calls |
+| --- | ---: | ---: | ---: | ---: |
+| Standard server name before integration | 3 | 0 | 3 | 3 |
+| New agent host with verified bridge | 3 | 3 | 0 | 3 |
+
+The baseline protocol harness answered each matching request individually. The new host probe required a verified handoff for each of `studio_describe`, `scene_inspect` and `scene_apply`. It rejected any other request. These counts measure the provider boundary. They exclude Ternlet's own application policy and browser approval cards.

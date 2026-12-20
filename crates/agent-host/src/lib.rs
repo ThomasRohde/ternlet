@@ -12,10 +12,13 @@ mod codex;
 mod message;
 #[cfg(test)]
 mod multimodal_tests;
+mod permission;
 mod preferences;
 mod process;
 mod usage;
 pub use preferences::AgentPreferences;
+pub use permission::{PermissionReply, ProviderPermission};
+use permission::{Antigravity, permission_response};
 pub use message::{AgentMessage, PromptCapabilities, PromptPart};
 
 #[cfg(not(windows))]
@@ -24,8 +27,8 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, McpServer, McpServerHttp, McpServerStdio,
-    NewSessionRequest, PermissionOptionKind, PromptRequest, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
+    NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse,
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigSelectOptions, SessionModeState, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest,
@@ -311,8 +314,8 @@ impl SessionSelector {
 #[derive(Debug)]
 pub enum AgentEvent {
     Permission {
-        title: String,
-        reply: oneshot::Sender<bool>,
+        request: Box<ProviderPermission>,
+        reply: oneshot::Sender<PermissionReply>,
     },
     Warning(String),
     Status(String),
@@ -509,38 +512,6 @@ impl AgentSessionHandle {
     }
 }
 
-/// Never convert a one-time decision into a persistent permission. Dropping
-/// the card (Stop, disconnect, or window close) is equivalent to declining.
-async fn permission_response(
-    request: RequestPermissionRequest,
-    events: &mpsc::UnboundedSender<AgentEvent>,
-) -> RequestPermissionResponse {
-    let option = |kind| request.options.iter().find(|opt| opt.kind == kind);
-    let mut selected = option(PermissionOptionKind::RejectOnce);
-    if let Some(allow) = option(PermissionOptionKind::AllowOnce) {
-        let mut title = request
-            .tool_call
-            .fields
-            .title
-            .clone()
-            .unwrap_or_else(|| "Agent action".into());
-        if let Some(input) = &request.tool_call.fields.raw_input {
-            title.push_str(&format!("\n{input:#}"));
-        }
-        let (reply, result) = oneshot::channel();
-        let _ = events.send(AgentEvent::Permission { title, reply });
-        if result.await.unwrap_or(false) {
-            selected = Some(allow);
-        }
-    }
-    RequestPermissionResponse::new(match selected {
-        Some(opt) => RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-            opt.option_id.clone(),
-        )),
-        None => RequestPermissionOutcome::Cancelled,
-    })
-}
-
 /// Start an embedded agent session connected to `mcp_hub`.
 pub fn spawn_agent_session(
     kind: AgentKind,
@@ -619,6 +590,11 @@ pub fn spawn_agent_session_with_preferences(
                 config = config.env("CODEX_PATH", bin.to_string_lossy().to_string());
             }
         }
+        let executable = config.command().to_owned();
+        let agy = std::sync::Arc::new(std::sync::OnceLock::<Antigravity>::new());
+        let agy_updates = agy.clone();
+        let agy_permissions = agy.clone();
+        let permission_endpoint = mcp_endpoint_url.clone();
         #[cfg(not(windows))]
         let agent = AcpAgent::new(config);
         #[cfg(windows)]
@@ -655,7 +631,11 @@ pub fn spawn_agent_session_with_preferences(
                     if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
                         let _ = selector_tx.send((notification.session_id, update.config_options));
                     } else if notifications.borrow().as_ref() == Some(&notification.session_id) {
-                        match notification.update {
+                        let mut update = notification.update;
+                        if let Some(agy) = agy_updates.get() {
+                            agy.observe(&mut update);
+                        }
+                        match update {
                             SessionUpdate::UsageUpdate(update) => {
                                 if let Some(cost) = update.cost.filter(|c| {
                                     c.currency.eq_ignore_ascii_case("USD") && c.amount >= 0.0 && c.amount.is_finite()
@@ -693,6 +673,8 @@ pub fn spawn_agent_session_with_preferences(
                     if current.borrow_and_update().as_ref() != Some(&request.session_id) {
                         return responder.respond(denied);
                     }
+                    let handoff = agy_permissions.get().and_then(|agy| agy.take(&request));
+                    let request = ProviderPermission::new(kind, request, handoff, &permission_endpoint);
                     let response = tokio::select! {
                         biased;
                         _ = current.changed() => denied,
@@ -740,7 +722,13 @@ pub fn spawn_agent_session_with_preferences(
                         "ACP + HTTP MCP".to_string()
                     } else if let Ok(current_exe) = std::env::current_exe() {
                         let _ = ev_tx.send(AgentEvent::Status("Creating ACP session with stdio MCP bridge...".into()));
-                        let stdio_srv = McpServerStdio::new("ternlet", current_exe).args(vec![
+                        if let Some(bound) = Antigravity::bind(
+                            kind, &executable, init_resp.agent_info.as_ref(), &mcp_hub,
+                        ) {
+                            let _ = agy.set(bound);
+                        }
+                        let server = agy.get().map_or("ternlet", Antigravity::server);
+                        let stdio_srv = McpServerStdio::new(server, current_exe).args(vec![
                             "--mcp-stdio-bridge".to_string(),
                             stdio_addr.clone(),
                         ]);
@@ -932,6 +920,9 @@ pub fn spawn_agent_session_with_preferences(
                                     }
                                 };
                                 turn.send_replace(None);
+                                if let Some(agy) = agy.get() {
+                                    agy.end_turn();
+                                }
                                 let Some(result) = result else { continue };
                                 let event = match result {
                                     Ok(resp) => {
@@ -2314,13 +2305,15 @@ mod tests {
                 ]
             })).unwrap();
             let (events, mut rx) = mpsc::unbounded_channel();
+            let request = ProviderPermission::new(AgentKind::CustomAcp, request, None, "");
             let response = tokio::spawn(async move { permission_response(request, &events).await });
-            let Some(AgentEvent::Permission { title, reply }) = rx.recv().await else {
+            let Some(AgentEvent::Permission { request, reply }) = rx.recv().await else {
                 panic!("expected an inline question");
             };
-            assert_eq!(title, "Test question");
+            assert_eq!(request.title, "Test question");
+            assert!(request.choices().is_empty());
             if let Some(allow) = answer {
-                reply.send(allow).unwrap();
+                reply.send(if allow { request.allow_once() } else { request.reject_once() }).unwrap();
             } else {
                 drop(reply);
             }

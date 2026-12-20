@@ -721,8 +721,8 @@ async fn run_probe(
                 message: reason, ..
             } => anyhow::bail!("{reason}"),
             AgentEvent::ToolCallStarted { .. } => anyhow::bail!("Unexpected tool call"),
-            AgentEvent::Permission { reply, .. } => {
-                let _ = reply.send(false);
+            AgentEvent::Permission { request, reply } => {
+                let _ = reply.send(request.reject_once());
             }
             AgentEvent::TurnCompleted { .. } => {
                 let answer = answer.trim().to_ascii_lowercase();

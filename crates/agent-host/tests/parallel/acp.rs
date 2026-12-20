@@ -351,9 +351,10 @@ async fn overlapping_adapters_use_only_their_own_events() {
         let mut approvals = vec![];
         for (events, name) in [(&mut a_events, "first"), (&mut b_events, "second")] {
             assert!(matches!(event(events).await, AgentEvent::TextDelta(t) if t == format!("{name} start")));
-            let AgentEvent::Permission { title, reply } = event(events).await else { panic!("approval") };
-            assert_eq!(title, format!("Review {name}"));
-            approvals.push(reply);
+            let AgentEvent::Permission { request, reply } = event(events).await else { panic!("approval") };
+            assert_eq!(request.title, format!("Review {name}"));
+            assert_eq!(request.handoff_tool(), None);
+            approvals.push((reply, request.allow_once()));
         }
 
         // Two separate ACP permission waits must not inhibit an API call.
@@ -364,19 +365,20 @@ async fn overlapping_adapters_use_only_their_own_events() {
         reply(socket, "200 OK", answer("done")).await;
         completed(&mut turn, "done").await;
 
-        approvals.remove(0).send(true).unwrap();
+        let (reply, decision) = approvals.remove(0);
+        reply.send(decision).unwrap();
         assert!(matches!(event(&mut a_events).await, AgentEvent::TextDelta(t) if t == "first approved"));
         assert!(matches!(event(&mut a_events).await, AgentEvent::Usage {
             input_tokens: 88, output_tokens: 12, cost_usd: Some(0.04)
         }));
         assert!(matches!(event(&mut a_events).await, AgentEvent::TurnCompleted {stop_reason} if stop_reason == "EndTurn"));
-        assert!(!approvals[0].is_closed() && b_events.try_recv().is_err());
+        assert!(!approvals[0].0.is_closed() && b_events.try_recv().is_err());
 
         b.cancel_turn();
         assert!(matches!(event(&mut b_events).await, AgentEvent::TurnCompleted {stop_reason} if stop_reason == "Cancelled"));
-        let mut stale = approvals.pop().unwrap();
+        let (mut stale, decision) = approvals.pop().unwrap();
         stale.closed().await;
-        assert!(stale.send(true).is_err());
+        assert!(stale.send(decision).is_err());
         a.shutdown();
         drop(b);
         assert!(matches!(event(&mut a_events).await, AgentEvent::Disconnected));
