@@ -61,7 +61,11 @@ impl Cache {
             && old.current == tab.url
             && old.committed == tab.committed_url
             && old.needs_access == tab.needs_site_access()
-            && old.workspaces.iter().map(String::as_str).eq(workspaces.clone())
+            && old
+                .workspaces
+                .iter()
+                .map(String::as_str)
+                .eq(workspaces.clone())
             && &old.profile == policy.profile
             && old.leases == policy.leases
             && &old.denied == policy.denied
@@ -88,7 +92,10 @@ impl Cache {
 
 impl BrowserApp {
     pub(super) fn composer_badge(&self, who: Caller, policy: &Policy<'_>) -> Badge {
-        let Some(tab) = self.active_tab().filter(|t| t.agent_visible() && !t.loading) else {
+        let Some(tab) = self
+            .active_tab()
+            .filter(|t| t.agent_visible() && !t.loading)
+        else {
             self.centre.badge.clear();
             return Badge::default();
         };
@@ -103,21 +110,24 @@ impl BrowserApp {
         };
         let workspaces = local.folders.iter().chain(&local.managed).map(|w| w.id());
         self.centre.badge.get(inputs, tab, policy, workspaces, || {
-            let app = tab.permission_site().key().map(|key| (
-                key,
-                tab.binding_epoch,
-                self.app_status(tab),
-                !self.application_blocked(tab) && !tab.tools.is_empty(),
-            ));
+            let app = tab.permission_site().key().map(|key| {
+                (
+                    key,
+                    tab.binding_epoch,
+                    self.app_status(tab),
+                    !self.application_blocked(tab) && !tab.tools.is_empty(),
+                )
+            });
             let trusted = policy.mode == Mode::Trusted
                 && inputs.groups.websites
                 && !tab.needs_site_access()
                 && policy.rules(who, Some(tab.binding_epoch)).any(|(r, _)| {
                     r.access == Access::Trust
                         && r.targets(who.actor, tab.permission_site(), None)
-                        && tab.tools.iter().any(|d| {
-                            r.covers(d) && self.preview_tool(tab, d).decision.automatic()
-                        })
+                        && tab
+                            .tools
+                            .iter()
+                            .any(|d| r.covers(d) && self.preview_tool(tab, d).decision.automatic())
                 });
             Badge { app, trusted }
         })
@@ -129,7 +139,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn unchanged_draws_do_no_policy_work_and_every_live_input_replaces_the_badge() {
         let cache = Cache::default();
         let calls = Cell::new(0);
@@ -140,33 +150,57 @@ mod tests {
         let mut workspaces: Vec<&str> = vec![];
         let mut inputs = Inputs {
             caller: Caller {
-                actor: Actor { kind: AgentKind::Antigravity, generation: None },
-                owner: tab.id, conversation: Uuid::new_v4(), task: None,
+                actor: Actor {
+                    kind: AgentKind::Antigravity,
+                    generation: None,
+                },
+                owner: tab.id,
+                conversation: Uuid::new_v4(),
+                task: None,
             },
-            mode: Mode::Balanced, groups: ToolGroups::default(),
-            local: Uuid::new_v4(), sensitive: false, load_failed: false,
+            mode: Mode::Balanced,
+            groups: ToolGroups::default(),
+            local: Uuid::new_v4(),
+            sensitive: false,
+            load_failed: false,
         };
         macro_rules! draw {
             () => {
-                cache.get(inputs, &tab, &Policy {
-                    mode: inputs.mode, profile: &profile, leases: &leases, denied: &denied
-                }, workspaces.iter().copied(), || {
-                    calls.set(calls.get() + 1);
-                    Badge { trusted: inputs.mode == Mode::Trusted && !leases.is_empty(), app: None }
-                })
-            }
+                cache.get(
+                    inputs,
+                    &tab,
+                    &Policy {
+                        mode: inputs.mode,
+                        profile: &profile,
+                        leases: &leases,
+                        denied: &denied,
+                    },
+                    workspaces.iter().copied(),
+                    || {
+                        calls.set(calls.get() + 1);
+                        Badge {
+                            trusted: inputs.mode == Mode::Trusted && !leases.is_empty(),
+                            app: None,
+                        }
+                    },
+                )
+            };
         }
         macro_rules! changed {
             ($change:expr) => {{
                 let before = calls.get();
                 $change;
                 let b = draw!();
-                for _ in 0..10 { assert_eq!(draw!().trusted, b.trusted); }
+                for _ in 0..10 {
+                    assert_eq!(draw!().trusted, b.trusted);
+                }
                 assert_eq!(calls.get(), before + 1);
                 b
-            }}
+            }};
         }
-        for _ in 0..100 { assert!(!draw!().trusted); }
+        for _ in 0..100 {
+            assert!(!draw!().trusted);
+        }
         assert_eq!(calls.get(), 1);
         changed!(inputs.caller.actor.kind = AgentKind::ClaudeCode);
         changed!(inputs.caller.actor.generation = Some(Uuid::new_v4()));
@@ -175,9 +209,17 @@ mod tests {
         changed!(inputs.caller.task = Some(Uuid::new_v4()));
         changed!(inputs.mode = Mode::Trusted);
         let lease = Lease {
-            rule: Rule { id: Uuid::new_v4(), actor: inputs.caller.actor, scope: tab.url.clone(),
-                tool: None, access: Access::Trust, definitions: Default::default() },
-            owner: inputs.caller, lifetime: Lifetime::Task, binding: Some(tab.binding_epoch),
+            rule: Rule {
+                id: Uuid::new_v4(),
+                actor: inputs.caller.actor,
+                scope: tab.url.clone(),
+                tool: None,
+                access: Access::Trust,
+                definitions: Default::default(),
+            },
+            owner: inputs.caller,
+            lifetime: Lifetime::Task,
+            binding: Some(tab.binding_epoch),
         };
         assert!(changed!(leases.push(lease)).trusted);
         assert!(!changed!(leases.clear()).trusted);
