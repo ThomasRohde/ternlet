@@ -13,6 +13,7 @@ mod chrome;
 mod files;
 use webview_host::local_file;
 mod task;
+mod tool_card;
 mod tool_versions;
 mod transcript;
 use overview::Activity;
@@ -9306,27 +9307,24 @@ impl BrowserApp {
                 MessageScroller::new(
                     SharedString::from(format!("agent-chat-scroller-{}", owner.0)),
                     self.agent().scroller.clone(),
-                    move |ix, _window, cx| {
+                    move |ix, window, cx| {
                         let app = app_entity.read(cx);
                         if app.active_tab_id != owner { return div().into_any_element(); }
-                        let Some(entry) = app.agent().entries.get(ix).cloned() else {
+                        let Some(entry) = app.agent().entries.get(ix) else {
                             return div().into_any_element();
                         };
                         let theme = cx.theme().clone();
                         let agent_label = app.agent().kind.short_label();
                         let is_busy = app.agent().busy();
                         let copied_id = app.agent().copied;
-                        let active_has_tool = |name: &str| {
-                            app.active_tab()
-                                .is_some_and(|t| t.tools.iter().any(|tool| tool.name == name))
-                        };
+                        let chat = app.agent().consent.id;
 
                         match entry {
-                            ChatEntry::Artifact { id, card } => card.render(id,app,app_entity.clone(),cx),
+                            ChatEntry::Artifact { id, card } => card.clone().render(*id,app,app_entity.clone(),cx),
                             ChatEntry::User { id, text } => div()
                                 .px_3()
                                 .py_1()
-                                .children(app.sent_files(id,app_entity.clone(),cx))
+                                .children(app.sent_files(*id,app_entity.clone(),cx))
                                 .when(!text.is_empty(),|d|d.child(
                                     Message::new()
                                         .id(SharedString::from(format!("msg-user-{id}")))
@@ -9340,7 +9338,7 @@ impl BrowserApp {
                                                             SharedString::from(format!(
                                                                 "user-md-{id}"
                                                             )),
-                                                            text,
+                                                            text.clone(),
                                                         )
                                                         .on_link_click(ui_link_handler(app_entity.downgrade()))
                                                         .selectable(true)
@@ -9354,18 +9352,16 @@ impl BrowserApp {
                                 id,
                                 text,
                                 prompt_text,
-                                targets,
+                                targets: _,
                                 created_at,
                                 agent_name,
                             } => {
                                 let speaker_label =
-                                    agent_name.unwrap_or_else(|| agent_label.to_string());
-                                let text_for_copy = text.clone();
+                                    agent_name.clone().unwrap_or_else(|| agent_label.to_string());
+                                let id = *id;
+                                let message = SharedString::from(text.clone());
                                 let entity_copy = app_entity.clone();
                                 let entity_retry = app_entity.clone();
-                                let retry_entry = app.agent().entries[..ix].iter().rev().find_map(|e|match e{
-                                    ChatEntry::User{id,..}=>Some(*id),_=>None,
-                                });
                                 let is_copied = copied_id == Some(id);
 
                                 div()
@@ -9399,7 +9395,7 @@ impl BrowserApp {
                                                                 SharedString::from(format!(
                                                                     "md-{id}"
                                                                 )),
-                                                                text,
+                                                                message.clone(),
                                                             )
                                                             .on_link_click(ui_link_handler(app_entity.downgrade()))
                                                             .selectable(true)
@@ -9428,7 +9424,7 @@ impl BrowserApp {
                                                         .on_click(move |_, _, cx| {
                                                             cx.write_to_clipboard(
                                                                 ClipboardItem::new_string(
-                                                                    text_for_copy.clone(),
+                                                                    message.to_string(),
                                                                 ),
                                                             );
                                                             entity_copy.update(cx, |this, cx| {
@@ -9437,7 +9433,7 @@ impl BrowserApp {
                                                             });
                                                         }),
                                                     )
-                                                    .when_some(prompt_text, |footer, prompt| {
+                                                    .when(prompt_text.is_some(), |footer| {
                                                         footer.child(
                                                             Button::new(SharedString::from(
                                                                 format!("retry-msg-{id}"),
@@ -9448,17 +9444,21 @@ impl BrowserApp {
                                                             .disabled(is_busy)
                                                             .tooltip("Retry on the original tab")
                                                             .on_click(move |_, window, cx| {
-                                                                let p = prompt.clone();
-                                                                entity_retry.update(
-                                                                    cx,
-                                                                    |this, cx| {
-                                                                        this.retry_prompt(
-                                                                            p, targets.clone(), retry_entry,
-                                                                            window,
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                );
+                                                                entity_retry.update(cx, |this, cx| {
+                                                                    if this.active_tab_id != owner || this.agent().consent.id != chat {
+                                                                        return;
+                                                                    }
+                                                                    let entries = &this.agent().entries;
+                                                                    let Some(ChatEntry::Assistant {
+                                                                        id: current, prompt_text: Some(prompt), targets, ..
+                                                                    }) = entries.get(ix) else { return };
+                                                                    if *current != id { return; }
+                                                                    let source = entries[..ix].iter().rev().find_map(|e| match e {
+                                                                        ChatEntry::User { id, .. } => Some(*id),
+                                                                        _ => None,
+                                                                    });
+                                                                    this.retry_prompt(prompt.clone(), targets.clone(), source, window, cx);
+                                                                });
                                                             }),
                                                         )
                                                     })
@@ -9467,249 +9467,15 @@ impl BrowserApp {
                                                             .pl_1()
                                                             .text_xs()
                                                             .text_color(theme.muted_foreground)
-                                                            .child(created_at),
+                                                            .child(created_at.clone()),
                                                     ),
                                             ),
                                     )
                                     .into_any_element()
                             }
-                            ChatEntry::ToolCall {
-                                id,
-                                title,
-                                raw_tool_name,
-                                status,
-                                arguments,
-                                result,
-                                duration_ms,
-                                ok,
-                                ..
-                            } => {
-                                let is_expanded = app.agent().expanded.contains(&id);
-                                let is_done =
-                                    ok == Some(true) || status.eq_ignore_ascii_case("completed");
-                                let is_failed =
-                                    ok == Some(false) || status.eq_ignore_ascii_case("failed");
-                                let can_open_in_tools = active_has_tool(&raw_tool_name);
-                                let entity_toggle = app_entity.clone();
-                                let entity_open = app_entity.clone();
-                                let args_pretty = arguments.as_ref().map(|v| {
-                                    serde_json::to_string_pretty(v)
-                                        .unwrap_or_else(|_| v.to_string())
-                                });
-                                let args_for_open = arguments.clone();
-
-                                div()
-                                    .px_3()
-                                    .py(px(3.0))
-                                    .child(
-                                        Collapsible::new()
-                                            .open(is_expanded)
-                                            .motion_id(SharedString::from(format!(
-                                                "tool-call-motion-{id}"
-                                            )))
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(theme.border.opacity(0.65))
-                                            .bg(theme.secondary.opacity(0.45))
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "tool-call-row-{id}"
-                                                    )))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .px_2()
-                                                    .py(px(5.0))
-                                                    .cursor_pointer()
-                                                    .text_xs()
-                                                    .hover(|s| s.bg(theme.secondary.opacity(0.8)))
-                                                    .on_click(move |_, _, cx| {
-                                                        entity_toggle.update(cx, |this, cx| {
-                                                            this.toggle_tool_call_expanded(
-                                                                id, ix, cx,
-                                                            );
-                                                        });
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .min_w_0()
-                                                            .child(
-                                                                Icon::new(if is_done {
-                                                                    IconName::Check
-                                                                } else if is_failed {
-                                                                    IconName::X
-                                                                } else {
-                                                                    IconName::Wrench
-                                                                })
-                                                                .size(px(12.0))
-                                                                .text_color(if is_done {
-                                                                    theme.success
-                                                                } else if is_failed {
-                                                                    theme.danger
-                                                                } else {
-                                                                    theme.primary
-                                                                }),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .font_medium()
-                                                                    .text_color(theme.foreground)
-                                                                    .truncate()
-                                                                    .child(title),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .flex_shrink_0()
-                                                            .when_some(duration_ms, |d, ms| {
-                                                                d.child(
-                                                                    div()
-                                                                        .text_color(
-                                                                            theme.muted_foreground,
-                                                                        )
-                                                                        .child(format!("{ms} ms")),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                div()
-                                                                    .text_color(if is_done {
-                                                                        theme.success
-                                                                    } else if is_failed {
-                                                                        theme.danger
-                                                                    } else {
-                                                                        theme.muted_foreground
-                                                                    })
-                                                                    .child(status),
-                                                            )
-                                                            .child(
-                                                                Icon::new(if is_expanded {
-                                                                    IconName::ChevronDown
-                                                                } else {
-                                                                    IconName::ChevronRight
-                                                                })
-                                                                .size(px(12.0))
-                                                                .text_color(theme.muted_foreground),
-                                                            ),
-                                                    ),
-                                            )
-                                            .content(
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_2()
-                                                    .px_2()
-                                                    .pb_2()
-                                                    .pt_1()
-                                                    .border_t_1()
-                                                    .border_color(theme.border.opacity(0.5))
-                                                    .text_xs()
-                                                    .when_some(args_pretty, |d, args_str| {
-                                                        d.child(
-                                                            div()
-                                                                .flex()
-                                                                .flex_col()
-                                                                .gap_1()
-                                                                .child(
-                                                                    div()
-                                                                        .text_color(
-                                                                            theme.muted_foreground,
-                                                                        )
-                                                                        .child("Arguments"),
-                                                                )
-                                                                .child(
-                                                                    div()
-                                                                        .p_2()
-                                                                        .rounded_sm()
-                                                                        .bg(theme.background)
-                                                                        .text_color(
-                                                                            theme.foreground,
-                                                                        )
-                                                                        .child(args_str),
-                                                                ),
-                                                        )
-                                                    })
-                                                    .when_some(result, |d, res_str| {
-                                                        d.child(
-                                                            div()
-                                                                .flex()
-                                                                .flex_col()
-                                                                .gap_1()
-                                                                .child(
-                                                                    div()
-                                                                        .text_color(
-                                                                            theme.muted_foreground,
-                                                                        )
-                                                                        .child("Result"),
-                                                                )
-                                                                .child(
-                                                                    div()
-                                                                        .p_2()
-                                                                        .rounded_sm()
-                                                                        .bg(theme.background)
-                                                                        .text_color(
-                                                                            theme.foreground,
-                                                                        )
-                                                                        .child(truncate_str(
-                                                                            &res_str, 900,
-                                                                        )),
-                                                                ),
-                                                        )
-                                                    })
-                                                    .when(
-                                                        arguments.is_none() && ok.is_none(),
-                                                        |d| {
-                                                            d.child(
-                                                                div()
-                                                                    .text_color(
-                                                                        theme.muted_foreground,
-                                                                    )
-                                                                    .child("Executed via agent MCP runtime."),
-                                                            )
-                                                        },
-                                                    )
-                                                    .when(can_open_in_tools, |d| {
-                                                        d.child(
-                                                            div().flex().justify_end().child(
-                                                                Button::new(SharedString::from(
-                                                                    format!(
-                                                                        "open-tool-runner-{id}"
-                                                                    ),
-                                                                ))
-                                                                .xsmall()
-                                                                .outline()
-                                                                .icon(IconName::ExternalLink)
-                                                                .label("Open in Tools")
-                                                                .on_click(move |_, window, cx| {
-                                                                    let name =
-                                                                        raw_tool_name.clone();
-                                                                    let args =
-                                                                        args_for_open.clone();
-                                                                    entity_open.update(
-                                                                        cx,
-                                                                        |this, cx| {
-                                                                            this.open_tool_in_inspector(
-                                                                                name,
-                                                                                args,
-                                                                                window,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                }),
-                                                            ),
-                                                        )
-                                                    }),
-                                            ),
-                                    )
-                                    .into_any_element()
+                            ChatEntry::ToolCall { id, .. } => {
+                                let row = tool_card::Row { owner, chat, ix, id: *id };
+                                row.render(&app_entity, app.agent().expanded.contains(id), window, cx)
                             }
                             ChatEntry::Notice { text, is_error } => div()
                                 .flex().flex_col().gap_1()
@@ -9720,20 +9486,20 @@ impl BrowserApp {
                                         .px_3()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(if is_error {
+                                        .bg(if *is_error {
                                             theme.danger.opacity(0.12)
                                         } else {
                                             theme.secondary.opacity(0.45)
                                         })
                                         .text_xs()
-                                        .text_color(if is_error {
+                                        .text_color(if *is_error {
                                             theme.danger
                                         } else {
                                             theme.muted_foreground
                                         })
-                                        .child(text),
+                                        .child(text.clone()),
                                 )
-                                .when(is_error && !is_busy && ix + 1 == app.agent().entries.len()
+                                .when(*is_error && !is_busy && ix + 1 == app.agent().entries.len()
                                     && app.agent().last_prompt.is_some(), |card| {
                                     let reconnect = app_entity.clone();
                                     let restore = app_entity.clone();
