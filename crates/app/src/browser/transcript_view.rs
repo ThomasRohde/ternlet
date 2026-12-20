@@ -2,16 +2,27 @@
 //! across unrelated composer, chrome and agent activity redraws. The scroller
 //! still owns row measurements, selection, tail following and scroll position.
 use super::*;
+use gpui_kit::component::text::TextViewState;
+use std::cell::RefCell;
+
+// A weak reference lets the stream timer feed the visible Markdown parser
+// directly. The window still owns the state and drops offscreen replies.
+struct LiveReply {
+    chat: Uuid,
+    id: usize,
+    state: WeakEntity<TextViewState>,
+}
 
 pub(super) struct TranscriptView {
     owner: TabId,
     browser: WeakEntity<BrowserApp>,
     drawn: Option<Presentation>,
+    live: RefCell<Option<LiveReply>>,
     _subscriptions: [Subscription; 2],
 }
 
-// All row mutations, including a streaming flush or a same-count reset,
-// notify MessageScrollerState. These are the remaining row inputs that can
+// Row mutations notify MessageScrollerState, or the visible text state
+// for a streaming append. These are the remaining row inputs that can
 // change without a scroller update.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Presentation {
@@ -60,9 +71,16 @@ impl TranscriptView {
                 owner,
                 browser: browser.downgrade(),
                 drawn: None,
+                live: RefCell::default(),
                 _subscriptions: [rows, presentation],
             }
         })
+    }
+
+    pub(super) fn live_reply(&self, chat: Uuid, id: usize) -> Option<Entity<TextViewState>> {
+        self.live.borrow().as_ref()
+            .filter(|reply| reply.chat == chat && reply.id == id)?
+            .state.upgrade()
     }
 
     fn invalidate(&mut self, cx: &mut Context<Self>) {
@@ -141,6 +159,25 @@ impl Render for TranscriptView {
                                     agent_name.clone().unwrap_or_else(|| agent_label.to_string());
                                 let id = *id;
                                 let message = SharedString::from(text.clone());
+                                let created_at = created_at.clone();
+                                let retry = prompt_text.is_some();
+                                let live = is_busy && ix + 1 == app.agent().entries.len();
+                                let pending = live && app.agent().stream_update.is_some();
+                                let state = window.use_keyed_state(
+                                    SharedString::from(format!("md-{chat}-{id}")), cx,
+                                    |_, cx| TextViewState::markdown(&message, cx),
+                                );
+                                if live {
+                                    let transcript = app_entity.read(cx).agent().transcript.read(cx);
+                                    transcript.live.replace(Some(LiveReply {
+                                        chat, id, state: state.downgrade(),
+                                    }));
+                                }
+                                // A redraw for another reason must not bypass the stream timer.
+                                // Always synchronize the final text, including cancellation.
+                                if !pending {
+                                    state.update(cx, |state, cx| state.set_text(&message, cx));
+                                }
                                 let entity_copy = app_entity.clone();
                                 let entity_retry = app_entity.clone();
                                 let is_copied = copied_id == Some(id);
@@ -172,12 +209,7 @@ impl Render for TranscriptView {
                                                     Bubble::new()
                                                         .with_variant(BubbleVariant::Ghost)
                                                         .child(
-                                                            TextView::markdown(
-                                                                SharedString::from(format!(
-                                                                    "md-{id}"
-                                                                )),
-                                                                message.clone(),
-                                                            )
+                                                            TextView::new(&state)
                                                             .on_link_click(ui_link_handler(app_entity.downgrade()))
                                                             .selectable(true)
                                                             .text_sm(),
@@ -214,7 +246,7 @@ impl Render for TranscriptView {
                                                             });
                                                         }),
                                                     )
-                                                    .when(prompt_text.is_some(), |footer| {
+                                                    .when(retry, |footer| {
                                                         footer.child(
                                                             Button::new(SharedString::from(
                                                                 format!("retry-msg-{id}"),
@@ -248,7 +280,7 @@ impl Render for TranscriptView {
                                                             .pl_1()
                                                             .text_xs()
                                                             .text_color(theme.muted_foreground)
-                                                            .child(created_at.clone()),
+                                                            .child(created_at),
                                                     ),
                                             ),
                                     )

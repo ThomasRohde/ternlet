@@ -774,8 +774,9 @@ impl BrowserApp {
         cx.notify();
     }
 
-    // One trailing remeasurement per frame burst. Background tabs append to
-    // their transcript without scheduling layout or painting each token.
+    // Let GPUI's background Markdown parser notify the visible row once the
+    // new layout is ready. Remeasuring first would render the previous text
+    // and, on every parse completion, immediately enqueue another parse.
     fn schedule_stream_update(&mut self, owner: TabId, cx: &mut Context<Self>) {
         if owner != self.active_tab_id || self.agents[owner].stream_update.is_some() {
             return;
@@ -790,7 +791,13 @@ impl BrowserApp {
                 };
                 s.stream_update = None;
                 if app.active_tab_id == owner {
-                    s.remeasure_last(cx);
+                    if let Some(ChatEntry::Assistant { id, text, .. }) = s.entries.last()
+                        && let Some(view) = s.transcript.read(cx).live_reply(s.consent.id, *id)
+                    {
+                        view.update(cx, |state, cx| state.set_text(text, cx));
+                    } else {
+                        s.remeasure_last(cx);
+                    }
                 }
             });
         }));
