@@ -134,6 +134,49 @@ async fn completed(events: &mut UnboundedReceiver<AgentEvent>, text: &str) {
 }
 
 #[tokio::test]
+async fn later_provider_errors_do_not_echo_an_earlier_attachment() {
+    use agent_host::{AgentMessage, PromptPart};
+
+    timeout(Duration::from_secs(8), async {
+        let (hub, _commands) = start_mcp_hub().await.unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (handle, mut events) = open(&hub, &server, "fixture").await;
+        let channel = hub.agent_channel().unwrap();
+        let secret = "sensitive attachment contents";
+        let mut attachment = AgentMessage::default();
+        attachment.parts.push(PromptPart::Document {
+            name: "notes.txt".into(),
+            text: secret.into(),
+        });
+        handle
+            .send_bound_message(attachment, channel.hub())
+            .unwrap();
+        let (stream, first) = request(&server).await;
+        assert!(first.to_string().contains(secret));
+        reply(stream, "200 OK", answer("done")).await;
+        while !matches!(
+            events.recv().await.unwrap(),
+            AgentEvent::TurnCompleted { .. }
+        ) {}
+        handle.send_prompt("follow up".into()).unwrap();
+        let (stream, second) = request(&server).await;
+        assert!(!second.to_string().contains(secret));
+        reply(
+            stream,
+            "400 Bad Request",
+            json!({"error":{"message":secret}}),
+        )
+        .await;
+        assert!(
+            matches!(events.recv().await, Some(AgentEvent::Error(error)) if !error.contains(secret))
+        );
+        handle.shutdown();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn same_provider_overlap_cancellation_failure_and_reuse_are_isolated() {
     timeout(Duration::from_secs(12), async {
         let (hub, _commands) = start_mcp_hub().await.unwrap();

@@ -111,7 +111,10 @@ pub(super) fn restore_model(
     preferences: &AgentPreferences,
 ) -> Result<()> {
     if let Some(saved) = preferences.requested(selectors, SessionSelectorRole::Model)? {
-        if let Some(model) = selectors.iter_mut().find(|s| s.role == SessionSelectorRole::Model) {
+        if let Some(model) = selectors
+            .iter_mut()
+            .find(|s| s.role == SessionSelectorRole::Model)
+        {
             model.current_id.clone_from(&saved.current_id);
         }
     }
@@ -119,8 +122,39 @@ pub(super) fn restore_model(
     Ok(())
 }
 
+/// Models in the same CLI can have different input modalities.
+#[derive(Default)]
+pub(super) struct VisionModels(std::collections::HashSet<String>);
+
+impl VisionModels {
+    fn record(&mut self, model: &str, details: &Value) {
+        // Codex documents text+image as the compatibility default when an
+        // older model/list entry omits inputModalities. An unavailable catalog
+        // or a malformed field does not confer any capability.
+        if details.get("inputModalities").is_none_or(|value| {
+            value
+                .as_array()
+                .is_some_and(|items| items.iter().any(|m| m == "image"))
+        }) {
+            self.0.insert(model.into());
+        }
+    }
+
+    pub(super) fn capabilities(&self, selectors: &[SessionSelector]) -> PromptCapabilities {
+        PromptCapabilities {
+            vision: selectors
+                .first()
+                .is_some_and(|s| self.0.contains(&s.current_id)),
+            tools: true,
+        }
+    }
+}
+
 /// exec has no selector protocol. Query the same binary's app server before the first turn.
-pub(super) async fn models(bin: &PathBuf, cwd: &PathBuf) -> Option<SessionSelector> {
+pub(super) async fn models(
+    bin: &PathBuf,
+    cwd: &PathBuf,
+) -> Option<(Vec<SessionSelector>, VisionModels)> {
     use serde_json::json;
     use tokio::io::AsyncWriteExt;
     let (mut child, _job) = process::spawn(
@@ -134,6 +168,7 @@ pub(super) async fn models(bin: &PathBuf, cwd: &PathBuf) -> Option<SessionSelect
     let mut input = child.stdin.take()?;
     let mut lines = BufReader::new(child.stdout.take()?).lines();
     let mut choices = Vec::new();
+    let mut vision = VisionModels::default();
     let mut default = None;
     let mut configured = None;
     let mut cursor = Value::Null;
@@ -172,6 +207,7 @@ pub(super) async fn models(bin: &PathBuf, cwd: &PathBuf) -> Option<SessionSelect
         } else if id >= 2 {
             for entry in result["data"].as_array()? {
                 let name = entry["model"].as_str()?;
+                vision.record(name, entry);
                 if entry["isDefault"] == true {
                     default = Some(name.to_string());
                 }
@@ -190,14 +226,78 @@ pub(super) async fn models(bin: &PathBuf, cwd: &PathBuf) -> Option<SessionSelect
     if choices.is_empty() {
         return None;
     }
-    Some(SessionSelector {
-        config_id: "model".into(),
-        label: "Model".into(),
-        role: SessionSelectorRole::Model,
-        is_mode: false,
-        current_id: configured.or(default)?,
-        choices,
-    })
+    Some((
+        vec![SessionSelector {
+            config_id: "model".into(),
+            label: "Model".into(),
+            role: SessionSelectorRole::Model,
+            is_mode: false,
+            current_id: configured.or(default)?,
+            choices,
+        }],
+        vision,
+    ))
+}
+
+/// Codex exec accepts files, not image bytes. Pass only random staging names.
+/// The handles survive for the lifetime of the CLI turn, including cancellation.
+/// Windows deletes the files on last close, even if Ternlet exits abruptly.
+pub(super) fn image_args(
+    message: &AgentMessage,
+    args: &mut Vec<String>,
+) -> std::io::Result<Vec<tempfile::NamedTempFile>> {
+    use std::io::Write;
+    let mut staged = Vec::new();
+    for (mime, bytes) in message.images() {
+        let suffix = match mime {
+            "image/png" => ".png",
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+        };
+        let mut file = tempfile::Builder::new()
+            .prefix("ternlet-input-")
+            .suffix(suffix)
+            .rand_bytes(16)
+            // Windows deletes the opened file by handle. Avoid a second,
+            // path-based unlink after the handle has already been closed.
+            .disable_cleanup(cfg!(windows))
+            .make(|path| {
+                let mut options = std::fs::OpenOptions::new();
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    use windows::Win32::Storage::FileSystem::{
+                        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_TEMPORARY,
+                        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+                    };
+                    options
+                        .share_mode(FILE_SHARE_READ.0)
+                        .attributes(
+                            FILE_ATTRIBUTE_TEMPORARY.0 | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0,
+                        )
+                        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0 | FILE_FLAG_OPEN_REPARSE_POINT.0);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                options.write(true).create_new(true).open(path)
+            })?;
+        // The CLI splits a single flag on commas, so reject ambiguous temp paths.
+        let path = file
+            .path()
+            .to_str()
+            .filter(|p| !p.contains(','))
+            .ok_or(std::io::ErrorKind::InvalidInput)?
+            .to_owned();
+        file.write_all(bytes)?;
+        file.flush()?;
+        args.extend(["--image".into(), path]);
+        staged.push(file);
+    }
+    Ok(staged)
 }
 
 pub(super) fn prompt_result(resp: agent_client_protocol::v1::schema::PromptResponse) -> AgentEvent {
@@ -214,6 +314,31 @@ pub(super) fn prompt_result(resp: agent_client_protocol::v1::schema::PromptRespo
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn image_capability_follows_the_selected_model_from_the_live_catalog() {
+        let mut vision = VisionModels::default();
+        vision.record("view", &json!({"inputModalities":["text","image"]}));
+        vision.record("text", &json!({"inputModalities":["text"]}));
+        vision.record("legacy", &json!({}));
+        vision.record("unknown", &json!({"inputModalities": null}));
+        let mut selectors = [SessionSelector {
+            config_id: "model".into(),
+            label: "Model".into(),
+            role: SessionSelectorRole::Model,
+            is_mode: false,
+            current_id: "view".into(),
+            choices: vec![],
+        }];
+        assert!(vision.capabilities(&selectors).vision);
+        selectors[0].current_id = "legacy".into();
+        assert!(vision.capabilities(&selectors).vision);
+        for id in ["text", "unknown", "missing"] {
+            selectors[0].current_id = id.into();
+            assert!(!vision.capabilities(&selectors).vision);
+        }
+        assert!(!vision.capabilities(&[]).vision);
+    }
 
     #[test]
     fn exec_rechecks_saved_model_and_never_ignores_an_acp_effort() {
@@ -281,7 +406,7 @@ mod tests {
         let event = serde_json::from_value(json!({"sessionUpdate":"session_info_update",
             "_meta":{"jetbrains":{"air":{"sessionFailure":{"severity":"warning","title":"Missing metadata"}}}}
         })).unwrap();
-        forward_session_update(&tx, event);
+        forward_session_update(&tx, event, false);
         assert!(matches!(rx.try_recv(), Ok(AgentEvent::Warning(w)) if w == "Missing metadata"));
     }
 

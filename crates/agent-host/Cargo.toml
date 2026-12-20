@@ -7,10 +7,12 @@ license.workspace = true
 [dependencies]
 agent-client-protocol = { workspace = true, features = ["unstable_end_turn_token_usage"] }
 anyhow.workspace = true
+base64 = "0.22"
 mcp-hub.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3.27"
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -20,6 +22,7 @@ tokio-util = { version = "0.7", features = ["compat"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",

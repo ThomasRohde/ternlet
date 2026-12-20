@@ -19,10 +19,15 @@ if not "%1"=="exec" exit /b 2
 set /p ignored=
 if "%ignored%"=="second" if not "%2"=="resume" exit /b 3
 if "%ignored%"=="second" if not "%3"=="fixture-thread" exit /b 4
+if "%ignored%"=="fresh" if "%2"=="resume" exit /b 5
 echo {"type":"thread.started","thread_id":"fixture-thread"}
+if "%ignored%"=="failure" goto failure
 echo {"type":"item.completed","item":{"type":"agent_message","text":"codex"}}
 echo {"type":"turn.completed","usage":{"input_tokens":8,"output_tokens":4}}
 exit /b 0
+:failure
+echo {"type":"turn.failed","error":{"message":"Request failed"}}
+exit /b 1
 "#;
 
 #[tokio::test]
@@ -132,6 +137,19 @@ async fn concurrent_cli_shims_report_separate_usage_and_rotate_turn_streams() {
                 assert_eq!(usage, [(input, output, cost)]);
             }
         }
+        // A failed prompt may already have reached the CLI's own session
+        // storage. The next turn must not resume that partial transcript.
+        let (_cap, mut failure) = send(&hub, &codex, "failure");
+        assert!(matches!(failure.recv().await, Some(AgentEvent::Error(_))));
+        let (_cap, mut fresh) = send(&hub, &codex, "fresh");
+        assert!(
+            matches!(fresh.recv().await, Some(AgentEvent::TextDelta(message)) if message == "codex")
+        );
+        assert!(matches!(fresh.recv().await, Some(AgentEvent::Usage { .. })));
+        assert!(matches!(
+            fresh.recv().await,
+            Some(AgentEvent::TurnCompleted { .. })
+        ));
         assert!(claude_root.try_recv().is_err() && codex_root.try_recv().is_err());
     })
     .await

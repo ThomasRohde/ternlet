@@ -69,6 +69,13 @@ fn actor() {
         let request: Value = serde_json::from_str(&line).unwrap();
         let id = &request["id"];
         match request["method"].as_str() {
+            Some("initialize") if role == "vision" => {
+                emit(json!({"jsonrpc":"2.0","id":id,"result":{
+                    "protocolVersion":1,"agentCapabilities":{
+                        "mcpCapabilities":{"http":true},"promptCapabilities":{"image":true}
+                    }
+                }}))
+            }
             Some("initialize") => emit(json!({"jsonrpc":"2.0","id":id,"result":{
                 "protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}
             }})),
@@ -103,6 +110,13 @@ fn actor() {
                 }
                 assert_eq!(request["params"]["sessionId"], role);
                 assert_eq!(request["params"]["prompt"][0]["text"], role);
+                if role == "vision" {
+                    let parts = &request["params"]["prompt"];
+                    assert_eq!(parts[2]["type"], "image");
+                    assert_eq!(parts[2]["mimeType"], "image/png");
+                    assert_eq!(parts[2]["data"], "iVBORw0KGgo=");
+                    assert!(parts[2].get("uri").is_none());
+                }
                 prompt = id.clone();
                 text("wrong-session", "never display");
                 text(&role, &format!("{role} start"));
@@ -173,6 +187,44 @@ async fn adapter_with_preferences(
     .unwrap();
     let stream = connected(listener).await;
     (handle, events, stream)
+}
+
+#[tokio::test]
+async fn negotiated_image_input_belongs_to_one_adapter_connection() {
+    use agent_host::{AgentMessage, PromptPart};
+    timeout(Duration::from_secs(15), async {
+        let (hub, _commands) = start_mcp_hub().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for role in ["vision", "text-only"] {
+            let channel = hub.agent_channel().unwrap();
+            channel.publish(BrowserSnapshot::default());
+            let (handle, mut events, process) = adapter(&channel.hub(), &listener, role).await;
+            assert!(matches!(event(&mut events).await, AgentEvent::SessionReady { .. }));
+            let supports_images = role == "vision";
+            assert_eq!(handle.capabilities().vision, supports_images);
+            let message = AgentMessage {
+                parts: vec![
+                    PromptPart::UserText(role.into()),
+                    PromptPart::Image {
+                        name: "capture.png".into(), mime: "image/png".into(),
+                        bytes: b"\x89PNG\r\n\x1a\n".to_vec(),
+                    },
+                ],
+                // An override for an HTTP model must not override ACP negotiation.
+                vision: Some(true),
+                ..Default::default()
+            };
+            let sent = handle.send_bound_message(message, channel.hub());
+            if supports_images {
+                sent.unwrap();
+                assert!(matches!(event(&mut events).await, AgentEvent::TextDelta(text) if text == "vision start"));
+            } else {
+                assert!(sent.unwrap_err().to_string().contains("image input"));
+            }
+            handle.shutdown();
+            exited(process).await;
+        }
+    }).await.expect("ACP image capability fixture stalled");
 }
 
 #[tokio::test]
