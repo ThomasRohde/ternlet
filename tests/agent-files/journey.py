@@ -256,7 +256,7 @@ class Journey:
             assert len(session()["tabs"]) == 2  # A card cannot open its own file.
             self.do("snap card", "click 962 387")
             native.wait(lambda: preview("Dispatch 164"))
-            self.do("wait .6", "click 114 56", "snap reload", "click 277 369",
+            self.do("wait .6", "click 114 56", "enable-reload",
                     "wait .5", "click 1082 657", "wait 1")
             assert session()["activeIndex"] == 0
             self.plan(dict(tool="ternlet_local_document", args=dict(screenshot=True),

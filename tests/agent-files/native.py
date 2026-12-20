@@ -97,6 +97,24 @@ class Desktop(native.Window):
             src.DeleteDC()
             gui.ReleaseDC(self.hwnd, handle)
 
+    def enable_reload(self):
+        # The local file path wraps differently in each checkout. Find the
+        # last outlined button in the light site panel before the timed edit.
+        self.snap("reload")
+        with Image.open(self.root / "reload.png") as image:
+            left, top = self.xy(139, 310)
+            right, bottom = self.xy(417, 495)
+            lines = []
+            for y in range(top, bottom):
+                row = [image.getpixel((x, y)) for x in range(left, right, 7)]
+                if 185 < min(row[0]) < 248 and row.count(row[0]) == len(row):
+                    lines.append(y)
+        height = self.xy(0, 24)[1]
+        pairs = [(a, b) for a, b in zip(lines, lines[1:]) if abs(b-a-height) <= 3]
+        if not pairs:
+            raise RuntimeError("Reload button outline missing in reload.png")
+        self.click((left + right) // 2, sum(pairs[-1]) // 2)
+
     def activate(self):
         self.verify(self.hwnd)
         if gui.GetForegroundWindow() != self.hwnd:
@@ -252,6 +270,8 @@ class Desktop(native.Window):
         op, _, arg = cmd.strip().partition(" ")
         if op == "snap":
             self.snap(arg or "latest")
+        elif op == "enable-reload":
+            self.enable_reload()
         elif op == "front":
             self.activate()
         elif op == "resize":

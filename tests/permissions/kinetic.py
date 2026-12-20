@@ -59,6 +59,9 @@ def plan():
 
 
 class Bicycle:
+    prompt = PROMPT
+    done = DONE
+
     def __init__(self):
         self.steps = plan()
         self.pending = []
@@ -110,7 +113,7 @@ class Bicycle:
               "Use a fresh chat with the fixture model")
         context = re.findall(r'^\[Ternlet active tab \d+: "[^"\r\n]*" \(([^)\r\n]+)\) \| WebMCP tools:',
                              users[0], flags=re.MULTILINE)
-        check(context in ([APP], [URL]) and users[0].rstrip().endswith("\n" + PROMPT),
+        check(context in ([APP], [URL]) and users[0].rstrip().endswith("\n" + self.prompt),
               "Use the fixture prompt on the studio tab")
         names = [tool["function"]["name"] for tool in request.get("tools", [])]
         check(all(names.count(name) == 1 for name in INVENTORY), "Wait for the required studio tools")
@@ -132,7 +135,7 @@ class Bicycle:
             self.pending.append((f"call_{self.calls:04d}", name, args))
         if not self.pending:
             self.state = "complete"
-            return {"role": "assistant", "content": DONE}
+            return {"role": "assistant", "content": self.done}
         return {"role": "assistant", "content": None, "tool_calls": [
             {"id": call_id, "type": "function",
              "function": {"name": name, "arguments": json.dumps(args, separators=(",", ":"))}}
