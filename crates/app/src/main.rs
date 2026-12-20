@@ -4,6 +4,7 @@ mod browser;
 mod favicon_cache;
 mod favorites;
 mod omnibox;
+mod permissions;
 mod playground_server;
 mod report;
 mod settings;
@@ -78,6 +79,7 @@ fn main() {
     let (mcp_hub, mcp_cmd_rx) = runtime
         .block_on(mcp_hub::start_mcp_hub())
         .expect("failed to start local MCP hub");
+    mcp_hub.enable_permission_reviews();
 
     let mut mcp_cmd_rx = Some(mcp_cmd_rx);
 

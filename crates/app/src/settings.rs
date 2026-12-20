@@ -289,8 +289,11 @@ pub struct AppSettings {
     pub bridge_config: BridgeConfig,
     #[serde(default)]
     pub tab_exposure_policy: TabExposurePolicy,
-    #[serde(default = "default_true")]
+    /// v1.22 input only. Read once and migrate to a profile mode.
+    #[serde(default = "default_true", skip_serializing)]
     pub auto_approve_readonly: bool,
+    #[serde(default)]
+    pub permissions: crate::permissions::Profile,
     /// How long an agent tool call waits for you to approve it, in seconds. `0` = wait forever.
     #[serde(default = "default_approval_timeout_secs")]
     pub approval_timeout_secs: u64,
@@ -483,6 +486,7 @@ impl Default for AppSettings {
             bridge_config: BridgeConfig::default(),
             tab_exposure_policy: TabExposurePolicy::ActiveTabOnly,
             auto_approve_readonly: true,
+            permissions: crate::permissions::Profile::default(),
             approval_timeout_secs: default_approval_timeout_secs(),
             agent_attention_sound: true,
             agent_attention_taskbar: true,
@@ -604,6 +608,9 @@ impl AppSettings {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(_) => return Self { load_failed: true, ..Self::default() },
         };
+        if !settings.auto_approve_readonly {
+            settings.permissions.mode = crate::permissions::Mode::Ask;
+        }
         settings.ensure_bookmark_ids();
         for bookmark in &mut settings.bookmarks {
             if let Some(url) = storage::moved_canvas_url(&bookmark.url) {

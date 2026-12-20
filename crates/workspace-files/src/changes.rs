@@ -238,6 +238,11 @@ pub(crate) fn propose(ws: &Workspace, args: Args<'_>, epoch: u64) -> Result<Chan
 }
 
 impl Change {
+    /// Derived from the validated workspace, never from a caller's path.
+    pub fn is_generated(&self) -> bool {
+        self.workspace.id() == GENERATED
+    }
+
     /// Call only after the user accepts a required confirmation. The caller
     /// also checks that the original turn and tool group remain authorized.
     pub fn commit(self, still_authorized: impl Fn() -> bool) -> Result<Output> {

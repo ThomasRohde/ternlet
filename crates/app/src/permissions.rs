@@ -1,0 +1,508 @@
+//! Policy for automatic operation within a capability that the execution
+//! boundary has already established. No secrets, tool arguments or consent
+//! tokens are persisted. An Allow decision is never an execution credential.
+mod effects;
+pub use effects::classify;
+
+use agent_host::AgentKind;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use uuid::Uuid;
+use webmcp_protocol::{TabId, ToolDescriptor, permissions::*};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Ask,
+    #[default]
+    Balanced,
+    Trusted,
+    Custom,
+}
+
+impl Mode {
+    pub const ALL: [Self; 4] = [Self::Ask, Self::Balanced, Self::Trusted, Self::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::Balanced => "Balanced",
+            Self::Trusted => "Trusted",
+            Self::Custom => "Custom",
+        }
+    }
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Ask => "Review every tool call",
+            Self::Balanced => "Allow ordinary reads • Recommended",
+            Self::Trusted => "Allow edits in apps you trust",
+            Self::Custom => "Choose which operations can run",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Categories {
+    pub browser_reads: bool,
+    pub site_reads: bool,
+    pub local_reads: bool,
+    pub trusted_edits: bool,
+    pub workspace_edits: bool,
+    pub artifacts: bool,
+}
+
+impl Default for Categories {
+    fn default() -> Self {
+        Self {
+            browser_reads: true,
+            site_reads: true,
+            local_reads: true,
+            trusted_edits: false,
+            workspace_edits: false,
+            artifacts: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Profile {
+    pub mode: Mode,
+    pub agents: HashMap<AgentKind, Mode>,
+    pub custom: Categories,
+    pub rules: Vec<Rule>,
+    /// Independent of agents. A connected Canvas view still needs its own
+    /// document grant and exact binding before using any of these definitions.
+    pub canvas_sites: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Configurable recipients also need their opaque profile revision. A model
+/// endpoint, key or executable path must never be embedded in the rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Actor {
+    pub kind: AgentKind,
+    pub generation: Option<Uuid>,
+}
+
+impl Actor {
+    pub fn identified(self) -> bool {
+        !matches!(self.kind, AgentKind::DirectApi | AgentKind::CustomAcp)
+            || self.generation.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub actor: Actor,
+    pub owner: TabId,
+    /// Never restored, even when resuming the same transcript.
+    pub conversation: Uuid,
+    pub task: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifetime {
+    Task,
+    Conversation,
+    Session,
+    Profile,
+}
+
+impl Lifetime {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Task => "This task",
+            Self::Conversation => "This conversation",
+            Self::Session => "Browser session",
+            Self::Profile => "Saved",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Access {
+    Reads,
+    Edits,
+    Trust,
+    Block,
+}
+
+impl Access {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Reads => "Reads",
+            Self::Edits => "Ordinary edits",
+            Self::Trust => "Trusted app",
+            Self::Block => "Blocked",
+        }
+    }
+}
+
+/// A block follows a name even if the page re-registers it. A positive
+/// rule covers only the definitions that were visible when it was given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rule {
+    pub id: Uuid,
+    pub actor: Actor,
+    pub scope: String,
+    pub tool: Option<String>,
+    pub access: Access,
+    pub definitions: BTreeMap<String, String>,
+}
+
+pub fn signature(tool: &ToolDescriptor) -> String {
+    if tool.source.is_custom() {
+        // Only the native cache constructs this variant, with the code digest.
+        tool.registration_id.clone()
+    } else {
+        tool_identity(tool, None)
+    }
+}
+
+impl Rule {
+    pub fn capture(
+        actor: Actor,
+        site: Site<'_>,
+        scope: &str,
+        access: Access,
+        tool: Option<&str>,
+        registered: &[ToolDescriptor],
+    ) -> Option<Self> {
+        let scope = normalize_scope(scope)?;
+        if !actor.identified() || !site.includes(&scope) {
+            return None;
+        }
+        let definitions: BTreeMap<_, _> = registered
+            .iter()
+            .filter(|t| tool.is_none_or(|name| name == t.name) && access != Access::Block)
+            .map(|t| (t.name.clone(), signature(t)))
+            .collect();
+        if access != Access::Block && definitions.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id: Uuid::new_v4(),
+            actor,
+            scope,
+            tool: tool.map(str::to_owned),
+            access,
+            definitions,
+        })
+    }
+
+    pub fn targets(&self, actor: Actor, site: Site<'_>, tool: Option<&str>) -> bool {
+        self.actor == actor
+            && self.tool.as_deref().is_none_or(|name| Some(name) == tool)
+            && if self.access == Access::Block {
+                site.blocked_by(&self.scope)
+            } else {
+                actor.identified() && site.includes(&self.scope)
+            }
+    }
+
+    pub fn covers(&self, tool: &ToolDescriptor) -> bool {
+        self.definitions
+            .get(&tool.name)
+            .is_some_and(|id| !id.is_empty() && *id == signature(tool))
+    }
+}
+
+/// Live leases deliberately have no Serialize implementation.
+#[derive(Clone, Debug)]
+pub struct Lease {
+    pub rule: Rule,
+    pub owner: Caller,
+    pub lifetime: Lifetime,
+}
+
+impl Lease {
+    pub fn applies(&self, caller: Caller) -> bool {
+        if self.owner.actor != caller.actor {
+            return false;
+        }
+        let same =
+            self.owner.owner == caller.owner && self.owner.conversation == caller.conversation;
+        match self.lifetime {
+            Lifetime::Task => same && caller.task.is_some() && self.owner.task == caller.task,
+            Lifetime::Conversation => same,
+            Lifetime::Session => true,
+            Lifetime::Profile => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Site<'a> {
+    pub current: &'a str,
+    pub committed: Option<&'a str>,
+}
+
+impl Site<'_> {
+    pub fn key(self) -> Option<String> {
+        let scope = application_scope(self.current)?;
+        self.includes(&scope).then_some(scope)
+    }
+
+    pub fn includes(self, scope: &str) -> bool {
+        self.committed.is_some_and(|url| {
+            same_application(url, self.current)
+                && scope_matches(scope, url)
+                && scope_matches(scope, self.current)
+        })
+    }
+
+    pub fn blocked_by(self, scope: &str) -> bool {
+        // Keep origin denials on malformed paths and legacy case-insensitive
+        // path denials even when no positive rule could be applied.
+        [Some(self.current), self.committed]
+            .into_iter()
+            .flatten()
+            .any(|url| {
+                scope_matches(scope, url)
+                    || origin_scope(url)
+                        .is_some_and(|origin| normalize_scope(scope).as_ref() == Some(&origin))
+                    || scope_matches(&scope.to_ascii_lowercase(), &url.to_ascii_lowercase())
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Browser,
+    Website,
+    Canvas,
+    Workspace,
+    Artifact,
+    Document,
+    Clipboard,
+    Provider,
+    Navigation,
+    Privileged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Read,
+    Edit,
+    Destructive,
+    External,
+    Uncertain,
+    Mandatory(&'static str),
+}
+
+impl Effect {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Read => "Read",
+            Self::Edit => "Change",
+            Self::Destructive => "Potentially destructive",
+            Self::External => "May send data or affect another service",
+            Self::Uncertain => "Effect uncertain",
+            Self::Mandatory(why) => why,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow(&'static str),
+    Ask(&'static str),
+    Confirm(&'static str),
+    Deny(&'static str),
+    Unavailable(&'static str),
+}
+
+impl Decision {
+    pub fn automatic(self) -> bool {
+        matches!(self, Self::Allow(_))
+    }
+    pub fn blocked(self) -> bool {
+        matches!(self, Self::Deny(_) | Self::Unavailable(_))
+    }
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Allow(s)
+            | Self::Ask(s)
+            | Self::Confirm(s)
+            | Self::Deny(s)
+            | Self::Unavailable(s) => s,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Allow(_) => "Allowed",
+            Self::Ask(_) => "Asked",
+            Self::Confirm(_) => "Review required",
+            Self::Deny(_) => "Blocked",
+            Self::Unavailable(_) => "Unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    pub caller: Option<Caller>,
+    pub area: Area,
+    pub site: Option<Site<'a>>,
+    pub registration: Option<&'a ToolDescriptor>,
+    pub effect: Effect,
+    pub sensitive: bool,
+    pub restriction: Option<Decision>,
+}
+
+impl<'a> Request<'a> {
+    pub fn new(caller: Option<Caller>, area: Area, effect: Effect) -> Self {
+        Self {
+            caller,
+            area,
+            effect,
+            site: None,
+            registration: None,
+            sensitive: false,
+            restriction: None,
+        }
+    }
+}
+
+pub struct Policy<'a> {
+    pub mode: Mode,
+    pub profile: &'a Profile,
+    pub leases: &'a [Lease],
+    pub denied: &'a BTreeSet<String>,
+}
+
+impl Policy<'_> {
+    pub fn rules<'a>(&'a self, caller: Caller) -> impl Iterator<Item = (&'a Rule, Lifetime)> + 'a {
+        self.leases
+            .iter()
+            .filter(move |g| g.applies(caller))
+            .map(|l| (&l.rule, l.lifetime))
+            .chain(
+                self.profile
+                    .rules
+                    .iter()
+                    .filter(move |rule| rule.actor == caller.actor)
+                    .map(|r| (r, Lifetime::Profile)),
+            )
+    }
+
+    pub fn decide(&self, request: Request<'_>) -> Decision {
+        use Decision::*;
+        if let Some(decision @ (Deny(_) | Unavailable(_))) = request.restriction {
+            return decision;
+        }
+        let mut grant = None;
+        if let Some(site) = request.site {
+            if self.denied.iter().any(|scope| site.blocked_by(scope)) {
+                return Deny("This site is blocked in the profile");
+            }
+            if request.area == Area::Canvas
+                && request.caller.is_none()
+                && let (Some(key), Some(tool)) = (site.key(), request.registration)
+                && self
+                    .profile
+                    .canvas_sites
+                    .get(&key)
+                    .and_then(|d| d.get(&tool.name))
+                    .is_some_and(|id| !id.is_empty() && *id == signature(tool))
+            {
+                grant = Some("Approved Canvas website binding");
+            }
+            if let Some(caller) = request.caller {
+                for (rule, lifetime) in self.rules(caller) {
+                    if !rule.targets(
+                        caller.actor,
+                        site,
+                        request.registration.map(|t| t.name.as_str()),
+                    ) {
+                        continue;
+                    }
+                    if rule.access == Access::Block {
+                        return Deny(if rule.tool.is_some() {
+                            "Tool blocked"
+                        } else {
+                            "Application blocked"
+                        });
+                    }
+                    let Some(reg) = request.registration.filter(|t| rule.covers(t)) else {
+                        continue;
+                    };
+                    if request.area != Area::Website || reg.source.is_custom() {
+                        continue;
+                    }
+                    let allowed = match (rule.access, request.effect) {
+                        (Access::Trust | Access::Reads, Effect::Read)
+                        | (Access::Edits, Effect::Edit) => true,
+                        (Access::Trust, Effect::Edit) => {
+                            self.mode == Mode::Trusted
+                                || (self.mode == Mode::Custom && self.profile.custom.trusted_edits)
+                        }
+                        _ => false,
+                    };
+                    if allowed {
+                        grant = Some(match lifetime {
+                            Lifetime::Task => "Task permission",
+                            Lifetime::Conversation => "Conversation permission",
+                            Lifetime::Session if rule.access == Access::Trust => {
+                                "Trusted app this session"
+                            }
+                            Lifetime::Session => "Browser session permission",
+                            Lifetime::Profile if rule.access == Access::Trust => {
+                                "Trusted application"
+                            }
+                            Lifetime::Profile => "Saved permission",
+                        });
+                    }
+                }
+            }
+        }
+        if request.sensitive && matches!(request.area, Area::Website | Area::Navigation) {
+            return Confirm("Local information may be shared");
+        }
+        if let Some(Confirm(why)) = request.restriction {
+            return Confirm(why);
+        }
+        match request.effect {
+            Effect::Read | Effect::Edit => {}
+            other => return Confirm(other.label()),
+        }
+        if self.mode == Mode::Ask {
+            return Ask("Ask mode reviews every operation");
+        }
+        if let Some(why) = grant {
+            return Allow(why);
+        }
+        let custom = self.profile.custom;
+        let ordinary = self.mode != Mode::Custom;
+        match (request.area, request.effect) {
+            (Area::Browser, Effect::Read) if ordinary || custom.browser_reads => {
+                Allow("Browser read")
+            }
+            (Area::Website | Area::Canvas, Effect::Read) if ordinary || custom.site_reads => {
+                Allow("Declared read-only")
+            }
+            (Area::Workspace | Area::Document | Area::Artifact, Effect::Read)
+                if ordinary || custom.local_reads =>
+            {
+                Allow("Read within shared access")
+            }
+            (Area::Artifact, Effect::Edit) if ordinary || custom.artifacts => {
+                Allow("Generated files only")
+            }
+            (Area::Workspace, Effect::Edit)
+                if self.mode == Mode::Trusted
+                    || (self.mode == Mode::Custom && custom.workspace_edits) =>
+            {
+                Allow("Folder permits this change")
+            }
+            (Area::Website, Effect::Edit) => Ask("No matching edit permission"),
+            (Area::Navigation, _) => Ask("Review destination"),
+            _ => Ask("Review this operation"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
