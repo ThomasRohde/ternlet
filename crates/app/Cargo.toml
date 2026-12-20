@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 agent-host.workspace = true
+ternlet-documents = { path = "../documents" }
+workspace-files = { path = "../workspace-files" }
 anyhow.workspace = true
 base64 = "0.22"
 chrono.workspace = true

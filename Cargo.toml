@@ -8,6 +8,8 @@ members = [
     "crates/mcp-hub",
     "crates/agent-host",
     "crates/app",
+    "crates/documents",
+    "crates/workspace-files",
 ]
 
 [workspace.package]
