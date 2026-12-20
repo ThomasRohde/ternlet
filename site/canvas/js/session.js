@@ -173,7 +173,15 @@ export class Session {
         throw Error("Unsupported transfer format.");
       const canvas=JSON.parse(copy.content);
       const content=fromExport({format:copy.format,version:copy.version,canvas});
-      if (!sameContent(canvas,JSON.parse(JSON.stringify(content)))) throw Error("The new editor cannot preserve this version.");
+      // A still-open pre-dual-theme tab sends a flat palette. Compare it
+      // losslessly in its original shape, keeping strict checks on all keys.
+      const roundTrip=JSON.parse(JSON.stringify(content));
+      if (canvas.theme && !("light" in canvas.theme) && !("dark" in canvas.theme) &&
+          ["light","dark"].includes(canvas.theme.mode)) {
+        const {light,dark,...shared}=roundTrip.theme;
+        roundTrip.theme={...shared,...(shared.mode==="light"?light:dark)};
+      }
+      if (!sameContent(canvas,roundTrip)) throw Error("The new editor cannot preserve this version.");
       const bytes=new TextEncoder().encode(JSON.stringify([copy.source,copy.revision,copy.content]));
       const key=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
       const doc={...newDoc(),...content,id:"c_"+crypto.randomUUID().replaceAll("-","")};

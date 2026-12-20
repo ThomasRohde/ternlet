@@ -151,7 +151,7 @@ function run(tx, a, actor) {
     case "theme":
       if (a.value == null) throw Error("Provide a theme object.");
       checkKeys(a.value, THEME_DOC, "theme");
-      tx.apply({ op: "meta", key: "theme", value: normalizeTheme({ ...doc.theme, ...a.value }) });
+      tx.apply({ op: "meta", key: "theme", value: normalizeTheme(a.value, doc.theme) });
       break;
     case "css":
       if (typeof a.value !== "string") throw Error("Provide a CSS string.");
@@ -252,7 +252,9 @@ export function diffContent(a, b, limit = 100) {
   };
   const fields = (id, label, old, updated) => {
     for (const key of new Set([...Object.keys(old || {}), ...Object.keys(updated || {})])) {
-      push(id, label + key, old?.[key], updated?.[key]);
+      if (label === "Theme · " && ["light","dark"].includes(key))
+        fields(id, label + key + " · ", old?.[key], updated?.[key]);
+      else push(id, label + key, old?.[key], updated?.[key]);
     }
   };
   push("", "Title", a.title, b.title);

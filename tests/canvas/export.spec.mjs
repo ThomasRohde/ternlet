@@ -38,6 +38,19 @@ async function reader(page, testInfo, source) {
   } };
 }
 
+test("an offline reader follows Auto and updates the page and surround together",async({page},info)=>{
+  await page.emulateMedia({colorScheme:"light"});
+  const {check}=await reader(page,info,{
+    title:"Auto",theme:{mode:"auto",light:{background:"#abcdef"},dark:{background:"#123456"}},
+    blocks:[{type:"text",id:"note",props:{text:"Hello"},style:{color:"light-dark(#000000, #ffffff)"}}],
+  });
+  await expect(page.locator("body")).toHaveCSS("background-color","rgb(171, 205, 239)");
+  await page.emulateMedia({colorScheme:"dark"});
+  await expect(page.locator("body")).toHaveCSS("background-color","rgb(18, 52, 86)");
+  await expect(page.locator("#page [data-id=note]")).toHaveCSS("color","rgb(255, 255, 255)");
+  check();
+});
+
 test("the disconnected reader keeps Browser Designer interactive without host actions",async({page},info)=>{
   const {html,check}=await reader(page,info,APPS.find(a=>a.id==="browser-designer"));
   await expect(page.locator("#reader-offline")).toContainText("Disconnected copy");

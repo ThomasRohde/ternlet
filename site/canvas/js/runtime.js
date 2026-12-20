@@ -19,6 +19,10 @@ if (bridge) bridge.addEventListener("message",e=>{
   if (msg?.type!=="internalResponse") return;
   if (msg.requestId==="canvas.gesture") return gesture?.(msg);
   if (!bundled) return pending.get(msg.requestId)?.(msg);
+  if (msg.requestId==="canvas.appearance") {
+    setAppearance(msg.result);
+    return;
+  }
   if (msg.requestId==="canvas.changed") return changed.dispatchEvent(new CustomEvent("change",{detail:msg.result}));
   if (msg.requestId==="canvas.visibility") {
     foreground=msg.result===true;
@@ -55,6 +59,19 @@ function exchange(op,args={},signal,timeout=5000) {
 
 const probe=bridge && await exchange(bundled?"environment":"handoff.probe",{},null,bundled?5000:1200).catch(()=>null);
 export const native=!!(bundled && probe?.protocol===1 && ["built_in","installed"].includes(probe.editor));
+// The native profile may change without a WebView media-query event.
+function setAppearance(dark) {
+  if (typeof dark !== "boolean") return;
+  const mode=dark?"dark":"light";
+  if (document.documentElement.dataset.hostAppearance===mode) return;
+  document.documentElement.dataset.hostAppearance=mode;
+  changed.dispatchEvent(new Event("appearance"));
+}
+if (native) setAppearance(probe.darkMode);
+export function watchAppearance(update) {
+  if (native) changed.addEventListener("appearance",update);
+  else matchMedia("(prefers-color-scheme: dark)").addEventListener("change",update);
+}
 export const handoffAvailable=!!(site && probe?.protocol===1 && probe.status==="available");
 export const client={
   editor:native?probe.editor:"published",ternlet,native,handoffAvailable,

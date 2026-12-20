@@ -1967,6 +1967,7 @@ impl BrowserApp {
         if let Some(host) = &self.webview_host {
             host.set_color_scheme(self.settings.dark_mode);
         }
+        self.notify_canvas_appearance();
         self.save_settings();
         cx.notify();
     }

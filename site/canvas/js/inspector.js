@@ -1,6 +1,6 @@
 // An inspector draft lives only in this form. Apply sends one transaction,
 // including when the same style is being set on several different blocks.
-import { BLOCK_TYPES, DEFAULT_THEME, STYLE_DOC, blockSummary, newId, scopeCss } from "./model.js";
+import { BLOCK_TYPES, DEFAULT_THEME, appearance, colorPair, normalizeTheme, STYLE_DOC, blockSummary, newId, scopeCss } from "./model.js";
 import { prepare, treeIds } from "./commands.js";
 import { calculate, FORMULA_HELP } from "./calc.js";
 import { button, confirmAction, el, hint, icon } from "./ui.js";
@@ -60,7 +60,7 @@ export function inspector(ui) {
   if (drafts?.has(draftKey)) return drafts.get(draftKey).form;
   const one = selected.length === 1 ? selected[0] : null;
   const p = one ? structuredClone(one.props) : {};
-  const page = { ...base.theme };
+  const page = structuredClone(base.theme);
   const draft = { css: base.css, parent: one?.parent, box: { x: 0, y: 0, h: 4, ...one?.box } };
   const common = get => selected.length && selected.every(b => get(b) === get(selected[0])) ? get(selected[0]) : mixed;
   const original = Object.fromEntries(Object.keys(STYLE_DOC).map(key => [key, common(b => b.style[key])]));
@@ -79,6 +79,7 @@ export function inspector(ui) {
   const opened = new Map();
   const added = new WeakSet();
   let previewTimer;
+  const entry = { ids, form, syncPalette: () => { if (!selected.length && page.mode === "auto") draw(); } };
   form.append(body, footer);
 
   function operations() {
@@ -117,7 +118,13 @@ export function inspector(ui) {
     // A previous conflict check covered only the fields in that draft.
     revision = baseRevision;
     form.dataset.dirty = "true";
-    drafts?.set(draftKey,{ids,form});
+    drafts?.set(draftKey,entry);
+    if (!selected.length) {
+      // Ignore incomplete colour strings while typing. Apply still validates
+      // the entire transaction and reports any invalid field.
+      try { entry.theme = normalizeTheme(page); } catch { /* keep last valid preview */ }
+      if (entry.theme && form.isConnected) ui.previewTheme?.(entry.theme);
+    }
     ui.saveStatus?.();
     footer.hidden = false;
     status();
@@ -141,6 +148,7 @@ export function inspector(ui) {
   function refresh() {
     clearTimeout(previewTimer);
     drafts?.delete(draftKey);
+    if (!selected.length) ui.previewTheme?.(null);
     ui.saveStatus?.();
     if (form.isConnected) form.replaceWith(inspector(ui));
   }
@@ -235,26 +243,43 @@ export function inspector(ui) {
     return el("div", { class: "ip-field" }, small(label), el("div", { class: "ip-color" }, swatch, text));
   }
 
+  function pairedColor(obj, key, label, after) {
+    const pair = colorPair(obj[key]);
+    const values = { light: pair ? pair[0] : obj[key], dark: pair?.[1] || "" };
+    const update = () => {
+      const { light, dark } = values;
+      obj[key] = dark && light && light !== mixed ? "light-dark("+light+", "+dark+")" : dark || light;
+      after?.(obj[key]);
+    };
+    return cols(color(values,"light",label,update), color(values,"dark","Dark "+label.toLowerCase(),update));
+  }
+
   function buttons(obj, key, name, items) {
     const strip = el("div", { class: "ip-segments", role: "group", "aria-label": name });
     const sync = () => items.forEach(([v], i) => strip.children[i].setAttribute("aria-pressed", obj[key] === v));
     for (const [value, label, glyph] of items) {
-      strip.append(button(glyph, label, () => { obj[key] = value; sync(); changed(); }, glyph ? "" : label));
+      strip.append(button(glyph, label, () => { obj[key] = value; sync(); changed(obj === page); }, glyph ? "" : label));
     }
     sync();
     return strip;
   }
 
   function theme() {
-    const restore = button("undo", "Reset page theme", () => { Object.assign(page, DEFAULT_THEME); changed(true); }, "Reset theme");
+    const mode = appearance(page), palette = page[mode];
+    const restore = button("undo", "Reset "+mode+" palette", () => {
+      page[mode] = { ...DEFAULT_THEME[mode] };
+      changed(true);
+    }, "Reset "+mode+" palette");
     body.append(
-      buttons(page, "mode", "Page appearance", [["light", "Light"], ["dark", "Dark"]]),
+      buttons(page, "mode", "Page appearance", [["light", "Light"], ["dark", "Dark"], ["auto","Auto"]]),
+      hint("Auto follows Ternlet or your browser. Apply saves both palettes and the selected mode."),
+      fold(cap(mode)+" palette", true,
+        cols(color(palette, "accent", "Accent"), color(palette, "text", "Text")),
+        cols(color(palette, "background", "Paper"), color(palette, "surface", "Surface")),
+        hint("Clear a colour to use its default. Blocks can have their own colours."), restore),
       fold("Page", true, pick(page, "font", "Typeface", fonts), pick(page, "density", "Spacing", ["compact", "normal", "airy"]),
-        cols(number(page, "maxWidth", "Max width (px)", 480, 1600), number(page, "radius", "Radius (px)", 0, 32))),
-      fold("Palette", true,
-        cols(color(page, "accent", "Accent"), color(page, "text", "Text")),
-        cols(color(page, "background", "Paper"), color(page, "surface", "Surface")),
-        hint("Custom colours override Light and Dark. Clear a value to use the page default."), restore),
+        cols(number(page, "maxWidth", "Max width (px)", 480, 1600), number(page, "radius", "Radius (px)", 0, 32)),
+        button("undo", "Reset page theme", () => { Object.assign(page, structuredClone(DEFAULT_THEME)); changed(true); }, "Reset both palettes and layout")),
       fold("Custom CSS", !!draft.css && !scopeCss(draft.css),
         draft.css && !scopeCss(draft.css) && hint("The saved rules are disabled. Update them to use supported styles."),
         field(draft, "css", "Scoped rules", { rows: 7, class: "ip-code", spellcheck: false, placeholder: "h1 { letter-spacing: -.03em }" }),
@@ -273,7 +298,8 @@ export function inspector(ui) {
       hasType && pick(style, "font", "Typeface", [["", "Inherit"], ...fonts]),
       hasType && cols(number(style, "size", "Size (px)", 10, 120, { placeholder: "Auto" }),
         number(style, "weight", "Weight", 100, 900, { placeholder: "Auto" })),
-      cols(color(style, "color", "Text colour"), color(style, "background", "Fill")),
+      pairedColor(style, "color", "Text colour"), pairedColor(style, "background", "Fill"),
+      hint("One colour applies to both modes. Set both for separate light and dark colours."),
       pick(style, "padding", "Padding", [["", "Auto"], ["none", "None"], ["sm", "Small"], ["md", "Medium"], ["lg", "Large"]]),
       cols(toggle(style, "border", "Border"), toggle(style, "shadow", "Shadow")), reset);
   }
@@ -385,7 +411,7 @@ export function inspector(ui) {
     return { source, x, y, aggregate: y.length ? "none" : "count" };
   }
 
-  function multiChoice(obj, key, label, choices, max) {
+  function multiChoice(obj, key, label, choices, max, redraw = false) {
     // Keep stale references visible so a renamed source column can be unlinked.
     const missing = obj[key].filter(name => !choices.includes(name));
     const items = [...missing, ...choices].map(name => {
@@ -397,7 +423,7 @@ export function inspector(ui) {
           return status("Choose up to " + max + " columns.", true);
         }
         obj[key] = check.checked ? [...obj[key], name] : obj[key].filter(x => x !== name);
-        changed();
+        changed(redraw);
       };
       return el("label", { class: "ip-check" }, check, el("span", { text: missing.includes(name) ? "Missing · " + name : name }));
     });
@@ -418,12 +444,20 @@ export function inspector(ui) {
       const columns = ui.model.tables[p.source]?.columns ?? [];
       fields.push(pick(p, "x", "Labels", columns.map(c => [c,c]), {redraw:true}),
         pick(p, "aggregate", "Group matching labels", [["none", "Keep rows separate"], ["sum", "Sum"], ["mean", "Average"], ["count", "Count rows"]], { redraw: true }),
-        p.aggregate !== "count" && multiChoice(p, "y", "Value columns", columns, 8));
+        p.aggregate !== "count" && multiChoice(p, "y", "Value columns", columns, 8, true));
+      const names = p.aggregate === "count" ? ["Count"] : p.y;
+      if (names.length) fields.push(fold("Series colours", false, ...names.map((name,i) => {
+        const current = {color:p.series[i]?.color};
+        return pairedColor(current,"color",name+" colour",value=>{
+          while (p.series.length <= i) p.series.push({name:"",values:[]});
+          p.series[i].color=value;
+        });
+      })));
     } else {
       fields.push(list(p, "labels", "Labels, one per line"),
         ...repeated(p.series, "series", 8,
           i => ({ name: "Series " + (i + 1), values: [] }),
-          s => [field(s, "name", "Series name"), color(s, "color", "Series colour"),
+          s => [field(s, "name", "Series name"), pairedColor(s, "color", "Series colour"),
             list(s, "values", "Values or formulas, one per line", { class: "ip-code" })]));
     }
     if (p.kind === "pie" || (p.kind === "bar" && (p.source ? p.aggregate === "count" || p.y.length === 1 : p.series.length === 1))) {
@@ -438,7 +472,7 @@ export function inspector(ui) {
         category.onchange = () => {
           const name = category.value;
           const current = {value:Object.hasOwn(p.colors || {},name) ? p.colors[name] : ""};
-          swatch.replaceChildren(color(current,"value","Category colour",value=>{
+          swatch.replaceChildren(pairedColor(current,"value","Category colour",value=>{
             p.colors = {...p.colors,[name]:value};
             if (!value) delete p.colors[name];
           }));
@@ -563,7 +597,10 @@ export function inspector(ui) {
       case "embed": return [name("title"), field(p, "url", "Page URL"), number(p, "height", "Height (px)", 100, 1200)];
       case "image": return [
         p.src.startsWith("data:") ? fold("Embedded image", false, field(p, "src", "Image URL", { rows: 3, spellcheck: false }))
-          : field(p, "src", "Image URL"), field(p, "alt", "Alternative text"), name("caption"),
+          : field(p, "src", "Image URL"),
+        fold("Dark illustration", !!p.darkSrc, field(p, "darkSrc", "Dark image URL", { rows: 3, spellcheck: false }),
+          hint("Leave empty to use the same image in both modes.")),
+        field(p, "alt", "Alternative text"), name("caption"),
         cols(number(p, "height", "Height (px)", 0, 1200), pick(p, "fit", "Fit", ["cover", "contain"])),
         hint("Use a height of 0 for the original proportions."),
       ];

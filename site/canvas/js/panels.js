@@ -206,6 +206,7 @@ export function bindPanels(ui) {
     ui.panel = null;
     panel.hidden = true;
     body.replaceChildren();
+    ui.previewTheme(null);
     ui.sync();
   };
   ui.refreshPanel = (force = false) => guard(async()=>{
@@ -219,6 +220,7 @@ export function bindPanels(ui) {
     const content = await views[k](ui);
     if (token !== generation) return;
     body.replaceChildren(content);
+    ui.previewTheme(ui.formDrafts.get("")?.form === content ? ui.formDrafts.get("").theme : null);
     body.scrollTop = force ? 0 : scroll;
   });
   ui.openPanel = async k=>{

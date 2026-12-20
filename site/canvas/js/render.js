@@ -1,6 +1,6 @@
 // Shared by the editor and the portable reader. Only DOM text nodes, never
 // arbitrary HTML, are produced from the document or calculated values.
-import { scopeCss, safeUrl, blockSummary } from "./model.js";
+import { appearance, scopeCss, safeUrl, blockSummary } from "./model.js";
 import { visual } from "./visuals.js";
 import { calculate, formatted } from "./calc.js";
 
@@ -349,11 +349,13 @@ function styleBlock(node, b) {
 
 export function themeStyle(page, t) {
   page.style.cssText = "";
-  page.dataset.mode = t.mode;
+  const mode = appearance(t);
+  page.dataset.mode = mode;
+  const palette = t[mode] ?? t;
   page.dataset.density = t.density;
   for (const [k,v] of Object.entries({
-    accent: t.accent, font: fonts[t.font], radius: t.radius + "px", maxw: t.maxWidth + "px",
-    paper: t.background, surface: t.surface, ink: t.text,
+    accent: palette.accent, font: fonts[t.font], radius: t.radius + "px", maxw: t.maxWidth + "px",
+    paper: palette.background, surface: palette.surface, ink: palette.text,
   })) if (v) page.style.setProperty("--" + k, v);
 }
 
@@ -386,7 +388,7 @@ export function renderDoc(page, styleEl, doc, options = {}) {
   const model = options.model ?? calculate(doc);
   const ctx = { tables: Object.create(null), ...options, model, doc };
   const missing=missingInputs(doc,model,ctx);
-  themeStyle(page, doc.theme);
+  themeStyle(page, options.theme ?? doc.theme);
   styleEl.textContent = scopeCss(doc.css);
   const old = new Map(Array.from(page.querySelectorAll(".cv-block"), n => [n.dataset.id, n]));
   const children = new Map();
@@ -400,7 +402,9 @@ export function renderDoc(page, styleEl, doc, options = {}) {
   function draw(grid, parent) {
     let cursor = grid.firstElementChild;
     for (const b of children.get(parent) ?? []) {
-      const props=displayProps(b,model,missing);
+      const resolved=displayProps(b,model,missing);
+      const props=b.type==="image" && resolved.darkSrc && page.dataset.mode==="dark"
+        ? {...resolved,src:resolved.darkSrc} : resolved;
       const key = JSON.stringify([b.type, props, model.errors[b.id], controls.get(props.target), model.tables[b.id]?.indices,model.tables[b.id]?.matches,
         ctx.privateValues, ctx.previewConnections, (props.live || props.run) && ctx.connectionKey?.(b)]);
       const n = old.get(b.id) ?? el("section", { "data-id": b.id });

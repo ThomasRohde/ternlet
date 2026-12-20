@@ -20,11 +20,11 @@ const theme=(background,text,accent,surface,extra={})=>({background,text,accent,
 
 const personal={
   id:"my-ternlet",icon:"home",title:"My Ternlet",description:"A personal start page",
-  theme:theme("#faf9f4","#203a38","#216052","#e9eee7",{maxWidth:1000,radius:15}),
+  theme:theme("#faf9f4","#203a38","#216052","#e9eee7",{maxWidth:1000,radius:15,dark:{background:"#102827",text:"#ecf6f1",accent:"#8ed5b5",surface:"#203c38"}}),
   blocks:[
     ...group("intro",6,[
       headline("My Ternlet","A place to begin",{font:"serif",size:55,weight:470}),
-      text("glance","{{COUNT(work)}} open tabs   ·   {{COUNT(saved)}} favorites",12,{color:"#52665e",size:15}),
+      text("glance","{{COUNT(work)}} open tabs   ·   {{COUNT(saved)}} favorites",12,{color:"light-dark(#52665e, #b6d2c8)",size:15}),
     ]),
     drawing("islands",440,154,
       '<circle fill="#eda44c" cx="287" cy="50" r="41"/>'+
@@ -51,7 +51,7 @@ const personal={
 
 const mission={
   id:"mission-control",icon:"agent",title:"Mission Control",description:"Follow agent work",
-  theme:theme("#141e29","#eef6f4","#74e0bd","#21313f",{mode:"dark",maxWidth:1080,radius:8}),
+  theme:theme("#141e29","#eef6f4","#74e0bd","#21313f",{mode:"dark",maxWidth:1080,radius:8,light:{background:"#f4f9fa",text:"#183341",accent:"#156755",surface:"#e3eff2"}}),
   blocks:[
     headline("Mission Control","Agents   /   Current session",{size:43,weight:590},8),
     drawing("pulse",314,88,
@@ -69,16 +69,16 @@ const mission={
       {computed:[field("Active","IF(running,1,0)"),field("Done","IF(status=='Completed',1,0)")]}),
     ...group("details",5,[
       block("calls","chart",{title:"Tool calls by provider",source:"tasks",kind:"bar",x:"provider",y:["calls"],aggregate:"sum",height:160,
-        series:[{name:"Calls",values:[],color:"#74e0bd"}],when:"=steps>0"}),
+        series:[{name:"Calls",values:[],color:"light-dark(#15705d, #74e0bd)"}],when:"=steps>0"}),
       live("capabilities","Available website tools","tools",{title:"name",detail:"domain",badge:"access",limit:3,run:activate,
         empty:"Tools from open websites appear as they register."},12,{filter:"status=='Available'"}),
-    ],{background:"#1b2936",padding:"md"}),
+    ],{background:"light-dark(#eaf2f4, #1b2936)",padding:"md"}),
   ],
 };
 
 const gardener={
   id:"tab-gardener",icon:"layers",title:"Tab Gardener",description:"Tend your workspace",
-  theme:theme("#f2f6ec","#243f2b","#2c6642","#dfead5",{radius:9,maxWidth:1040}),
+  theme:theme("#f2f6ec","#243f2b","#2c6642","#dfead5",{radius:9,maxWidth:1040,dark:{background:"#12251e",text:"#ebf5e5",accent:"#a7d584",surface:"#243a2d"}}),
   blocks:[
     ...group("intro",8,[
       headline("Tab Gardener","Workspace   /   Grouped by site",{font:"serif",weight:510,size:49}),
@@ -107,7 +107,7 @@ const gardener={
 const pref=(id,label,preference,value,span=12)=>block(id,"control",{label,kind:"toggle",preference,value},span);
 const designer={
   id:"browser-designer",icon:"control",title:"Browser Designer",description:"Shape the browser",
-  theme:theme("#fcfaf7","#392e29","#9d4529","#f4eae3",{maxWidth:940,radius:10}),
+  theme:theme("#fcfaf7","#392e29","#9d4529","#f4eae3",{maxWidth:940,radius:10,dark:{background:"#251e20",text:"#fcf1e7",accent:"#ffb692",surface:"#403232"}}),
   blocks:[
     headline("Browser Designer","Ternlet   /   Preferences",{size:39,weight:605},9),
     drawing("fan",207,86,swatches.map((color,i)=>'<rect x="'+(8+i*26)+'" y="12" rx="6" width="57" height="65" fill="'+color+'" stroke="#fcfaf7" stroke-width="3" transform="rotate('+(i*4-10)+' '+(34+i*26)+' 44)"/>').join(""),"Six overlapping color samples",3),
@@ -123,18 +123,18 @@ const designer={
       block("engine","control",{label:"Search engine",kind:"select",preference:"searchEngine",value:"google",
         options:["google","duckDuckGo","bing","perplexity","kagi"],labels:["Google","DuckDuckGo","Bing","Perplexity","Kagi"]}),
       text("summary","{{IF(night,'Dark','Light')}} appearance. {{IF(resume,'Reopen your tabs','Start fresh')}} next time.",12,{size:16}),
-    ],{padding:"md",background:"#f4eae3"}),
+    ],{padding:"md",background:"light-dark(#f4eae3, #303542)"}),
     rule("lower"),
     run("apply","Preview changes",{action:"preferences",params:{themePreset:{control:"palette"},darkMode:{control:"night"},
       showBookmarksBar:{control:"bar"},restoreSession:{control:"resume"},searchEngine:{control:"engine"}}},6,"primary"),
     run("undo","Restore previous settings",{action:"restore"},6),
-    text("note","Review the exact changes before applying them to this profile.",12,{size:14,color:"#6d5f57"}),
+    text("note","Review the exact changes before applying them to this profile.",12,{size:14,color:"light-dark(#6d5f57, #d6c9c1)"}),
   ],
 };
 
 const companion={
   id:"site-companion",icon:"inspect",title:"Site Companion",description:"Read and act on a site",
-  theme:theme("#fff7ee","#382e40","#823750","#f5e5db",{radius:8,maxWidth:640,density:"compact"}),
+  theme:theme("#fff7ee","#382e40","#823750","#f5e5db",{radius:8,maxWidth:640,density:"compact",dark:{background:"#2c2029",text:"#fff2e5",accent:"#f0a4ba",surface:"#42303c"}}),
   blocks:[
     drawing("books",540,94,
       '<path stroke="#ad805e" stroke-width="4" d="M0 89H540"/>'+
@@ -148,7 +148,7 @@ const companion={
       badge:"status",extra:{action:"invoke",tool:"save_book",params:{bookId:{field:"id"}},label:"Save"},
       empty:"No books in this collection."},12,{columns:["id","title","author","status"]}),
     rule("line"),
-    text("help","Read a shelf from Harbor Books. Review each title before saving it to the shop’s reading list.",12,{size:14,color:"#705563"}),
+    text("help","Read a shelf from Harbor Books. Review each title before saving it to the shop’s reading list.",12,{size:14,color:"light-dark(#705563, #e0c3d2)"}),
   ],
 };
 

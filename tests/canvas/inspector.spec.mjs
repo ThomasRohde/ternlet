@@ -158,11 +158,15 @@ test("chart and filter controls create real links to table columns", async ({ pa
   await button(page, "Chart data").click();
   await field(page, "Days").uncheck();
   await field(page, "Net").check();
+  await page.getByText("Series colours",{exact:true}).click();
+  await field(page,"Net colour").fill("#124578");
+  await field(page,"Dark net colour").fill("#81abcd");
   await field(page, "Chart type").selectOption("area");
   await apply(page);
   const chart = await page.evaluate(() => ui.model.resolved[[...ui.selection][0]]);
   expect(chart.source).toBe("plan");
   expect(chart.kind).toBe("area");
+  expect(chart.series[0].color).toBe("light-dark(#124578, #81abcd)");
   expect(chart.labels).toEqual(["May", "Jun", "Jul", "Aug", "Sep"]);
   expect(chart.series[0].name).toBe("Net");
   expect(chart.series[0].values.every(n => n > 0)).toBe(true);

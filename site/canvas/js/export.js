@@ -100,14 +100,21 @@ function read(doc, renderDoc) {
   const { nodes } = draw();
   if (doc.blocks.some(b=>b.props.preference || b.props.run || b.props.live))
     byId("reader-offline").hidden=false;
-  document.body.style.backgroundColor = getComputedStyle(page).backgroundColor;
+  function syncAppearance() {
+    document.body.style.backgroundColor = getComputedStyle(page).backgroundColor;
+    byId("reader-nav").dataset.mode = page.dataset.mode;
+  }
+  syncAppearance();
+  if (doc.theme.mode === "auto") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    draw();
+    syncAppearance();
+  });
   const roots = doc.blocks.filter(b => !b.parent);
   const frames = roots.filter(b => b.type === "group" && b.props.frame).map(b => nodes.get(b.id));
   if (!frames.length) return;
 
   const nav = byId("reader-nav"), toggle = byId("mode"), prev = byId("previous"), next = byId("next");
   nav.hidden = false;
-  nav.dataset.mode = doc.theme.mode;
   document.body.classList.add("has-frames");
   const story = roots.length === frames.length;
   if (story) page.classList.add("story");

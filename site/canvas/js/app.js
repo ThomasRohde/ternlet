@@ -1,9 +1,9 @@
 import { $, $$, el, button, guard, toast, sep, modal } from "./ui.js";
 import { Session } from "./session.js";
-import { BLOCK_TYPES, contentOf, scopeCss, EXPORT_FORMAT } from "./model.js";
+import { appearance, BLOCK_TYPES, contentOf, scopeCss, EXPORT_FORMAT } from "./model.js";
 import { download, fileName } from "./export.js";
 import { blockAt } from "./commands.js";
-import { renderDoc } from "./render.js";
+import { renderDoc, themeStyle } from "./render.js";
 import { bindEditing, positionTools } from "./editor.js";
 import { bindPanels } from "./panels.js";
 import { exportMenu, files, gallery, help, palette, pickFile, welcome } from "./library.js";
@@ -11,7 +11,7 @@ import { buildTools, registerTools } from "./tools.js";
 import { EXAMPLES } from "./gallery.js";
 import { home } from "./home.js";
 import { calculate } from "./calc.js";
-import { native, Runtime } from "./runtime.js";
+import { native, Runtime, watchAppearance } from "./runtime.js";
 import { liveOptions } from "./live-view.js";
 import { connections, install, manage, runApp, notice } from "./placements.js";
 import { offer, receive } from "./handoff.js";
@@ -60,7 +60,22 @@ function setupChrome() {
     button("focus","Focus mode (F)","focus"),button("help","Keyboard shortcuts (?)","help"));
   ui.toolsButtons = Object.fromEntries($$("[data-action]").map(n=>[n.dataset.action,n]));
   ui.toolsButtons.notes.append(el("small",{hidden:true}));
-  document.documentElement.dataset.appearance = localStorage.getItem("canvas-ui") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const syncInterface = () => {
+    document.documentElement.dataset.appearance = localStorage.getItem("canvas-ui") || appearance({mode:"auto"});
+  };
+  syncInterface();
+  watchAppearance(() => {
+    syncInterface();
+    if (!s.doc || s.atHome) return;
+    const doc = ui.preview?.draft || s.doc;
+    if ((ui.themeDraft ?? doc.theme).mode === "auto") {
+      paint(doc);
+      if (ui.panel === "inspect" && !ui.selection.size) {
+        if (ui.themeDraft) ui.formDrafts.get("")?.syncPalette?.();
+        else ui.refreshPanel();
+      }
+    }
+  });
   s.reviewOnly = localStorage.getItem("canvas-review") === "yes";
   welcome(ui);
 }
@@ -165,10 +180,22 @@ function inputChanged(id,props) {
     } catch (e) { render(); throw e; }
   });
 }
+// A Page design preview is local to the visible form. Keep runtime data,
+// history, exports and WebMCP reads on the committed document.
+ui.previewTheme = theme => {
+  if (ui.themeDraft === theme) return;
+  ui.themeDraft = theme;
+  if (ui.preview || s.atHome || !s.doc) return;
+  const next = theme ?? s.doc.theme;
+  if (page.dataset.mode !== appearance(next)) paint(s.doc);
+  else themeStyle(page,next);
+};
+
 function paint(doc,preserve) {
   const runtime=ui.runtime;
   const presented=ui.preview?doc:runtime.project(doc);
   const view = renderDoc(page,$("#custom"),presented,{
+    theme: ui.preview ? doc.theme : ui.themeDraft,
     ...(ui.preview ? {previewConnections:true} : liveOptions(runtime)),
     editable:ui.mode==="edit" && !ui.preview, tables:ui.preview?.tables ?? ui.tables, preserve:preserve || ui.inline?.id,
     onInput:trial, onChange:inputChanged, onError:toast,
@@ -246,6 +273,7 @@ function onChange(event) {
       drafts = {formDrafts:new Map(),noteDrafts:new Map()};
       if (!s.atHome) ui.savedDrafts.set(s.doc.id,drafts);
     }
+    ui.themeDraft = null;
     Object.assign(ui,drafts);
     Object.assign(ui,{ focused:null,region:null,highlight:null,point:null,inline:null,mode:s.atHome?"home":"edit",frame:0,zoom:1,beforeDrawing:null,tables:Object.create(null),preview:null });
     page.replaceChildren();
@@ -309,9 +337,9 @@ function applyFrame() {
   for (const n of $(".cv-root").children) n.hidden = !!list.length && n.dataset.id !== list[ui.frame].id;
   const bar = $("#present");
   bar.hidden = false;
-  const {background, text, mode} = s.doc.theme;
-  stage.style.setProperty("--paper-view", background || (mode === "dark" ? "#161e2d" : "#fff"));
-  stage.style.setProperty("--ink-view", text || (mode === "dark" ? "#f2f4ff" : "#172236"));
+  const colors = getComputedStyle(page);
+  stage.style.setProperty("--paper-view", colors.backgroundColor);
+  stage.style.setProperty("--ink-view", colors.color);
   bar.toggleAttribute("data-frames", list.length > 1);
   bar.toggleAttribute("data-gutter", stage.clientWidth - s.doc.theme.maxWidth >= (list.length > 1 ? 390 : 112));
   const hasControls = !!$('[data-action="next"]',bar);

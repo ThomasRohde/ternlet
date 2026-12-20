@@ -1,6 +1,6 @@
 // Small public surface. Context and guide are intentionally cheap. Larger
 // results (data, layout, history diffs, full files) are requested explicitly.
-import { BLOCK_TYPES, STYLE_DOC, THEME_DOC, blockSummary, toExport } from "./model.js";
+import { appearance, BLOCK_TYPES, STYLE_DOC, THEME_DOC, blockSummary, toExport } from "./model.js";
 import { CONNECTION_GUIDE } from "./connections.js";
 import { environment } from "./environment.js";
 import { handoffAvailable } from "./runtime.js";
@@ -29,7 +29,7 @@ const operation = {
     box: object("Board position {x,y,h}, zero-based, 12 columns, 32px rows."),
     position: object("{before:id}, {after:id} or {index:n}. Default append."),
     style: object("align, padding, color, background, border, shadow, font, size, weight. Null field removes."),
-    value: { description: "Title string, theme patch object or scoped CSS string." },
+    value: { description: "Title string, theme patch {mode, light, dark, font, maxWidth, density, radius} or scoped CSS string." },
     text: string("Comment, reply or resolution text."), target: string("Element id to annotate."),
     region: object("Board {x,y,w,h}"), quote: string("Quoted text"), resolved: { type: "boolean" },
   },
@@ -40,12 +40,13 @@ const sample = [
   { action: "add", id: "sales", type: "stat", span: 6, props: { label: "Sales", value: "=units * 24", format: "eur" } },
 ];
 
+const themeGuide = "Use action:theme with value:{mode:'auto',light:{background:'#fff',text:'#152438'},dark:{background:'#111827',text:'#f5f8ff'}}. Patch either palette independently. Auto follows Ternlet or the browser. Shared colours stay fixed. For adaptive style.color, style.background, chart series[].color and colors[label] use light-dark(#135544, #88ffdd). For images use src and optional darkSrc. Validate and review themeChecks for potential low contrast in hex text/fill pairs (empty id = page). After saving use canvas_capture with appearance:'light' and 'dark' to compare saved views without switching.";
 function guide({ types, topic = "start" }) {
   if (types?.length && topic !== "start") return { ...guide({topic}), ...guide({types}) };
   if (topic === "formulas") return FORMULA_HELP;
   if (topic === "connections") return CONNECTION_GUIDE;
   if (topic === "layout") return {
-    style: STYLE_DOC, theme: THEME_DOC,
+    style: STYLE_DOC, theme: THEME_DOC, dualTheme: themeGuide,
     grid: "Blocks flow on 12 columns, collapse on narrow screens. Add a group and set parent on children. A top-level group with frame:true becomes a slide.",
     board: "A group with layout:'board' uses box:{x,y,h}, x+span <= 12, 32px per row. Use context.region to place an element. Regions are local to the indicated board.",
     css: "Simple typography, borders and spacing only. Select .cv-text-block or [data-id='name']. No URLs, at-rules or positioning.",
@@ -59,6 +60,7 @@ function guide({ types, topic = "start" }) {
     return [k, {summary, props, example}];
   }));
   return {
+    dualTheme: themeGuide,
     workflow: "Start with canvas_context. Inspect selected ids or nearby elements. Send canvas_edit with revision, mode and operations. Use validate for a dry run, propose for human review, apply for direct work. Read fresh context after conflicts.",
     types: Object.keys(BLOCK_TYPES), topics: ["formulas","layout","examples","connections"],
     validation: "Use observe:[id,...] in validate mode to test dependents without writing. Check rendered[id].text and connectedText for up to 50 changed or observed blocks (800 characters each). Warnings are advisory. valid requires structureValid and zero formula errors. Invalid batches return up to 20 issues with zero-based operation and cell indices.",
@@ -142,7 +144,8 @@ function context(ui, recent) {
   const open = doc.threads.filter(t => !t.resolved);
   return {
     id: doc.id, title: doc.title, revision: s.revision, count: doc.blocks.length,
-    environment:environment(ui), capabilities:{canvas_capture:{format:"image/png",targets:["viewport","id"],liveData:false}},
+    environment:environment(ui), theme:{mode:doc.theme.mode,appearance:appearance(doc.theme)},
+    capabilities:{dualTheme:{modes:["light","dark","auto"]},canvas_capture:{appearances:["light","dark"],format:"image/png",targets:["viewport","id"],liveData:false}},
     mode: ui.mode, reviewOnly: s.reviewOnly, viewport: viewport(ui),
     ...(s.atHome && {start:"This is a fresh, unsaved canvas. Apply an edit to start here, or use canvas_files and canvas_open for a saved document."}),
     selected: selected.slice(0,50).map(b => ({ id:b.id, type:b.type, summary:blockSummary(b) })),
@@ -289,13 +292,13 @@ export function buildTools(ui, ready) {
   return [
     tool("canvas_context", "Start here before building. Check environment, capabilities including canvas_capture, native access and recommendedAction, then read the current revision, selection, viewport, notes, proposals and recent work.", {}, [], true,
       () => s.run(async () => context(ui, await s.history(5)))),
-    tool("canvas_guide", "Discover block props, Markdown limits, rendered validation, PNG capture, formulas, layout, examples and browser connections. Start and connections include this editor’s actual capabilities.",
+    tool("canvas_guide", "Discover dual themes (layout), block props, Markdown limits, rendered validation, PNG capture, formulas, layout, examples and browser connections. Start and connections include this editor’s actual capabilities.",
       { types:strings("Block names, e.g. control and stat"), topic:choice("start","layout","formulas","examples","connections") }, [], true,
       a=>({...guide(a),markdown:markdownGuide,...(a.topic==="connections" || (!a.types?.length && (!a.topic || a.topic==="start")) ?
         {environment:environment(ui)} : {})})),
-    tool("canvas_capture", "Return a PNG of the saved Canvas viewport or one block by id in editor or Present, without CDP. Excludes private live data, temporary inputs, unsaved edits and editor controls. With browser bindings the preview starts at the top. Pass id for lower blocks.",
-      {id:string("Optional block id. Omit for viewport.")},[],true,
-      (a,c)=>s.run(async()=> (await import("./capture.js")).capture(ui,a.id,c?.signal))),
+    tool("canvas_capture", "Return a PNG of the saved Canvas viewport or one block by id in editor or Present, without CDP. Pass appearance for a read-only Light or Dark preview. Excludes private live data, temporary inputs, unsaved edits and editor controls. With browser bindings the preview starts at the top. Pass id for lower blocks.",
+      {id:string("Optional block id. Omit for viewport."),appearance:choice("light","dark")},[],true,
+      (a,c)=>s.run(async()=> (await import("./capture.js")).capture(ui,a.id,c?.signal,a.appearance))),
     ...handoffAvailable?[tool("canvas_request_handoff","Offer Open in Ternlet Canvas for this web document or a fresh start. Requires the user's click. End this turn. Rediscover tools and read fresh canvas_context in the built-in tab. Grants no permissions.",
       {revision:rev},["revision"],false,a=>s.run(()=>offer(ui,a.revision,true)))]:[],
     tool("canvas_scroll", "Move the visible canvas to an element id (including its slide), absolute y or signed by offset in pixels. Returns the new viewport. Keeps selection and content intact.",
@@ -305,11 +308,11 @@ export function buildTools(ui, ready) {
       {ids:strings("Up to 50 distinct element ids"),reveal:{type:"boolean",description:"Scroll to the last element, default true"},
         openEditor:{type:"boolean",description:"Explicitly leave Present or Focus to select. Default false."}},
       ["ids"],false,a=>s.run(()=>selectCanvas(ui,a))),
-    tool("canvas_inspect", "Read authored values and connection status. Search content and notes or use literal:true for symbols and formula source in authored props. Filter by ids, type, parent or relationships. Live results and runtime inputs stay private. Bounds, when available, are in viewport pixels.",
+    tool("canvas_inspect", "Read authored values and connection status. Include props for both theme palettes. Search content and notes or use literal:true for symbols and formula source in authored props. Filter by ids, type, parent or relationships. Live results and runtime inputs stay private. Bounds, when available, are in viewport pixels.",
       { ids:strings("Focus on these ids"), query:string("All words, case insensitive by default"), literal:{type:"boolean",description:"Exact case-sensitive substring of a single authored string prop, including nested rows and formulas. Excludes notes and calculated results."}, type:string("Block type"), parent:string("Group id or empty root"), related:string("Element id for inputs, dependents and groups"),
         include:{type:"array",items:choice("props","data","model","notes","geometry")}, offset:integer("Element offset"),limit:integer("1–100 elements",1),row:integer("Visible table row offset for data, 50 at a time") },
       [], true, a => s.run(()=>inspect(ui,a))),
-    tool("canvas_edit", "Build or revise in one atomic batch. Validate for rendered text, plain-text Markdown warnings, calculated values, diffs and errors using authored defaults only. Check warnings even when valid. Propose for human review, apply for direct edits. Deletes always become proposals. Use canvas_guide for schemas.",
+    tool("canvas_edit", "Build or revise in one atomic batch. Set theme mode light, dark or auto with independent light and dark palettes. Validate for rendered text, plain-text Markdown warnings, calculated values, diffs and errors using authored defaults only. Check warnings even when valid. Propose for human review, apply for direct edits. Deletes always become proposals. Use canvas_guide for schemas.",
       { revision:rev,mode:choice("validate","propose","apply"),summary:string("Short human-readable intent"), observe:strings("Return values by id (up to 30), including chart labels and numeric series (first 100 points). Validate a control update to observe downstream changes."), operations:{ type:"array", items:operation, minItems:1, maxItems:2000 } },
       ["revision","mode","operations"], false, (a,c) => s.edit(a.operations,{actor:"agent",tool:"canvas_edit",mode:a.mode,observe:a.observe,summary:a.summary,revision:a.revision,signal:c?.signal})),
     tool("canvas_withdraw", "Withdraw your pending proposal and its unposted replies. Requires the private receipt from the original canvas_edit response. Leaves saved content and history intact.",

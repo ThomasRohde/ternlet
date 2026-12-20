@@ -1,3 +1,4 @@
+import { appearance, colorPair } from "./model.js";
 import { missingInputs, renderedText } from "./render.js";
 
 export const markdownGuide="Text and callout bodies support **bold**, *italic*, `code` and links. Heading and quote text, list items and local table cells support inline Markdown. Connected canvases display interpolated text and table cells as plain text to prevent live links. Other fields, including callout titles and all stat fields, are plain text. Use =COUNT(tabs) for a stat value, {{COUNT(tabs)}} in body text. Validate before proposing.";
@@ -24,6 +25,43 @@ function checkFields(b,p,connected,warn) {
   check("live.empty",p.live?.empty);
 }
 
+// Advisory preflight for authored text and fills. Custom CSS, alpha,
+// images and component-specific colours still need visual inspection.
+function contrastChecks(doc,blocks) {
+  function luminance(value,index) {
+    let hex = colorPair(value)?.[index] ?? value;
+    if (!/^#([a-f0-9]{3}|[a-f0-9]{6})$/i.test(hex)) return NaN;
+    if (hex.length===4) hex=hex.replace(/[^#]/g,c=>c+c);
+    const [r,g,b]=hex.slice(1).match(/../g).map(c=>{
+      const v=parseInt(c,16)/255;
+      return v<=0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4;
+    });
+    return 0.2126*r + 0.7152*g + 0.0722*b;
+  }
+  return ["light","dark"].map((mode,index)=>{
+    const palette=doc.theme[mode];
+    const page={color:palette.text || (index?"#f2f4ff":"#172236"),background:palette.background || (index?"#161e2d":"#fff")};
+    const lowContrast=[];
+    let count=0;
+    function check(id,style) {
+      const a=luminance(style.color,index), b=luminance(style.background,index);
+      const ratio=(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+      if (ratio<4.5 && ++count<=20) lowContrast.push({id,ratio:+ratio.toFixed(2)});
+    }
+    check("",page);
+    for(const block of doc.blocks) {
+      if (!block.style.color && !block.style.background) continue;
+      const style={...block.style};
+      for(let parent=blocks.get(block.parent);parent;parent=blocks.get(parent.parent)) {
+        style.color ||= parent.style.color;
+        style.background ||= parent.style.background;
+      }
+      check(block.id,{color:style.color || page.color,background:style.background || page.background});
+    }
+    return {mode,lowContrast,count};
+  });
+}
+
 export function displayFeedback({doc,ids},model,observe=[]) {
   const blocks=new Map(doc.blocks.map(b=>[b.id,b]));
   const connected=doc.blocks.some(({props:p})=>p.live || p.run || p.preference);
@@ -47,7 +85,8 @@ export function displayFeedback({doc,ids},model,observe=[]) {
       ...(model.hidden.has(id) && {hiddenInPresent:true}),
       ...(text.length>800 || live.length>800 ? {truncated:true}:{})};
   }
-  return {rendered,warnings,warningCount,...(count>50 && {renderedTruncated:true}),
+  return {theme:{...doc.theme,appearance:appearance(doc.theme)},themeChecks:contrastChecks(doc,blocks),
+    rendered,warnings,warningCount,...(count>50 && {renderedTruncated:true}),
     ...(warningCount>50 && {warningsTruncated:true}),
     ...(connected && {previewData:"Authored defaults and empty live sources only. connectedText shows plain text handling without private data."})};
 }

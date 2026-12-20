@@ -417,6 +417,45 @@ async function designerAccess() {
   expect(await prefs()).toEqual(initial);
   console.log("Read-only editor and sidebar previews, access upgrade, explicit apply and sidebar restore passed");
 }
+async function themes() {
+  await smoke();
+  const p=pages().find(p=>p.url().startsWith(origin));
+  await author("browser-designer",[
+    {action:"theme",value:{mode:"auto",dark:{background:"#111827",text:"#f1f5f9",accent:"#8bd9c7",surface:"#293549"}}},
+    {action:"update",id:"note",style:{color:"light-dark(#6d5f57, #dae7f8)"}},
+  ]);
+  const info=await invoke("canvas_context");
+  expect(info.theme).toEqual({mode:"auto",appearance:"light"});
+  expect((await invoke("canvas_guide",{topic:"layout"})).dualTheme).toContain("darkSrc");
+  const snapshots=[];
+  for(const appearance of ["light","dark"]) {
+    const result=await client.callTool({name:"canvas_capture",arguments:{appearance}});
+    const [meta,png]=result.content;
+    expect(JSON.parse(meta.text)).toMatchObject({appearance,revision:info.revision});
+    expect(png.mimeType).toBe("image/png");
+    snapshots.push(png.data);
+    await writeFile(join(run.directory,appearance+".png"),Buffer.from(png.data,"base64"));
+  }
+  expect(snapshots[0]===snapshots[1]).toBe(false);
+  await click(p,"Properties (P)");
+  await click(p,"Dark");
+  await expect(p.locator("#page")).toHaveCSS("background-color","rgb(17, 24, 39)");
+  await shot(p,"theme-preview");
+  await click(p,"Discard changes");
+  await click(p,"Close panel");
+  expect((await invoke("canvas_context")).revision).toBe(info.revision);
+  await connect(p);
+  const panel=await place(p,"sidebar");
+  for (const view of [p,panel]) await expect(view.locator("#page")).toHaveAttribute("data-mode","light");
+  await p.getByLabel("Dark appearance",{exact:true}).check();
+  await click(p,"Preview changes");
+  await click(p,"Apply to Ternlet");
+  for (const view of [p,panel]) await expect(view.locator("#page")).toHaveCSS("background-color","rgb(17, 24, 39)");
+  await click(panel,"Restore previous settings");
+  await click(panel,"Restore now");
+  for (const view of [p,panel]) await expect(view.locator("#page")).toHaveAttribute("data-mode","light");
+  console.log("Dual MCP captures, draft discard and Auto in the editor and installed sidebar follow native dark and restore.");
+}
 async function designer() {
   await smoke();
   const p=pages().find(p=>p.url().startsWith(origin));
@@ -680,6 +719,7 @@ try {
   await client.connect(transport);
   const phase=process.argv[2]||"smoke";
   if(phase==="smoke") await smoke();
+  else if(phase==="themes") await themes();
   else if(phase==="feedback") await feedback();
   else if(phase==="library") await library();
   else if(phase==="install") await install();

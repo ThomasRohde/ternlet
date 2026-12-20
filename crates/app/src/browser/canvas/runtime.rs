@@ -136,14 +136,22 @@ impl BrowserApp {
             }
     }
 
+    pub(in crate::browser) fn notify_canvas_appearance(&self) {
+        self.broadcast_canvas("canvas.appearance", json!(self.settings.dark_mode));
+    }
+
     fn notify_canvases(&self, doc: &str) {
+        self.broadcast_canvas("canvas.changed", json!(doc));
+    }
+
+    fn broadcast_canvas(&self, event: &str, value: Value) {
         for id in self.tabs.iter().map(|t| t.id).chain([TabId(0)]) {
             if self
                 .webview_host
                 .as_ref()
                 .is_some_and(|h| h.canvas_active(id))
             {
-                self.reply_internal(id, "canvas.changed".into(), Ok(json!(doc)));
+                self.reply_internal(id, event.into(), Ok(value.clone()));
             }
         }
     }
@@ -194,7 +202,8 @@ impl BrowserApp {
         if op == "environment" {
             let editor = if application.is_some() { "installed" } else { "built_in" };
             self.reply_internal(id, request, Ok(json!({
-                "protocol":1,"editor":editor,"opening":source == webview_host::canvas::RECEIVE
+                "protocol":1,"editor":editor,"opening":source == webview_host::canvas::RECEIVE,
+                "darkMode":self.settings.dark_mode
             })));
             return;
         }
@@ -522,6 +531,7 @@ impl BrowserApp {
                     host.set_color_scheme(next.dark_mode);
                 }
                 self.update_search_placeholders(next.search_engine, window, cx);
+                self.notify_canvas_appearance();
                 self.notify_canvases("");
             }
             _ => return Err("Unsupported Canvas action".into()),

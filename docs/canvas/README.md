@@ -26,6 +26,19 @@ To delete a saved copy, open **Your canvases**, select the trash icon beside its
 
 ![Canvas home with a working ferry model and five more illustrated examples](screenshots/gallery.png)
 
+## Light, Dark and Auto
+
+Open **Page design** with no block selected. Select **Light** or **Dark** to preview that appearance immediately. Set the accent, text, paper and surface colours for each. You can switch back and forth while editing. **Apply** saves both palettes and the selected mode in one undoable change. **Discard** restores the saved design. Closing the panel hides the preview and keeps the draft for later.
+
+Choose **Auto** to follow Ternlet in the built-in editor, Present and installed apps, or your browser on the web and in exported HTML. Toggling the editor interface independently does not change the document. To edit a specific palette, choose it, make changes, then reselect Auto before applying.
+
+- Older canvases keep their custom page colours in the saved mode. The other mode starts with its defaults. Fixed block colours, custom CSS and illustrations remain as authored.
+- In block properties, enter both the normal and dark colours to make text, fills or chart marks change with the page. A single colour stays fixed. Set **Dark illustration** on an image to provide an alternate source.
+- **Reset light palette** or **Reset dark palette** clears only the selected colours. Typeface, spacing, width and corner radius are shared. **Reset both palettes and layout** resets the entire page design.
+- An installed app keeps its own copy. Install the updated canvas again to replace that copy.
+
+Agents can [design and check both appearances](webmcp.md#design-both-appearances).
+
 ## Open a link
 
 Canvas opens links to examples and saved documents in **Present**. Press **Esc** or use the upper-right exit control to return to the same document with its editing toolbar. Use **Present** or **Ctrl+Enter** to present again. Input changes save in ordinary documents. Installed apps and connected documents in the native editor keep runtime inputs separate from authored defaults.

@@ -1,7 +1,7 @@
 import { $, el, button, row, hint, guard, toast, modal, icon } from "./ui.js";
 import { contentOf, fromExport } from "./model.js";
 import { renderDoc } from "./render.js";
-import { native, client, handoffAvailable, Runtime, request, review, preferenceLabels } from "./runtime.js";
+import { native, watchAppearance, client, handoffAvailable, Runtime, request, review, preferenceLabels } from "./runtime.js";
 import { openButton, manualCopy, manualAdvice, copyNote, isOriginal, resumeButton } from "./handoff.js";
 import { sources, actions, states, liveOptions } from "./live-view.js";
 
@@ -323,6 +323,7 @@ export async function runApp(slot) {
     });
     notice(runtime,()=>edit(app.doc));
     const style=getComputedStyle(page);
+    document.documentElement.dataset.appearance=page.dataset.mode;
     stage.style.backgroundColor=style.backgroundColor;
     menu.style.color=style.color;
     menu.toggleAttribute("data-gutter",stage.clientWidth-doc.theme.maxWidth>104);
@@ -332,7 +333,7 @@ export async function runApp(slot) {
     doc={...fromExport({version:2,canvas:app.content}),id:app.doc};
     if (!doc.blocks.length) throw Error("Empty app");
     document.title=doc.title;
-    document.documentElement.dataset.appearance=doc.theme.mode;
+    if (doc.theme.mode==="auto") watchAppearance(()=>draw());
     runtime.bind(doc);
     draw();
     new ResizeObserver(()=>menu.toggleAttribute("data-gutter",stage.clientWidth-doc.theme.maxWidth>104)).observe(stage);

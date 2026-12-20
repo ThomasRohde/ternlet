@@ -118,6 +118,32 @@ This changes the human’s view. In Present an ID can reveal another slide. The 
 
 Use `canvas_select` with `{"ids":["orders","mix"]}` to select up to 50 distinct blocks. The last ID becomes the focus. Pass `reveal:false` to keep the current scroll position or `ids:[]` to clear. Selection is temporary. Request `openEditor:true` only when the author wants to leave Present or Focus. An active input, drawing or review can block selection.
 
+## Design both appearances
+
+Read `canvas_context.theme` for the saved `mode` and effective `appearance`. Check `capabilities.dualTheme` and `canvas_guide` with `topic:"layout"`. Use `canvas_inspect` with `include:["props"]` to read both palettes. An editor draft is private until applied.
+
+Example operations for an existing heading and image
+
+```json
+[
+  {"action":"theme","value":{
+    "mode":"auto",
+    "light":{"background":"#f5f8fa","surface":"#ffffff","text":"#142e47","accent":"#006e6a"},
+    "dark":{"background":"#101820","surface":"#243850","text":"#edf5ff","accent":"#66ddcc"}
+  }},
+  {"action":"update","id":"heading","style":{
+    "color":"light-dark(#142e47, #edf5ff)",
+    "background":"light-dark(#e2f2f2, #173741)"
+  }},
+  {"action":"update","id":"sky","props":{"darkSrc":"https://example.org/night.svg"}}
+]
+```
+
+- Mode accepts `light`, `dark` or `auto`. Auto follows Ternlet in the built-in editor and installed apps, or the browser in web and offline views. Width, density, radius and font are shared. Partial palette patches retain other colours. An empty string restores a colour default. Legacy flat palette fields affect the selected mode or both modes in Auto. Explicit nested fields take precedence.
+- Use `light-dark(lightColour, darkColour)` on block text and fills, chart `series[].color`, category `colors[label]` or scoped CSS. Leave an existing fixed colour in place when it should stay the same. Image `src` is the primary source. Optional `darkSrc` accepts the same safe URLs and embedded images. Remote images still require a human click.
+- Validate with `canvas_edit`. Read `theme` and both entries in `themeChecks`. Each reports a count and up to 20 text/background pairs with estimated contrast below 4.5. Empty ID means the page. This is a heuristic for opaque hex colours on the page and styled blocks. Custom CSS, alpha, component colours and imagery need a visual check.
+- After saving, call `canvas_capture` with `{"appearance":"light"}` and `{"appearance":"dark"}`. Add `id` to isolate one block. Neither call changes the selected mode or revision. Omitting appearance captures the current saved appearance. Existing privacy limits apply.
+
 ## Change with intent
 
 | Tool | Purpose |

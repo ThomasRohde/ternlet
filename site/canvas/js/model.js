@@ -87,9 +87,26 @@ export function safeUrl(v, { allowData = false, name = "url", allowSameOrigin = 
   return u.href;
 }
 
+// Split the two CSS colours without breaking commas inside rgb() etc.
+export function colorPair(value) {
+  const match = /^light-dark\((.*)\)$/i.exec(String(value));
+  if (!match) return null;
+  let depth = 0;
+  for (const [i,c] of [...match[1]].entries()) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (!depth && c === ",") return [match[1].slice(0,i).trim(),match[1].slice(i+1).trim()];
+  }
+  return null;
+}
+
 export function isColor(v) {
   const s = String(v);
   if (globalThis.CSS && s.length <= 256 && !/[;{}<>@\\]|(?:url|var|attr|env)\s*\(/i.test(s)) return CSS.supports("color",s);
+  if (!globalThis.CSS && s.length <= 256) {
+    const pair = colorPair(s);
+    if (pair) return pair.every(isColor);
+  }
   if (s.length > 100 || !/^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab)\([. +,%/\d-]+\))$/i.test(s)) return false;
   return globalThis.CSS ? CSS.supports("color", s) : /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|transparent|white|black|red|blue|green|(?:rgba?|hsla?|oklch|oklab)\(.*\))$/i.test(s);
 }
@@ -177,10 +194,11 @@ export const BLOCK_TYPES = {
   },
   image: {
     summary: "Image from an https:// or data:image/ URL.",
-    props: { src: "URL (required)", alt: "string", caption: "string", height: "px, 40-1200 (default auto)", fit: "cover | contain" },
+    props: { src: "Light or shared URL (required)", darkSrc: "Optional dark illustration URL, same rules as src", alt: "string", caption: "string", height: "px, 40-1200 (default auto)", fit: "cover | contain" },
     example: { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 160'%3E%3Cpath fill='%23d2e8fc' d='M0 0H640V160H0z'/%3E%3Ccircle fill='%23f8bd4f' cx='438' cy='73' r='45'/%3E%3Cpath fill='%232d5254' d='M0 47L330 140 640 56V160H0Z'/%3E%3C/svg%3E", alt: "A sun setting behind hills", caption: "" },
     normalize: (p) => ({
       src: safeUrl(required(p.src, "src"), { allowData: true, name: "src" }),
+      ...(p.darkSrc && { darkSrc: safeUrl(p.darkSrc, { allowData: true, name: "darkSrc" }) }),
       alt: str(p.alt),
       caption: str(p.caption),
       height: int(p.height, 0, 0, 1200, "height"),
@@ -376,38 +394,56 @@ export function normalizeBlock(input) {
 // Theme and custom CSS
 // ---------------------------------------------------------------------------
 
+const paletteDefaults = { accent: "#3756dd", background: "", surface: "", text: "" };
 export const DEFAULT_THEME = {
   mode: "light",
-  accent: "#3756dd",
-  background: "",
-  surface: "",
-  text: "",
+  light: { ...paletteDefaults },
+  dark: { ...paletteDefaults },
   font: "sans",
   radius: 10,
   maxWidth: 1080,
   density: "normal",
 };
 
+const paletteDoc = "Palette patch {accent, background, surface, text}. Use CSS colours or '' for defaults.";
 export const THEME_DOC = {
-  mode: "light | dark",
-  accent: "CSS color",
-  background: "CSS color ('' = mode default)",
-  surface: "CSS color for cards ('' = mode default)",
-  text: "CSS color ('' = mode default)",
+  mode: "light | dark | auto (follow host appearance)",
+  light: paletteDoc, dark: paletteDoc,
+  accent: "Legacy flat colour fields affect the selected mode, or both in auto.",
+  background: "Paper colour", surface: "Card colour", text: "Text colour",
   font: "sans | serif | mono | rounded",
   radius: "corner radius px, 0-32",
   maxWidth: "page width px, 480-1600",
   density: "compact | normal | airy",
 };
 
-export function normalizeTheme(t) {
-  const s = { ...DEFAULT_THEME, ...(t || {}) };
+export function appearance(theme) {
+  if (theme.mode !== "auto") return theme.mode;
+  return globalThis.document?.documentElement.dataset.hostAppearance ??
+    (globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+
+// Old canvases stored one flat palette. Keep it in the authored mode. Merge
+// partial edits per colour so switching modes never copies or drops a palette.
+export function normalizeTheme(t, base = DEFAULT_THEME) {
+  const s = { ...base, ...t };
+  const mode = oneOf(s.mode, ["light", "dark", "auto"], "light", "mode");
+  function palette(name) {
+    const patch = t?.[name];
+    if (patch !== undefined && (!patch || typeof patch !== "object" || Array.isArray(patch)))
+      throw Error(name + " palette must be an object.");
+    for (const key of Object.keys(patch || {})) if (!Object.hasOwn(paletteDefaults,key))
+      throw Error("Unknown " + name + " palette field '" + key + "'.");
+    const result = { ...paletteDefaults, ...base[name] };
+    for (const key of Object.keys(paletteDefaults)) {
+      if ((mode === name || mode === "auto") && Object.hasOwn(t ?? {}, key)) result[key] = t[key];
+      if (Object.hasOwn(patch ?? {}, key)) result[key] = patch[key];
+      result[key] = color(result[key], name + "." + key) || paletteDefaults[key];
+    }
+    return result;
+  }
   return {
-    mode: oneOf(s.mode, ["light", "dark"], "light", "mode"),
-    accent: color(s.accent, "accent") || DEFAULT_THEME.accent,
-    background: color(s.background, "background"),
-    surface: color(s.surface, "surface"),
-    text: color(s.text, "text"),
+    mode, light: palette("light"), dark: palette("dark"),
     font: oneOf(s.font, ["sans", "serif", "mono", "rounded"], "sans", "font"),
     radius: int(s.radius, 12, 0, 32, "radius"),
     maxWidth: int(s.maxWidth, 960, 480, 1600, "maxWidth"),
@@ -453,7 +489,7 @@ export function newDoc(title = "Untitled canvas") {
     threads: [],
     id: newId("c"),
     title: String(title).slice(0, 200) || "Untitled canvas",
-    theme: { ...DEFAULT_THEME },
+    theme: normalizeTheme(),
     css: "",
     blocks: [],
     createdAt: now,
@@ -538,12 +574,13 @@ export function applyOp(doc, op) {
     case "meta": {
       if (!META_KEYS.includes(op.key)) throw new Error(`Unknown meta key '${op.key}'.`);
       const old = clone(doc[op.key]);
-      doc[op.key] = clone(op.value);
+      doc[op.key] = op.key === "theme" ? normalizeTheme(op.value) : clone(op.value);
       return { op: "meta", key: op.key, value: old };
     }
     case "replace": {
       const old = contentOf(doc);
       Object.assign(doc, { threads: [] }, clone(op.value));
+      doc.theme = normalizeTheme(doc.theme);
       return { op: "replace", value: clone(old) };
     }
     default:
@@ -558,6 +595,10 @@ function mergeBack(current, before, after, label, conflicts) {
   const out = { ...current };
   for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) {
     if (same(before?.[k], after?.[k])) continue;
+    if (label === "theme" && (k === "light" || k === "dark")) {
+      out[k] = mergeBack(current[k],before[k],after[k],label+"."+k,conflicts);
+      continue;
+    }
     if (k === "rows" && before.rows?.length === after.rows?.length && current.rows?.length === after.rows?.length &&
         same(current.columns,after.columns) && same(before.columns,after.columns) && !same(current.rows,after.rows)) {
       // Row identity is positional. Never revert an edited or reordered row
@@ -585,7 +626,7 @@ function mergeBack(current, before, after, label, conflicts) {
  * revert only undoes what that op changed. Returns null when nothing is left.
  */
 export function rebaseInverse(doc, fwd, inv, conflicts, anchors) {
-  if (fwd.op === "replace" && !same(contentOf(doc), fwd.value)) {
+  if (fwd.op === "replace" && !same(contentOf(doc), { ...fwd.value, theme: normalizeTheme(fwd.value.theme) })) {
     conflicts.push("The document has changed since replacement. Use a snapshot or make a copy.");
     return null;
   }
@@ -642,7 +683,8 @@ export function rebaseInverse(doc, fwd, inv, conflicts, anchors) {
   if (fwd.op === "meta" && inv.op === "meta") {
     const cur = doc[inv.key];
     if (inv.key === "theme") {
-      const theme = mergeBack(cur, inv.value, fwd.value, "theme", conflicts);
+      const before = normalizeTheme(inv.value), after = normalizeTheme(fwd.value);
+      const theme = mergeBack(cur, before, after, "theme", conflicts);
       return same(theme, cur) ? null : { op: "meta", key: "theme", value: theme };
     }
     if (same(cur, fwd.value)) return inv;

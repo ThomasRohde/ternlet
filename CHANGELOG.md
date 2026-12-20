@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-20
+
+### Added
+
+- Canvas Page design now previews and stores independent Light and Dark palettes. Auto follows Ternlet in the built-in editor and installed apps, and the browser on the web and in exported HTML.
+- Blocks, chart series and categories support paired colours. Images can use a separate dark illustration.
+- WebMCP exposes the active appearance and both palettes, checks potential contrast issues during validation and captures either saved appearance without changing the document.
+
+### Fixed
+
+- A custom page palette no longer masks the Light and Dark switch. Existing documents retain their original palette in the saved mode. Resetting one palette leaves the other palette and layout intact.
+
 ## [1.20.1] - 2026-12-19
 
 ### Fixed

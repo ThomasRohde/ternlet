@@ -23,7 +23,8 @@ async function rasterize(root,x,y,w,h,layoutWidth,layoutHeight,background) {
   return {width,height,data};
 }
 
-export async function capture(ui,id,signal) {
+export async function capture(ui,id,signal,appearance) {
+  if (appearance !== undefined && !["light","dark"].includes(appearance)) throw Error("Choose light or dark.");
   const {s,stage,mode}=ui;
   const {doc,revision}=s;
   if (!doc.blocks.length) throw Error("Open a non-empty canvas first.");
@@ -50,7 +51,10 @@ export async function capture(ui,id,signal) {
   rules.textContent=scaledCss.replace(/@font-face\s*\{[^}]*\}/g,"");
   document.body.append(host);
   try {
-    const {nodes}=renderDoc(page,custom,doc,{editable:mode==="edit",previewConnections:true,plainInterpolation:connected});
+    const {nodes}=renderDoc(page,custom,doc,{
+      theme:appearance ? {...doc.theme,mode:appearance} : doc.theme,
+      editable:mode==="edit",previewConnections:true,plainInterpolation:connected,
+    });
     page.style.minHeight=(present?innerHeight:Math.min(innerHeight*.65,680))+"px";
     if (present) {
       Object.assign(page.style,{display:"grid",alignContent:"center",gridTemplateColumns:"minmax(0,1fr)"});
@@ -82,7 +86,7 @@ export async function capture(ui,id,signal) {
     const {data,width:w,height:h}=await rasterize(copy,x,y,target.width/(id?1:zoom),target.height/(id?1:zoom),
       root.offsetWidth,root.offsetHeight,
       getComputedStyle(page).backgroundColor);
-    const metadata={revision,mode,id,width:w,height:h,disconnected:connected};
+    const metadata={revision,mode,appearance:page.dataset.mode,id,width:w,height:h,disconnected:connected};
     return {content:[{type:"text",text:JSON.stringify(metadata)},{type:"image",mimeType:"image/png",data}]};
   } finally {host.remove();}
 }
