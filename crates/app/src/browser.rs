@@ -4198,7 +4198,7 @@ impl BrowserApp {
                 let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
                 if reviewed || review.decision.automatic() {
                     if !reviewed {
-                        self.record_decision(owner, review.area, review.decision);
+                        self.record_operation(owner, review.area, review.decision, None, Some(&tool_name));
                     }
                     let _ = response_tx.send(Ok(()));
                 } else {
@@ -4381,7 +4381,7 @@ impl BrowserApp {
 
                 let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
                 if review.decision.automatic() {
-                    self.record_decision(owner, review.area, review.decision);
+                    self.record_operation(owner, review.area, review.decision, None, Some(&tool_name));
                     self.dispatch_cdp_call(cx, turn, tab_id, &method, &params_json, response_tx);
                 } else {
                     self.queue_review(PendingApproval {
@@ -4467,7 +4467,7 @@ impl BrowserApp {
                     return;
                 }
                 if review.decision.automatic() {
-                    self.record_decision(owner, review.area, review.decision);
+                    self.record_operation(owner, review.area, review.decision, None, Some(&tool_name));
                     self.dispatch_mcp_tool_call(turn, call_id, tab_id, tool_name, arguments, response_tx, cx);
                 } else {
                     self.queue_review(PendingApproval {
@@ -4845,6 +4845,9 @@ impl BrowserApp {
         }
 
         self.refresh_task_scope(tab_id);
+        if self.pending_approvals.iter().any(|r| r.tab_id == tab_id) {
+            self.invalidate_reviews();
+        }
         if let Some(first) = auto_selected_tool {
             self.restore_tool_arguments(tab_id, &first, window, cx);
         }
@@ -5776,6 +5779,7 @@ impl BrowserApp {
         }
 
         if !self.still_authorized(&req) || self.stale_proposal(&req) {
+            self.retire_decision(&req, "Access or registration changed");
             let message = "Access, the tab or the tool changed before approval. Request this operation again.";
             req.action.reject(message.into());
             self.set_status_toast(message, true, cx);
@@ -5784,6 +5788,7 @@ impl BrowserApp {
             return;
         }
 
+        self.record_choice(&req, choice);
         if approve {
             if let PendingApprovalAction::Browser(cmd) = req.action {
                 let cmd = if let Some(stamp) = req.turn {
@@ -6283,12 +6288,13 @@ impl BrowserApp {
                 if tab_id == self.active_tab_id && !self.omnibox.defer_url_change() {
                     self.reset_address_for_active_tab(window, cx);
                 }
-                if changed { self.task_navigation(tab_id, false, cx); }
+                if changed {
+                    self.task_navigation(tab_id, false, cx);
+                    self.invalidate_reviews();
+                }
                 self.save_session();
                 if scope_changed {
-                    // Cancel any pending approvals whose bound scope no longer matches the new URL
-                    // (e.g. an SPA navigation from /spreadsheets -> /document), while preserving
-                    // approvals whose scope still matches (such as hash/query updates or whole-origin).
+                    // A change of application may also retire manually initiated site operations.
                     let (new_url, new_origin) = self
                         .tabs
                         .iter()
@@ -11793,7 +11799,8 @@ impl BrowserApp {
         } else {
             format!("{} profiles", edge_profiles.len())
         };
-        let webmcp_rules_count = self.settings.permissions.rules.len() + self.settings.denied_origins.len() + self.settings.approved_origins.len();
+        let webmcp_rules_count = self.settings.permissions.rules.len() + self.settings.permissions.blocked_sites.len()
+            + self.settings.permissions.canvas_sites.len() + self.settings.denied_origins.len() + self.settings.approved_origins.len();
         let approval_wait = if self.settings.approval_timeout_secs == 0 {
             "no approval timeout".to_string()
         } else {

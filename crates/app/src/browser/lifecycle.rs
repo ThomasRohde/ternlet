@@ -31,6 +31,13 @@ impl BrowserApp {
         if self.shutdown {
             return;
         }
+        // A restored transcript, an agent switch or a new document can
+        // never revive a temporary tool rule from the previous context.
+        self.centre.leases.retain(|l| {
+            l.lifetime == crate::permissions::Lifetime::Session || (
+                self.agents.sessions.get(&l.owner.owner).is_some_and(|s| s.consent.id == l.owner.conversation)
+                && self.tabs.iter().any(|t| Some(t.binding_epoch) == l.binding))
+        });
         let limit = self.settings.parallel_agents.limit();
         let mut active = self.agents.active();
         active.sort_by_key(|id| self.agents[*id].changed);
@@ -112,7 +119,15 @@ impl BrowserApp {
     fn apply_answers(&mut self, owner: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.agents[owner];
         for p in s.permissions.extract_if(.., |p| p.answer.is_some()) {
-            if let Some(answer) = p.answer { p.reply.send(answer); }
+            if let Some(answer) = p.answer {
+                let result = match answer {
+                    sessions::Answer::Deny => "Declined",
+                    sessions::Answer::Once => "Allowed once",
+                    sessions::Answer::Provider(_) => "Provider choice sent",
+                };
+                s.consent.log.answer(p.id, result);
+                p.reply.send(answer);
+            }
         }
         let requests: Vec<_> = self
             .pending_approvals
@@ -147,6 +162,11 @@ impl BrowserApp {
                 return;
             }
             request.decision = Some(choice);
+            // Blocking takes immediate effect even if other requests are
+            // parked. Only approvals have to wait for an execution permit.
+            if !choice.approved() {
+                self.apply_approval(key, choice, window, cx);
+            }
         } else if request.tab_id == self.active_tab_id
             || (request.tab_id == TabId(0)
                 && tab_is_inprivate(&self.tabs, self.active_tab_id) == Some(false))

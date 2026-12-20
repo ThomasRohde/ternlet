@@ -45,11 +45,25 @@ pub(super) struct Decisions {
     pub blocked: usize,
     pub providers: usize,
     pub handoffs: usize,
-    pub recent: VecDeque<(&'static str, Decision)>,
+    pub recent: VecDeque<Explanation>,
+}
+
+pub(super) struct Explanation {
+    key: Option<Uuid>,
+    label: String,
+    decision: Decision,
+    answer: Option<&'static str>,
 }
 
 impl Decisions {
-    fn record(&mut self, task: Option<Uuid>, area: Area, decision: Decision) {
+    fn record(
+        &mut self,
+        task: Option<Uuid>,
+        area: Area,
+        decision: Decision,
+        key: Option<Uuid>,
+        name: Option<&str>,
+    ) {
         if self.task != task {
             *self = Self {
                 task,
@@ -71,14 +85,47 @@ impl Decisions {
         if area == Area::Provider {
             self.providers += 1;
             self.handoffs += decision.automatic() as usize;
+            // A private handoff is transport, not a second operation. Count
+            // these separately instead of duplicating every line of activity.
+            if decision.automatic() {
+                return;
+            }
         } else {
             self.calls += 1;
             self.automatic += decision.automatic() as usize;
         }
         self.cards += (!decision.automatic() && !decision.blocked()) as usize;
         self.blocked += decision.blocked() as usize;
-        self.recent.push_front((label, decision));
+        let label = match name.filter(|s| {
+            !s.is_empty()
+                && s.len() <= 60
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        }) {
+            Some(name) => format!("{label} · {name}"),
+            None => label.into(),
+        };
+        self.recent.push_front(Explanation {
+            key,
+            label,
+            decision,
+            answer: None,
+        });
         self.recent.truncate(20);
+    }
+
+    pub(super) fn answer(&mut self, key: Uuid, label: &'static str) {
+        if let Some(item) = self.recent.iter_mut().find(|row| row.key == Some(key)) {
+            item.answer = Some(label);
+        }
+    }
+
+    fn retire(&mut self, key: Uuid, why: &'static str) {
+        self.blocked += 1;
+        if let Some(item) = self.recent.iter_mut().find(|row| row.key == Some(key)) {
+            item.decision = Decision::Deny(why);
+            item.answer = None;
+        }
     }
 }
 
@@ -190,9 +237,68 @@ impl BrowserApp {
     }
 
     pub(super) fn record_decision(&mut self, owner: Option<TabId>, area: Area, decision: Decision) {
+        self.record_operation(owner, area, decision, None, None);
+    }
+
+    pub(super) fn record_operation(
+        &mut self,
+        owner: Option<TabId>,
+        area: Area,
+        decision: Decision,
+        key: Option<Uuid>,
+        tool: Option<&str>,
+    ) {
         if let Some(session) = owner.and_then(|id| self.agents.sessions.get_mut(&id)) {
             let turn = session.task.as_ref().map(|t| t.turn);
-            session.consent.log.record(turn, area, decision);
+            let name = tool.filter(|_| {
+                !session.local.sensitive && matches!(area, Area::Website | Area::Browser)
+            });
+            session.consent.log.record(turn, area, decision, key, name);
+        }
+    }
+
+    fn review_history(&mut self, req: &PendingApproval) -> Option<(&mut Decisions, Uuid)> {
+        let caller = req.review.caller?;
+        let s = self.agents.sessions.get_mut(&caller.owner)?;
+        if caller.conversation != s.consent.id || caller.task != s.consent.log.task {
+            return None;
+        }
+        Some((&mut s.consent.log, req.call_id.parse().ok()?))
+    }
+
+    pub(super) fn retire_decision(&mut self, req: &PendingApproval, why: &'static str) {
+        if let Some((log, key)) = self.review_history(req) {
+            log.retire(key, why);
+        }
+    }
+
+    pub(super) fn record_choice(&mut self, req: &PendingApproval, choice: Choice) {
+        if let Some((log, key)) = self.review_history(req) {
+            let label = match choice {
+                Choice::Deny => "Declined",
+                Choice::Once => "Allowed once",
+                Choice::Remember {
+                    access: Access::Block,
+                    ..
+                } => "Blocked by you",
+                Choice::Remember {
+                    lifetime: Lifetime::Task,
+                    ..
+                } => "Allowed for task",
+                Choice::Remember {
+                    lifetime: Lifetime::Conversation,
+                    ..
+                } => "Allowed for chat",
+                Choice::Remember {
+                    lifetime: Lifetime::Session,
+                    ..
+                } => "Allowed for session",
+                Choice::Remember {
+                    lifetime: Lifetime::Profile,
+                    ..
+                } => "Saved by you",
+            };
+            log.answer(key, label);
         }
     }
 
@@ -220,6 +326,7 @@ impl BrowserApp {
         let caller = owner.map(|o| self.caller(o));
         let mut r = Request::new(caller, area, effect);
         r.site = target.map(TabState::permission_site);
+        r.binding = target.map(|t| t.binding_epoch);
         r.registration = tool;
         r.sensitive = owner.is_some_and(|o| self.agents[o].local.sensitive);
         if tab_id != TabId(0) && target.is_none_or(|t| !t.agent_visible() || t.loading) {
@@ -290,9 +397,10 @@ impl BrowserApp {
             Effect::Mandatory("Independent provider permission"),
         );
         let decision = self.permission_policy(Some(owner)).decide(r);
-        self.record_decision(Some(owner), Area::Provider, decision);
+        let id = Uuid::new_v4();
+        self.record_operation(Some(owner), Area::Provider, decision, Some(id), None);
         self.agents[owner].permissions.push(sessions::Permission {
-            id: Uuid::new_v4(),
+            id,
             answer: None,
             decision,
             area: Area::Provider,
@@ -302,7 +410,13 @@ impl BrowserApp {
         self.request_attention(owner);
     }
 
-    pub(super) fn store_rule(&mut self, rule: Rule, owner: Caller, lifetime: Lifetime) {
+    pub(super) fn store_rule(
+        &mut self,
+        rule: Rule,
+        owner: Caller,
+        lifetime: Lifetime,
+        binding: Option<Uuid>,
+    ) {
         let same = |other: &Rule| {
             rule.actor == other.actor
                 && rule.scope == other.scope
@@ -316,13 +430,18 @@ impl BrowserApp {
                 self.save_settings();
             }
             _ => {
-                self.centre
-                    .leases
-                    .retain(|l| !(same(&l.rule) && lifetime == l.lifetime && l.applies(owner)));
+                self.centre.leases.retain(|l| {
+                    !(same(&l.rule) && lifetime == l.lifetime && l.applies_to(owner, binding))
+                });
                 self.centre.leases.push(Lease {
                     owner,
                     lifetime,
                     rule,
+                    binding: if lifetime == Lifetime::Session {
+                        None
+                    } else {
+                        binding
+                    },
                 });
             }
         }
@@ -368,7 +487,7 @@ impl BrowserApp {
         ) else {
             return false;
         };
-        self.store_rule(rule, who, lifetime);
+        self.store_rule(rule, who, lifetime, req.review.binding);
         true
     }
 }
@@ -466,7 +585,13 @@ impl BrowserApp {
         }
         let owner = req.review.caller.map(|c| c.owner);
         let decision = req.review.decision;
-        self.record_decision(owner, req.review.area, decision);
+        self.record_operation(
+            owner,
+            req.review.area,
+            decision,
+            req.call_id.parse().ok(),
+            Some(&req.tool_name),
+        );
         self.push_trace(
             req.tab_id,
             TraceKind::UserInteraction,
@@ -541,11 +666,7 @@ impl BrowserApp {
             if self.still_authorized(&r) {
                 keep.push(r);
             } else {
-                self.record_decision(
-                    r.review.caller.map(|c| c.owner),
-                    r.review.area,
-                    Decision::Deny("Permission changed before execution"),
-                );
+                self.retire_decision(&r, "Permission changed before execution");
                 r.action.reject("Access changed before approval.".into());
             }
         }

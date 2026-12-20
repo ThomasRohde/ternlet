@@ -97,14 +97,15 @@ impl BrowserApp {
     ) -> oneshot::Receiver<bool> {
         let request = crate::permissions::Request::new(Some(self.caller(owner)), area, effect);
         let decision = self.permission_policy(Some(owner)).decide(request);
-        self.record_decision(Some(owner), area, decision);
+        let id = Uuid::new_v4();
+        self.record_operation(Some(owner), area, decision, Some(id), None);
         let (reply, rx) = oneshot::channel();
         if decision.automatic() || decision.blocked() {
             let _ = reply.send(decision.automatic());
             return rx;
         }
         self.agents[owner].permissions.push(sessions::Permission {
-            id: Uuid::new_v4(),
+            id,
             title,
             reply: sessions::Reply::Local(reply),
             answer: None,

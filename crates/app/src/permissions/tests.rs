@@ -227,7 +227,13 @@ fn leases_expire_without_restore_or_cross_provider_leakage() {
             owner,
             lifetime,
             rule: rule(Access::Edits),
+            binding: Some(Uuid::new_v4()),
         };
+        assert!(lease.applies_to(owner, lease.binding));
+        assert_eq!(
+            lease.applies_to(owner, Some(Uuid::new_v4())),
+            lifetime == Lifetime::Session
+        );
         assert!(lease.applies(owner));
         assert_eq!(lease.applies(next), lifetime != Lifetime::Task);
         for who in [other, restored] {

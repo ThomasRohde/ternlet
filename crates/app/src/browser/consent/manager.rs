@@ -21,6 +21,7 @@ pub(in crate::browser) struct Panel {
     conversation: Uuid,
     section: Section,
     filter: Filter,
+    directory: Option<Uuid>,
     close: FocusHandle,
 }
 
@@ -51,6 +52,7 @@ impl BrowserApp {
             conversation: self.caller(owner).conversation,
             section: Section::Access,
             filter: Filter::All,
+            directory: None,
             close,
         });
         cx.notify();
@@ -76,6 +78,19 @@ impl BrowserApp {
         cx.notify();
     }
 
+    fn selected_scope(&self, tab: &TabState) -> Option<String> {
+        let site = tab.permission_site();
+        if self.permission_manager_open()
+            && self.centre.manager.as_ref().is_some_and(|p| {
+                p.section == Section::Access && p.directory == Some(tab.binding_epoch)
+            })
+        {
+            site.directory()
+        } else {
+            site.key()
+        }
+    }
+
     fn trust_current(
         &mut self,
         who: Caller,
@@ -96,7 +111,9 @@ impl BrowserApp {
             return;
         };
         let site = tab.permission_site();
-        let Some(scope) = site.key() else { return };
+        let Some(scope) = self.selected_scope(tab) else {
+            return;
+        };
         let mut r = Request::new(Some(who), Area::Website, Effect::Read);
         r.site = Some(site);
         r.registration = tool.and_then(|name| tab.tools.iter().find(|t| t.name == name));
@@ -107,7 +124,7 @@ impl BrowserApp {
         let Some(rule) = Rule::capture(who.actor, site, &scope, access, tool, &tab.tools) else {
             return;
         };
-        self.store_rule(rule, who, lifetime);
+        self.store_rule(rule, who, lifetime, Some(epoch));
         if access == Access::Trust {
             self.set_chat_mode(who, Some(Mode::Trusted), cx);
         }
@@ -128,6 +145,7 @@ impl BrowserApp {
         let policy = self.permission_policy(Some(owner));
         let site = tab.permission_site();
         let mut req = Request::new(Some(who), Area::Website, Effect::Read);
+        req.binding = Some(tab.binding_epoch);
         req.site = Some(site);
         if policy.decide(req).blocked() {
             return "Blocked for this application".into();
@@ -207,7 +225,7 @@ impl BrowserApp {
                 .map(|key| (key, t.binding_epoch, self.app_status(t), t.tools.len()))
         });
         let trusted = tab.is_some_and(|t| {
-            p.rules(who).any(|(r, _)| {
+            p.rules(who, Some(t.binding_epoch)).any(|(r, _)| {
                 r.access == Access::Trust
                     && r.targets(who.actor, t.permission_site(), None)
                     && t.tools.iter().any(|d| r.covers(d))
@@ -570,6 +588,7 @@ impl BrowserApp {
             .active_tab()
             .filter(|t| t.agent_visible() && !t.loading)
             && let Some(scope) = tab.permission_site().key()
+            && let Some(selected) = self.selected_scope(tab)
         {
             let epoch = tab.binding_epoch;
             let status = self.app_status(tab);
@@ -583,14 +602,32 @@ impl BrowserApp {
                 .border_1()
                 .border_color(theme.border)
                 .child(div().font_semibold().child("Current application"))
-                .child(scope.clone())
+                .child(selected.clone())
                 .child(div().text_color(theme.muted_foreground).child(status));
             if !block {
+                if let Some(dir) = tab.permission_site().directory() {
+                    let label = format!(
+                        "Limit new rules to /{}/",
+                        dir.rsplit('/').next().unwrap_or("")
+                    );
+                    current = current.child(
+                        Switch::new("permission-directory")
+                            .small()
+                            .label(label)
+                            .checked(selected == dir)
+                            .on_click(cx.listener(move |app, value: &bool, _, cx| {
+                                if let Some(panel) = app.centre.manager.as_mut() {
+                                    panel.directory = value.then_some(epoch);
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
                 let mut actions = div().flex().flex_wrap().gap_1();
                 for (i, (title, life, access)) in [
                     ("Trust session", Lifetime::Session, Access::Trust),
                     ("Always trust", Lifetime::Profile, Access::Trust),
-                    ("Block app", Lifetime::Profile, Access::Block),
+                    ("Block for agent", Lifetime::Profile, Access::Block),
                 ]
                 .into_iter()
                 .enumerate()
@@ -609,7 +646,21 @@ impl BrowserApp {
                             })),
                     );
                 }
-                current = current.child(actions);
+                current = current.child(actions.child(
+                    Button::new("profile-site-block").small().outline().label("Block for all")
+                        .tooltip("Block this scope for every agent, external MCP and Canvas in this profile")
+                        .on_click(cx.listener(move |app, _, win, cx| {
+                            if app.active_tab().is_some_and(|t|
+                                t.id == who.owner && t.binding_epoch == epoch && !t.loading && t.agent_visible()
+                                && app.selected_scope(t).as_ref()==Some(&selected)) {
+                                app.settings.permissions.blocked_sites.insert(selected.clone());
+                                app.save_settings();
+                                app.invalidate_reviews();
+                                app.drive_agents(win, cx);
+                                cx.notify();
+                            }
+                        }))
+                ));
                 if !tab.tools.is_empty() {
                     current=current.child(div().text_color(theme.muted_foreground)
                         .child(format!("Trust sets this chat to Trusted for {}. Only the current {} tools qualify. Destructive and sensitive calls still ask.",kind.short_label(),tab.tools.len())));
@@ -627,7 +678,7 @@ impl BrowserApp {
                     let read = t.is_read_only();
                     let available =
                         !t.source.is_custom() && t.annotations.destructive_hint != Some(true);
-                    let active = p.rules(who).find(|(r, _)| {
+                    let active = p.rules(who, Some(epoch)).find(|(r, _)| {
                         r.tool.is_some()
                             && r.targets(who.actor, tab.permission_site(), Some(&name))
                             && (r.access == Access::Block || r.covers(t))
@@ -745,7 +796,7 @@ impl BrowserApp {
         body.pb_3().into_any_element()
     }
 
-    fn revoke_rule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    fn retire_rule_reviews(&mut self, id: Uuid) {
         let rule = self
             .settings
             .permissions
@@ -757,25 +808,40 @@ impl BrowserApp {
         let Some(rule) = rule else {
             return;
         };
-        self.centre.leases.retain(|l| l.rule.id != id);
-        self.settings.permissions.rules.retain(|r| r.id != id);
-        self.save_settings();
         if rule.access != Access::Block {
+            let lease = self.centre.leases.iter().find(|l| l.rule.id == id);
             let tabs: HashSet<_> = self
                 .tabs
                 .iter()
                 .filter(|t| t.permission_site().includes(&rule.scope))
                 .map(|t| t.id)
                 .collect();
-            for req in self.pending_approvals.extract_if(.., |req| {
-                tabs.contains(&req.tab_id)
-                    && req.review.caller.is_some_and(|c| c.actor == rule.actor)
-                    && rule.tool.as_ref().is_none_or(|n| n == &req.tool_name)
-            }) {
+            let retired: Vec<_> = self
+                .pending_approvals
+                .extract_if(.., |req| {
+                    req.review.area == Area::Website
+                        && tabs.contains(&req.tab_id)
+                        && req.review.caller.is_some_and(|c| {
+                            c.actor == rule.actor
+                                && lease.is_none_or(|l| l.applies_to(c, req.review.binding))
+                        })
+                        && rule.tool.as_ref().is_none_or(|n| n == &req.tool_name)
+                })
+                .collect();
+            for req in retired {
+                self.retire_decision(&req, "Application permission revoked");
                 req.action.reject("Application permission revoked.".into());
             }
         }
+    }
+
+    fn revoke_rule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.retire_rule_reviews(id);
+        self.centre.leases.retain(|l| l.rule.id != id);
+        self.settings.permissions.rules.retain(|r| r.id != id);
+        self.save_settings();
         self.drive_agents(window, cx);
+        self.sync_taskbar_attention(false);
         self.set_status_toast(
             "Rule removed. Other permissions and mode defaults still apply.",
             false,
@@ -821,7 +887,10 @@ impl BrowserApp {
         if log.recent.is_empty() {
             rows = rows.child("No permission decisions in this conversation yet.");
         }
-        for (label, decision) in &log.recent {
+        for item in &log.recent {
+            let label = &item.label;
+            let decision = item.decision;
+            let result = item.answer.unwrap_or_else(|| decision.label());
             rows = rows.child(
                 div()
                     .flex()
@@ -830,11 +899,7 @@ impl BrowserApp {
                     .pb_2()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(
-                        div()
-                            .font_medium()
-                            .child(format!("{label}  ·  {}", decision.label())),
-                    )
+                    .child(div().font_medium().child(format!("{label}  ·  {result}")))
                     .child(
                         div()
                             .text_color(theme.muted_foreground)
@@ -945,6 +1010,7 @@ impl BrowserApp {
                                         .outline()
                                         .label("Reads only")
                                         .on_click(cx.listener(move |app, _, win, cx| {
+                                            app.retire_rule_reviews(id);
                                             for rule in app
                                                 .settings
                                                 .permissions
@@ -1023,12 +1089,19 @@ impl BrowserApp {
             }
         }
         if filter != Filter::Agent {
-            for (set, denied) in [
-                (&self.settings.denied_origins, true),
-                (&self.settings.approved_origins, false),
+            for (set, denied, old) in [
+                (&profile.blocked_sites, true, false),
+                (&self.settings.denied_origins, true, true),
+                (&self.settings.approved_origins, false, true),
             ] {
                 for key in set {
-                    let matches = tab.is_some_and(|t| t.permission_site().blocked_by(key));
+                    let matches = tab.is_some_and(|t| {
+                        if old {
+                            t.permission_site().legacy_blocked_by(key)
+                        } else {
+                            t.permission_site().blocked_by(key)
+                        }
+                    });
                     if (filter == Filter::Blocked && !denied)
                         || (filter == Filter::Application && !matches)
                     {
@@ -1099,7 +1172,12 @@ impl BrowserApp {
                                             .outline()
                                             .label(if denied { "Unblock" } else { "Remove" })
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if denied {
+                                                if !old {
+                                                    app.settings
+                                                        .permissions
+                                                        .blocked_sites
+                                                        .remove(&remove);
+                                                } else if denied {
                                                     app.settings.denied_origins.remove(&remove);
                                                 } else {
                                                     app.settings.approved_origins.remove(&remove);

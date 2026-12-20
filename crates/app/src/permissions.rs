@@ -71,6 +71,9 @@ pub struct Profile {
     pub agents: HashMap<AgentKind, Mode>,
     pub custom: Categories,
     pub rules: Vec<Rule>,
+    /// Origin and application restrictions covering agents, public MCP and
+    /// Canvas. Kept apart from legacy case-insensitive restrictions.
+    pub blocked_sites: BTreeSet<String>,
     /// Independent of agents. A connected Canvas view still needs its own
     /// document grant and exact binding before using any of these definitions.
     pub canvas_sites: BTreeMap<String, BTreeMap<String, String>>,
@@ -215,9 +218,18 @@ pub struct Lease {
     pub rule: Rule,
     pub owner: Caller,
     pub lifetime: Lifetime,
+    /// Tab-specific registration set. Task and chat choices apply only to
+    /// the live target that produced the card, even across a shared origin.
+    pub binding: Option<Uuid>,
 }
 
 impl Lease {
+    pub fn applies_to(&self, caller: Caller, target: Option<Uuid>) -> bool {
+        self.applies(caller)
+            && (self.lifetime == Lifetime::Session
+                || (self.binding.is_some() && self.binding == target))
+    }
+
     pub fn applies(&self, caller: Caller) -> bool {
         if self.owner.actor != caller.actor {
             return false;
@@ -253,9 +265,33 @@ impl Site<'_> {
         })
     }
 
+    /// Optional user-selected scope, one level below the default. Do not
+    /// copy queries, fragments, account references or opaque path data into
+    /// rules. The committed page must have been in this directory as well.
+    pub fn directory(self) -> Option<String> {
+        let base = self.key()?;
+        let current = normalize_scope(self.current.split(['?', '#']).next()?)?;
+        let segment = current
+            .strip_prefix(&base)?
+            .strip_prefix('/')?
+            .split('/')
+            .next()?;
+        if segment.is_empty()
+            || segment.len() > 40
+            || !segment.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return None;
+        }
+        let key = format!("{base}/{segment}");
+        self.includes(&key).then_some(key)
+    }
+
     pub fn blocked_by(self, scope: &str) -> bool {
-        // Keep origin denials on malformed paths and legacy case-insensitive
-        // path denials even when no positive rule could be applied.
+        // Keep origin denials on malformed paths even when no positive
+        // rule could be applied. New path decisions are case-sensitive.
         [Some(self.current), self.committed]
             .into_iter()
             .flatten()
@@ -263,8 +299,15 @@ impl Site<'_> {
                 scope_matches(scope, url)
                     || origin_scope(url)
                         .is_some_and(|origin| normalize_scope(scope).as_ref() == Some(&origin))
-                    || scope_matches(&scope.to_ascii_lowercase(), &url.to_ascii_lowercase())
             })
+    }
+
+    pub fn legacy_blocked_by(self, scope: &str) -> bool {
+        self.blocked_by(scope)
+            || [Some(self.current), self.committed]
+                .into_iter()
+                .flatten()
+                .any(|url| scope_matches(&scope.to_ascii_lowercase(), &url.to_ascii_lowercase()))
     }
 }
 
@@ -344,6 +387,7 @@ impl Decision {
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub caller: Option<Caller>,
+    pub binding: Option<Uuid>,
     pub area: Area,
     pub site: Option<Site<'a>>,
     pub registration: Option<&'a ToolDescriptor>,
@@ -356,6 +400,7 @@ impl<'a> Request<'a> {
     pub fn new(caller: Option<Caller>, area: Area, effect: Effect) -> Self {
         Self {
             caller,
+            binding: None,
             area,
             effect,
             site: None,
@@ -374,10 +419,14 @@ pub struct Policy<'a> {
 }
 
 impl Policy<'_> {
-    pub fn rules<'a>(&'a self, caller: Caller) -> impl Iterator<Item = (&'a Rule, Lifetime)> + 'a {
+    pub fn rules(
+        &self,
+        caller: Caller,
+        target: Option<Uuid>,
+    ) -> impl Iterator<Item = (&Rule, Lifetime)> {
         self.leases
             .iter()
-            .filter(move |g| g.applies(caller))
+            .filter(move |g| g.applies_to(caller, target))
             .map(|l| (&l.rule, l.lifetime))
             .chain(
                 self.profile
@@ -394,8 +443,18 @@ impl Policy<'_> {
             return decision;
         }
         let mut grant = None;
+        let mut changed = false;
         if let Some(site) = request.site {
-            if self.denied.iter().any(|scope| site.blocked_by(scope)) {
+            if self
+                .denied
+                .iter()
+                .any(|scope| site.legacy_blocked_by(scope))
+                || self
+                    .profile
+                    .blocked_sites
+                    .iter()
+                    .any(|scope| site.blocked_by(scope))
+            {
                 return Deny("This site is blocked in the profile");
             }
             if request.area == Area::Canvas
@@ -411,7 +470,7 @@ impl Policy<'_> {
                 grant = Some("Approved Canvas website binding");
             }
             if let Some(caller) = request.caller {
-                for (rule, lifetime) in self.rules(caller) {
+                for (rule, lifetime) in self.rules(caller, request.binding) {
                     if !rule.targets(
                         caller.actor,
                         site,
@@ -426,10 +485,14 @@ impl Policy<'_> {
                             "Application blocked"
                         });
                     }
-                    let Some(reg) = request.registration.filter(|t| rule.covers(t)) else {
+                    let Some(reg) = request.registration else {
                         continue;
                     };
                     if request.area != Area::Website || reg.source.is_custom() {
+                        continue;
+                    }
+                    if !rule.covers(reg) {
+                        changed |= rule.definitions.contains_key(&reg.name);
                         continue;
                     }
                     let allowed = match (rule.access, request.effect) {
@@ -473,6 +536,9 @@ impl Policy<'_> {
         }
         if let Some(why) = grant {
             return Allow(why);
+        }
+        if changed {
+            return Ask("Tool definition changed since approval");
         }
         let custom = self.profile.custom;
         let ordinary = self.mode != Mode::Custom;
