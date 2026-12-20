@@ -361,7 +361,11 @@ impl BrowserApp {
     ) -> TabId {
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
-        let mut tab = TabState::new(id, self.resolve_url(url));
+        let destination = self.resolve_url(url).unwrap_or_else(|reason| {
+            self.set_status_toast(reason, true, cx);
+            NEW_TAB_URL.into()
+        });
+        let mut tab = TabState::new(id, destination);
         if private && webview_host::canvas::is_canvas(&tab.url) {
             tab = TabState::new(id, NEW_TAB_URL.into());
         }

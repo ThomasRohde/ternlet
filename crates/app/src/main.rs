@@ -25,6 +25,7 @@ use crate::settings::AppSettings;
 fn main() {
     // Subprocess mode: tiny stdio-to-TCP MCP bridge spawned by ACP agents (e.g., Antigravity).
     let mut args = std::env::args().skip(1);
+    let mut launch = Vec::new();
     if let Some(flag) = args.next() {
         if flag == "--mcp-stdio-bridge" {
             if let Some(addr) = args.next() {
@@ -41,6 +42,9 @@ fn main() {
                 rt.shutdown_background();
                 return;
             }
+        } else {
+            launch.push(flag);
+            launch.extend(args);
         }
     }
 
@@ -101,7 +105,7 @@ fn main() {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("Ternlet");
                 cx.new(|cx| BrowserApp::new(
-                    profile, initial_settings, initial_url, favorites_base, rt, hub, cmd_rx, window, cx,
+                    profile, initial_settings, initial_url, favorites_base, rt, hub, cmd_rx, launch, window, cx,
                 ))
             })
             .detach_and_log_err(cx);

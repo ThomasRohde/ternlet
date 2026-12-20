@@ -40,7 +40,7 @@ impl BrowserApp {
             .is_some_and(|s| s.busy() || !s.entries.is_empty());
         let favorite = self.is_url_bookmarked(&tab.url);
         let mut details = vec![action(10, "Site information", true)];
-        if !private {
+        if tab.agent_visible() {
             details.extend([
                 action(
                     11,
@@ -54,7 +54,7 @@ impl BrowserApp {
                 action(12, format!("Show site tools ({})", tab.tools.len()), live),
             ]);
         }
-        let items = vec![
+        let mut items = vec![
             action(
                 1,
                 if private {
@@ -65,6 +65,7 @@ impl BrowserApp {
                 true,
             ),
             action(2, "New tab to the right", true),
+            action(18, "Open file…\tCtrl+O", true),
             Separator,
             action(
                 3,
@@ -132,6 +133,17 @@ impl BrowserApp {
             ),
         ];
 
+        if local_file::is_file(&tab.url) {
+            items.splice(5..5, [
+                NativeMenuItem::Action {
+                    id: 19, label: "Reload when file changes".into(),
+                    checked: tab.file_watch.is_some(), enabled: live,
+                },
+                action(20, "Copy file path", true),
+                action(21, "Copy file URL", true),
+                action(22, "Show in Explorer", true),
+            ]);
+        }
         self.show_context_menu(pos, items, window, cx, move |this, cmd, window, cx| {
             let Some(index) = this.tabs.iter().position(|t| t.id == id) else {
                 return;
@@ -148,6 +160,18 @@ impl BrowserApp {
             let retry = tab.creation_error.is_some();
             this.dismiss_panel(window, cx);
             match cmd {
+                18 => this.choose_files(window, cx),
+                19 => this.toggle_file_reload(id, window, cx),
+                20..=22 => {
+                    let Some(path) = local_file::path(&url) else { return; };
+                    let path = path.display().to_string();
+                    if cmd == 22 {
+                        Self::reveal_download_in_folder(&path);
+                    } else {
+                        cx.write_to_clipboard(ClipboardItem::new_string(if cmd == 20 { path } else { url }));
+                        this.set_status_toast(if cmd == 20 { "File path copied" } else { "File URL copied" }, false, cx);
+                    }
+                }
                 1 => this.open_tab(NEW_TAB_URL.into(), private, window, cx),
                 2 | 4 => {
                     let destination = if cmd == 4 { url } else { NEW_TAB_URL.into() };

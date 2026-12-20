@@ -1,6 +1,6 @@
 #define MyAppName "Ternlet"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.21.0"
+  #define MyAppVersion "1.22.0"
 #endif
 #define MyAppPublisher "Ternlet"
 #define MyAppExeName "ternlet.exe"
@@ -13,6 +13,7 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
+ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
@@ -40,6 +41,26 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ; Bundled Manifest V3 Microsoft Edge Companion Extension for 1-click live session handoff.
 Source: "..\extensions\edge-handoff\*"; DestDir: "{app}\extensions\edge-handoff"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Registry]
+; Offer Ternlet in Explorer without taking ownership of any default association.
+Root: HKCU; Subkey: "Software\Classes\Ternlet.Document"; ValueType: string; ValueName: ""; ValueData: "Ternlet document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Ternlet.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\Ternlet.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.txt\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.log\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.avif\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "Ternlet.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [InstallDelete]
 ; Only retire the previous product's files when upgrading in place.

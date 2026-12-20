@@ -14,7 +14,6 @@ use windows::Win32::{
         POINTL, S_OK,
     },
     Graphics::Gdi::ScreenToClient,
-    Storage::FileSystem::GetDriveTypeW,
     System::{
         Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL},
         DataExchange::RegisterClipboardFormatW,
@@ -25,14 +24,13 @@ use windows::Win32::{
             IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
         },
         SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
-        WindowsProgramming::DRIVE_FIXED,
     },
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON},
         Shell::{CFSTR_INETURLW, DragQueryFileW, HDROP, SHCreateDataObject},
     },
 };
-use windows::core::{BOOL, HRESULT, PCWSTR, Ref, Result, implement};
+use windows::core::{BOOL, HRESULT, Ref, Result, implement};
 
 fn format(id: u16) -> FORMATETC {
     FORMATETC {
@@ -72,22 +70,25 @@ fn read_offer(data: &IDataObject) -> Option<Transfer> {
         if id == CF_HDROP.0 {
             let drop = HDROP(handle.0);
             let count = unsafe { DragQueryFileW(drop, u32::MAX, None) };
-            if count != 1 {
+            if !(1..=32).contains(&count) {
                 return None;
             }
-            let n = unsafe { DragQueryFileW(drop, 0, None) } as usize;
-            if !(4..MAX_UNITS).contains(&n) {
-                return None;
+            let mut files = Vec::new();
+            for index in 0..count {
+                let n = unsafe { DragQueryFileW(drop, index, None) } as usize;
+                if !(4..MAX_UNITS).contains(&n) {
+                    return None;
+                }
+                let mut buf = vec![0u16; n + 1];
+                if unsafe { DragQueryFileW(drop, index, Some(&mut buf)) } as usize != n {
+                    return None;
+                }
+                let name = String::from_utf16(&buf[..n]).ok()?;
+                let file = Transfer::from_file(Path::new(&name))?;
+                if count == 1 { return Some(file); }
+                files.push(file.value().to_owned());
             }
-            let mut buf = vec![0u16; n + 1];
-            if unsafe { DragQueryFileW(drop, 0, Some(&mut buf)) } as usize != n {
-                return None;
-            }
-            let name = String::from_utf16(&buf[..n]).ok()?;
-            let file = Transfer::from_file(Path::new(&name))?;
-            let root = [buf[0], buf[1], buf[2], 0];
-            return (unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_FIXED)
-                .then_some(file);
+            return Some(Transfer::Files(files));
         }
         let bytes = unsafe { GlobalSize(handle) };
         if bytes < 2 {

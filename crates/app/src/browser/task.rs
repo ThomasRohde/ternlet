@@ -50,7 +50,7 @@ impl PromptTargets {
             scope: scope(t),
         };
         Self {
-            active: active.filter(|t| !t.is_inprivate).map(site),
+            active: active.filter(|t| t.agent_visible()).map(site),
             attached: attached
                 .iter()
                 .filter_map(|id| {
@@ -121,7 +121,7 @@ impl AgentTask {
     }
 
     pub fn allows(&self, tab: &TabState) -> bool {
-        !tab.is_inprivate
+        tab.agent_visible()
             && self.paused.is_none()
             && (Some(tab.id) == self.id()
                 || self.targets.all_tabs
@@ -131,7 +131,7 @@ impl AgentTask {
 
 impl BrowserApp {
     pub(super) fn site(&self, id: TabId) -> Option<Site> {
-        let tab = self.tabs.iter().find(|t| t.id == id && !t.is_inprivate)?;
+        let tab = self.tabs.iter().find(|t| t.id == id && t.agent_visible())?;
         Some(Site {
             id,
             url: tab.url.clone(),
@@ -194,7 +194,7 @@ impl BrowserApp {
         let available = targets.as_ref().is_some_and(|t| {
             t.belongs_to(
                 self.active_tab_id,
-                self.active_tab().is_some_and(|t| t.is_inprivate),
+                self.active_tab().is_some_and(|t| !t.agent_visible()),
             ) && t
                 .active
                 .iter()
@@ -266,7 +266,7 @@ impl BrowserApp {
             && !self
                 .tabs
                 .iter()
-                .any(|t| t.id == id && !t.is_inprivate && !t.loading)
+                .any(|t| t.id == id && t.agent_visible() && !t.loading)
         {
             return;
         }
@@ -487,6 +487,25 @@ mod tests {
             deferred: Default::default(),
             history: String::new(),
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn local_tabs_cannot_be_targets_or_share_a_previous_web_grant() {
+        let mut tabs = tabs();
+        let all = TabExposurePolicy::AllTabsNamespaced;
+        let running = task(&tabs, 0, all, &[tabs[1].id]);
+        let file = "file:///C:/sensitive.html";
+        tabs[1].set_destination(file);
+        assert!(!running.allows(&tabs[1]));
+        assert!(!tabs[1].accepts_bridge_document(file));
+        assert!(task(&tabs, 0, all, &[tabs[1].id]).targets.attached.is_empty());
+        assert_eq!(task(&tabs, 1, all, &[]).id(), None);
+        tabs[1].file_watch = Some(Uuid::new_v4());
+        tabs[1].set_destination(file);
+        assert!(tabs[1].file_watch.is_some());
+        tabs[1].set_destination("https://example.test");
+        assert!(tabs[1].file_watch.is_none());
+        assert!(!tabs[1].title.contains("sensitive"));
     }
 
     #[::core::prelude::v1::test]

@@ -211,7 +211,7 @@ impl BrowserApp {
         let tabs: Vec<_> = self
             .tabs
             .iter()
-            .filter(|t| !t.is_inprivate && task.is_none_or(|a| !t.loading && a.allows(t)))
+            .filter(|t| t.agent_visible() && task.is_none_or(|a| !t.loading && a.allows(t)))
             .filter(|t| q.tab_id.is_none_or(|id| id == t.id.0))
             .collect();
         if q.tab_id.is_some() && tabs.is_empty() {
@@ -250,7 +250,7 @@ impl BrowserApp {
             "workspace" => page(&q, tab_rows(&tabs, active)),
             "tasks" => page(&q, self.activity_rows(&tabs)),
             "agents" => {
-                let visible = embedded || self.active_tab().is_some_and(|t| !t.is_inprivate);
+                let visible = embedded || self.active_tab().is_some_and(|t| t.agent_visible());
                 let current = if visible {
                     session.kind
                 } else {

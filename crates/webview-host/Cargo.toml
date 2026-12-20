@@ -14,9 +14,12 @@ webmcp-bridge-js.workspace = true
 webmcp-protocol.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+url = "2"
 webview2-com.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_WindowsProgramming",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",

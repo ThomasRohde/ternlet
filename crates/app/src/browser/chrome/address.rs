@@ -70,9 +70,15 @@ impl BrowserApp {
         let clipboard = cx.read_from_clipboard().and_then(|v| v.text());
         let target = clipboard
             .as_deref()
-            .and_then(Transfer::from_text)
+            .and_then(|s| if local_file::looks_local(s) {
+                local_file::resolve(s).ok().map(Transfer::Local)
+            } else {
+                Transfer::from_text(s)
+            })
             .filter(|v| self.permitted_transfer(v));
-        let paste_action = if matches!(target, Some(Transfer::Web(_))) {
+        let paste_action = if matches!(target, Some(Transfer::Local(_))) {
+            "Paste and open file"
+        } else if matches!(target, Some(Transfer::Web(_))) {
             "Paste and go"
         } else {
             "Paste and search"

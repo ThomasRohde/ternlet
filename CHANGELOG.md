@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-20
+
+### Added
+
+- Open local HTML pages, PDFs, text files and images with Ctrl+O, the browser menu, the command palette, a Windows path, a file URL, a tab strip drop, Explorer or the command line.
+- Right-click a file tab to copy its path or URL, reveal it in Explorer or reload it automatically on save. The command line also accepts `--watch`.
+
+### Changed
+
+- Recognized local paths stay out of web search, including unsupported or missing files. Local tabs are unavailable to MCP, embedded agents and Canvas tab feeds. Local documents run without Ternlet’s WebMCP bridge.
+
 ## [1.21.0] - 2026-12-20
 
 ### Added

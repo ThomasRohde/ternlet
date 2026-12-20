@@ -374,7 +374,7 @@ impl BrowserApp {
             })
         };
         let mut data = json!({"status":"connected","actions":actions});
-        let tabs: Vec<_> = self.tabs.iter().filter(|t| !t.is_inprivate).collect();
+        let tabs: Vec<_> = self.tabs.iter().filter(|t| t.agent_visible()).collect();
         if wants("tabs") {
             let shown: Vec<_> = tabs
                 .iter()
@@ -473,7 +473,7 @@ impl BrowserApp {
                 let tab = self
                     .tabs
                     .iter()
-                    .find(|t| t.id == target && !t.is_inprivate)
+                    .find(|t| t.id == target && t.agent_visible())
                     .ok_or("Tab closed")?;
                 if text(args, "epoch")? != tab.binding_epoch.to_string() {
                     return Err("Tab changed. Refresh first.".into());

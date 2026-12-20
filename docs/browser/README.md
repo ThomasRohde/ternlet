@@ -4,6 +4,24 @@
 
 ![A live page with favorites and a full tab strip](images/finished-light.png)
 
+## Open a local file
+
+Press **Ctrl+O** or choose **Open file…** in the profile menu, tab menu or **Ctrl+K** command palette. Choose one or more files. An empty tab is reused when possible. You can also paste a Windows path into the address bar, including Explorer’s quoted **Copy as path** output, and press **Enter**. A recognized path is never submitted as a search. Use a full drive path or a `file:///` URL in the address bar.
+
+The Windows installer adds Ternlet to **Open with** and leaves your default apps alone. From a terminal, paths can also be relative to your working directory.
+
+```powershell
+ternlet.exe ".\Annual report.html"
+ternlet.exe --watch ".\dist\index.html"
+ternlet.exe "C:\Reports\Overview.pdf" "https://example.org"
+```
+
+Open HTML or HTM, PDF, TXT, LOG, SVG, PNG, JPEG, GIF, WebP, AVIF, BMP and ICO files on fixed local drives. Shortcuts, network shares, device paths and executables are excluded. The file icon beside the address identifies a local document. **Right-click the tab** to copy its path or file URL or to show it in Explorer.
+
+Choose **Reload when file changes** on the tab menu or in file information. Ternlet checks the document’s modification time and size in the background. After a save settles, the tab reloads, discarding any unsaved page state. If the file disappears, monitoring continues until it returns. Monitoring stops when you turn it off, leave the file, close the tab or restart Ternlet. Changes to linked assets alone require a manual reload.
+
+WebView2 loads the file directly. Relative stylesheets, images and ordinary scripts work. Web apps that fetch local data or import modules may need a development server. HTML can run scripts and make network requests, so open files you trust. Local tabs are excluded from agent inspection, WebMCP and Canvas tab feeds. Regular browsing can save file paths in history, session data and favorites. Use InPrivate to avoid session and history entries.
+
 ## Keep the pages you use
 
 Click the star or press **Ctrl+D**. Ternlet saves the current page immediately and opens an editor with the name selected. Type a shorter name, choose or type a folder, and decide whether to show the favorite on the bar. **Done** applies your edits. Dismissing a newly saved favorite keeps the original save. Choose **Delete favorite** to remove it. On a saved page, the star opens **Edit favorite**.
@@ -46,10 +64,10 @@ Select the icon at the left of the address to inspect the **current page**, even
 | --- | --- |
 | Address field | A link, selected text, supported document, normal web tab or favorite becomes a selected draft. Edit or press Enter to open or search. |
 | Favorites bar | A web link, tab or site icon creates or places a favorite at the marker. Dragging a saved favorite there moves it. |
-| Tab strip | A web link, favorite or site icon opens a new selected tab at the marker. Dragging an existing tab moves that live page. |
+| Tab strip | A web link, favorite or site icon opens a new selected tab at the marker. Drop up to 32 supported files here to open them in separate tabs. Dragging an existing tab moves that live page. |
 | Another compatible Windows app | Drag a normal HTTP(S) site icon or web favorite outside the window to offer its URL. |
 
-**Esc** during a drag cancels it. Only web addresses can be dropped on the strip to open a page or on the bar to save a link. The address field also accepts plain text or one local PDF, text file or common image from a fixed drive. A file drop stages a local address. No file contents go to a search provider. Script links, internal commands, credential-bearing URLs, shortcuts, network paths and multiple files are refused by the drop handler.
+**Esc** during a drag cancels it. The address field accepts plain text or one supported file as an editable draft. The favorites bar accepts web links. Script links, internal commands, credential-bearing URLs, shortcuts and network paths are refused. A batch containing an unsupported file is rejected as a whole.
 
 ## Find a tab without scanning the strip
 

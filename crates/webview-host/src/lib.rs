@@ -7,6 +7,8 @@
 
 pub mod canvas;
 #[cfg(windows)]
+pub mod local_file;
+#[cfg(windows)]
 pub mod closing;
 #[cfg(windows)]
 mod links;
@@ -39,6 +41,8 @@ pub struct PhysicalRect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserShortcut {
     CommandPalette,
+    OpenFile,
+    FullScreen,
     FocusUrlBar,
     NewTab,
     NewInPrivateTab,
@@ -341,7 +345,7 @@ mod win {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, SetFocus, VK_CONTROL, VK_F5, VK_F12, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT,
-        VK_F10, VK_NEXT, VK_PRIOR, VK_TAB,
+        VK_F10, VK_F11, VK_NEXT, VK_PRIOR, VK_TAB,
     };
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
@@ -426,6 +430,7 @@ mod win {
         in_private: bool,
         canvas: bool,
         published: Rc<RefCell<canvas::PublishedNavigation>>,
+        files: Rc<RefCell<local_file::Navigation>>,
         bridge_script: Rc<RefCell<BridgeScript>>,
     }
 
@@ -862,6 +867,7 @@ mod win {
                 return;
             }
             if let Some(tab) = guard.tabs.get(&tab_id) {
+                tab.files.borrow_mut().request(url);
                 let h = HSTRING::from(url);
                 unsafe {
                     if let Err(err) = tab.webview.Navigate(PCWSTR(h.as_ptr())) {
@@ -878,6 +884,7 @@ mod win {
             let guard = self.inner.borrow();
             if let Some(tab) = guard.tabs.get(&tab_id) {
                 unsafe {
+                    tab.files.borrow_mut().history();
                     let _ = tab.webview.GoBack();
                 }
             }
@@ -887,6 +894,7 @@ mod win {
             let guard = self.inner.borrow();
             if let Some(tab) = guard.tabs.get(&tab_id) {
                 unsafe {
+                    tab.files.borrow_mut().history();
                     let _ = tab.webview.GoForward();
                 }
             }
@@ -1446,7 +1454,8 @@ mod win {
                     return Ok(());
                 }
                 let published = Rc::new(RefCell::new(canvas::PublishedNavigation::default()));
-                attach_webview_events(inner_cb.clone(), tab_id, &webview, &env_for_menu, canvas, published.clone());
+                let files = Rc::new(RefCell::new(local_file::Navigation::default()));
+                attach_webview_events(inner_cb.clone(), tab_id, &webview, &env_for_menu, canvas, published.clone(), files.clone());
 
                 let bridge_script = Rc::new(RefCell::new(BridgeScript::default()));
                 let (is_active, bounds, config, event_tx, pending_cookies) = {
@@ -1468,6 +1477,7 @@ mod win {
                             in_private,
                             canvas,
                             published,
+                            files: files.clone(),
                             bridge_script: bridge_script.clone(),
                         },
                     );
@@ -1516,6 +1526,7 @@ mod win {
                             }
                             let _ = tx_for_script.send(HostEvent::TabReady { tab_id });
                             if !url_for_nav.is_empty() {
+                                files.borrow_mut().request(&url_for_nav);
                                 let h = HSTRING::from(url_for_nav.as_str());
                                 if let Err(err) = unsafe { webview_for_nav.Navigate(PCWSTR(h.as_ptr())) } {
                                     let _ = tx_for_script.send(HostEvent::TabError {
@@ -1796,6 +1807,7 @@ mod win {
                         | BrowserShortcut::FocusFavorites
                         | BrowserShortcut::SearchTabs
                         | BrowserShortcut::TabContext
+                        | BrowserShortcut::OpenFile
                         | BrowserShortcut::ManageFavorites
                         | BrowserShortcut::FindInPage
                         | BrowserShortcut::Downloads
@@ -1864,6 +1876,9 @@ mod win {
             if vkey == VK_F5.0 as u32 {
                 return Some(BrowserShortcut::Reload);
             }
+            if vkey == VK_F11.0 as u32 {
+                return Some(BrowserShortcut::FullScreen);
+            }
             if vkey == VK_F12.0 as u32 {
                 return Some(BrowserShortcut::OpenDevTools);
             }
@@ -1903,6 +1918,7 @@ mod win {
                 (k, true) if k == VK_F10.0 as u32 => return Some(BrowserShortcut::TabContext),
                 (k, true) if k == b'A' as u32 => return Some(BrowserShortcut::SearchTabs),
                 (k, false) if k == b'D' as u32 => return Some(BrowserShortcut::AddFavorite),
+                (k, false) if k == b'O' as u32 => return Some(BrowserShortcut::OpenFile),
                 (k, true) if k == b'O' as u32 => return Some(BrowserShortcut::ManageFavorites),
                 (k, false) if k == b'K' as u32 => return Some(BrowserShortcut::CommandPalette),
                 (k, false) if k == b'L' as u32 => return Some(BrowserShortcut::FocusUrlBar),
@@ -1949,6 +1965,7 @@ mod win {
         env: &ICoreWebView2Environment,
         canvas: bool,
         published: Rc<RefCell<canvas::PublishedNavigation>>,
+        files: Rc<RefCell<local_file::Navigation>>,
     ) {
         let tx = inner.borrow().event_tx.clone();
 
@@ -1962,6 +1979,9 @@ mod win {
                     return Ok(());
                 };
                 let mut raw = PWSTR::null();
+                if unsafe { args.Source(&mut raw) }.is_err() || local_file::is_file(&take_pwstr(raw)) {
+                    return Ok(());
+                }
                 if unsafe { args.WebMessageAsJson(&mut raw) }.is_ok() {
                     let json = take_pwstr(raw);
                     if json.starts_with('"') && link.borrow_mut().observe(&json) {
@@ -2027,7 +2047,13 @@ mod win {
                     let mut raw = PWSTR::null();
                     if unsafe { args.Uri(&mut raw) }.is_ok() {
                         let url = take_pwstr(raw);
-                        if canvas != canvas::is_canvas(&url) {
+                        let mut gesture = windows_core::BOOL::from(false);
+                        let _ = unsafe { args.IsUserInitiated(&mut gesture) };
+                        let mut source = PWSTR::null();
+                        let current = wv.as_ref().and_then(|view| unsafe { view.Source(&mut source) }
+                            .ok().map(|_| take_pwstr(source))).unwrap_or_default();
+                        if canvas != canvas::is_canvas(&url)
+                            || !files.borrow_mut().allow(&url, &current, gesture.as_bool()) {
                             unsafe { args.SetCancel(true)?; }
                             return Ok(());
                         }
@@ -2218,6 +2244,14 @@ mod win {
                         }
                         let mut initiated = windows_core::BOOL::from(false);
                         let _ = unsafe { args.IsUserInitiated(&mut initiated) };
+                        if local_file::looks_local(&url) {
+                            let mut source = PWSTR::null();
+                            if !initiated.as_bool() || local_file::resolve(&url).is_err()
+                                || !wv.as_ref().is_some_and(|view| unsafe { view.Source(&mut source) }.is_ok()
+                                    && local_file::is_file(&take_pwstr(source))) {
+                                return Ok(());
+                            }
+                        }
                         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                         let background = link.borrow_mut().background(initiated.as_bool(), &url, ctrl, shift);
@@ -2461,7 +2495,12 @@ mod win {
         ) {
             let tx = tx.clone();
             let host = Rc::downgrade(&inner);
-            let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_wv, args| {
+            let handler = ContextMenuRequestedEventHandler::create(Box::new(move |wv, args| {
+                let mut source = PWSTR::null();
+                if wv.as_ref().is_none_or(|view| unsafe { view.Source(&mut source) }.is_err()
+                    || local_file::is_file(&take_pwstr(source))) {
+                    return Ok(());
+                }
                 // Private selections must never enter a persisted agent conversation.
                 if !host.upgrade().is_some_and(|inner| {
                     inner.borrow().tabs.get(&tab_id).is_some_and(|tab| !tab.in_private)
@@ -2835,6 +2874,7 @@ mod tests {
             (b'A' as u32, true, BrowserShortcut::SearchTabs),
             (b'K' as u32, true, BrowserShortcut::Agents),
             (b'D' as u32, false, BrowserShortcut::AddFavorite),
+            (b'O' as u32, false, BrowserShortcut::OpenFile),
             (b'O' as u32, true, BrowserShortcut::ManageFavorites),
         ] {
             assert_eq!(win::map_virtual_key_to_shortcut(vk,true,shift,false), Some(key));

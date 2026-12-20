@@ -11,12 +11,14 @@ pub enum Transfer {
     Web(String),
     Text(String),
     Local(String),
+    Files(Vec<String>),
 }
 
 impl Transfer {
     pub fn value(&self) -> &str {
         match self {
             Self::Web(v) | Self::Text(v) | Self::Local(v) => v,
+            Self::Files(_) => "", // multiple files are only valid on the tab strip
         }
     }
 
@@ -66,27 +68,7 @@ impl Transfer {
     /// Only CF_HDROP supplies local paths. Never resolve a shortcut, read the
     /// contents or give a file name to a search provider.
     pub fn from_file(path: &Path) -> Option<Self> {
-        let path_text = path.to_str()?;
-        let bytes = path_text.as_bytes();
-        if !path.is_absolute()
-            || bytes.len() < 4
-            || !bytes[0].is_ascii_alphabetic()
-            || bytes[1] != b':'
-            || bytes[2] != b'\\'
-            || path_text[2..].contains(':')
-            || path_text.contains(['\r', '\n', '\0'])
-        {
-            return None;
-        }
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        if !matches!(
-            extension.as_str(),
-            "pdf" | "txt" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif"
-        ) {
-            return None;
-        }
-        let url = Url::from_file_path(path).ok()?;
-        Some(Self::Local(url.into()))
+        webview_host::local_file::from_path(path).ok().map(Self::Local)
     }
 }
 
@@ -159,6 +141,7 @@ mod tests {
             r"C:\a.lnk",
             r"C:\a:stream.txt",
             r"C:\a.hta",
+            r"C:\CON.html",
             "relative.png",
         ] {
             assert!(Transfer::from_file(Path::new(file)).is_none());

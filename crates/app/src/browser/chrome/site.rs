@@ -131,6 +131,7 @@ impl Location {
             value.origin = format!("{}:", url.scheme());
             if url.scheme() == "file" {
                 value.kind = Kind::File;
+                value.address = local_file::display(raw);
                 value.origin = "Local file".into();
             } else if matches!(url.scheme(), "http" | "https") {
                 let _ = url.set_username("");
@@ -455,6 +456,9 @@ impl BrowserApp {
         }
     }
     fn agent_permission(&self, tab: &TabState) -> &'static str {
+        if local_file::is_file(&tab.url) {
+            return "Agent access is off for local files";
+        }
         if tab.is_inprivate {
             return "Unavailable in InPrivate";
         }
@@ -521,7 +525,7 @@ impl BrowserApp {
             Permissions::NotApplicable => "No active website permissions to show".into(),
         };
         let count = tab.tools.len();
-        let agent = if tab.is_inprivate {
+        let agent = if !tab.agent_visible() {
             "WebMCP".into()
         } else {
             format!(
@@ -532,7 +536,6 @@ impl BrowserApp {
         let origin = loc.origin.clone();
         let show_permissions = !matches!(panel.permissions, Permissions::NotApplicable);
         let show_tools = loc.kind != Kind::Blank
-            && loc.kind != Kind::File
             && !matches!(
                 tab.evidence.connection,
                 Connection::Failed | Connection::CertificateError
@@ -613,6 +616,23 @@ impl BrowserApp {
                             .child(page.title),
                     )
                     .child(div().mt(px(3.)).text_color(muted).child(page.detail))
+                    .when(loc.kind == Kind::File, |d| {
+                        let id = tab.id;
+                        d.child(
+                            Button::new("site-file-watch")
+                                .mt(px(7.))
+                                .small()
+                                .label(if tab.file_watch.is_some() {
+                                    "Stop automatic reload"
+                                } else {
+                                    "Reload when file changes"
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dismiss_panel(window, cx);
+                                    this.toggle_file_reload(id, window, cx);
+                                })),
+                        )
+                    })
                     .when_some(cert, |d, cert| {
                         d.child(
                             div()
@@ -715,7 +735,7 @@ impl BrowserApp {
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .when(!tab.is_inprivate, |d| {
+                                        .when(tab.agent_visible(), |d| {
                                             d.child(
                                                 Button::new("site-tools")
                                                     .xsmall()

@@ -6,6 +6,8 @@ mod provider;
 mod scheduler;
 mod sessions;
 mod chrome;
+mod files;
+use webview_host::local_file;
 mod task;
 mod tool_versions;
 mod transcript;
@@ -142,6 +144,8 @@ gpui_kit::actions!(
         GoBack,
         GoForward,
         ReloadPage,
+        OpenFile,
+        ToggleFullScreen,
         FindInPage,
         ToggleDownloads,
         ZoomIn,
@@ -200,6 +204,8 @@ pub fn bind_browser_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSideDock, None),
         KeyBinding::new("ctrl-shift-b", ToggleBookmarksBar, None),
         KeyBinding::new("ctrl-d", AddFavorite, None),
+        KeyBinding::new("ctrl-o", OpenFile, None),
+        KeyBinding::new("f11", ToggleFullScreen, None),
         KeyBinding::new("ctrl-shift-o", ManageFavorites, None),
         KeyBinding::new("alt-shift-b", FocusFavorites, None),
         KeyBinding::new("f12", OpenDevTools, None),
@@ -246,6 +252,7 @@ struct TabState {
     last_result: Option<ToolInvocationResult>,
     /// When Ternlet last reloaded this tab after a renderer crash or hang.
     last_auto_reload_at: Option<std::time::Instant>,
+    file_watch: Option<Uuid>,
 }
 
 impl TabState {
@@ -254,7 +261,7 @@ impl TabState {
         Self {
             id,
             conversation_id: Uuid::new_v4(),
-            title: "New Tab".to_string(),
+            title: files::filename(&url).unwrap_or_else(|| "New Tab".to_string()),
             evidence: chrome::Evidence::default(),
             url,
             origin: String::new(),
@@ -283,6 +290,7 @@ impl TabState {
             pending_hitl: None,
             last_result: None,
             last_auto_reload_at: None,
+            file_watch: None,
         }
     }
 
@@ -290,8 +298,25 @@ impl TabState {
         self.url == NEW_TAB_URL
     }
 
+    fn agent_visible(&self) -> bool {
+        !self.is_inprivate && !local_file::is_file(&self.url)
+    }
+
+    fn set_destination(&mut self, url: &str) {
+        if self.url != url {
+            if local_file::is_file(&self.url) {
+                self.file_watch = None;
+                self.title = String::new();
+            }
+            if let Some(name) = files::filename(url) {
+                self.title = name;
+            }
+            self.url = url.to_owned();
+        }
+    }
+
     fn can_attach(&self) -> bool {
-        !self.is_inprivate && !self.is_new_tab()
+        self.agent_visible() && !self.is_new_tab()
     }
 
     fn can_inspect(&self) -> bool {
@@ -302,6 +327,7 @@ impl TabState {
         // Only WebView2 navigation events own the address and origin. In particular
         // the bridge also runs on Chromium's internal network error document.
         !self.is_new_tab()
+            && !local_file::is_file(&self.url)
             && !reported.starts_with("chrome-error:")
             && origin_from_url(reported) == origin_from_url(&self.url)
     }
@@ -319,7 +345,7 @@ impl TabState {
     }
 
     fn agent_starters(&self, can_compare: bool) -> Vec<(&'static str, &'static str)> {
-        if self.is_inprivate {
+        if !self.agent_visible() {
             return Vec::new();
         }
         if webview_host::canvas::is_published(&self.url)
@@ -413,7 +439,7 @@ impl TabState {
             self.origin.clear();
         } else {
             self.origin = origin_from_url(&url);
-            self.url = url;
+            self.set_destination(&url);
         }
         true
     }
@@ -797,6 +823,7 @@ enum PaletteAction {
     ToggleBookmarksBar,
     ToggleBookmark,
     OpenFavorites,
+    OpenFile,
     Canvas(&'static str),
     NewTab,
     NewInPrivateTab,
@@ -1035,7 +1062,7 @@ fn startup_tabs(
     let mut active = 0;
     let mut restored = HashSet::new();
     for (index, saved_tab) in saved.tabs.into_iter().enumerate() {
-        if saved_tab.url.trim().is_empty() {
+        if saved_tab.url.trim().is_empty() || (local_file::looks_local(&saved_tab.url) && local_file::resolve(&saved_tab.url).is_err()) {
             continue;
         }
         if index == saved.active_index {
@@ -1103,6 +1130,7 @@ impl BrowserApp {
         runtime: Arc<tokio::runtime::Runtime>,
         mcp_hub: McpHubHandle,
         mcp_cmd_rx: Option<mpsc::UnboundedReceiver<McpCommand>>,
+        launch: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1122,7 +1150,7 @@ impl BrowserApp {
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(format!(
-                    "Search with {} or enter address",
+                    "Search with {} or enter an address or file path",
                     settings.search_engine.label()
                 ))
         });
@@ -1130,7 +1158,7 @@ impl BrowserApp {
         let start_search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(format!(
-                    "Search with {} or enter a URL...",
+                    "Search with {} or enter an address or file path",
                     settings.search_engine.label()
                 ))
         });
@@ -1298,7 +1326,7 @@ impl BrowserApp {
 
         if active_initial_url != NEW_TAB_URL {
             url_input.update(cx, |s, cx| {
-                s.set_value(canvas::address(&active_initial_url), window, cx);
+                s.set_value(local_file::display(&canvas::address(&active_initial_url)), window, cx);
             });
         }
 
@@ -1539,6 +1567,15 @@ impl BrowserApp {
             None,
         );
 
+        let watch = launch.first().is_some_and(|s| s == "--watch");
+        for target in launch.into_iter().skip(usize::from(watch)) {
+            let result = files::launch_target(&target);
+            let auto = watch && result.as_ref().is_ok_and(|url| local_file::is_file(url));
+            app.open_chosen(result, false, window, cx);
+            if auto {
+                app.toggle_file_reload(app.active_tab_id, window, cx);
+            }
+        }
         app
     }
 
@@ -2392,10 +2429,10 @@ impl BrowserApp {
 
     fn update_search_placeholders(&mut self, engine: SearchEngine, window: &mut Window, cx: &mut Context<Self>) {
         self.url_input.update(cx, |s, cx| {
-            s.set_placeholder(format!("Search with {} or enter address", engine.label()), window, cx);
+            s.set_placeholder(format!("Search with {} or enter an address or file path", engine.label()), window, cx);
         });
         self.start_search_input.update(cx, |s, cx| {
-            s.set_placeholder(format!("Search with {} or enter a URL...", engine.label()), window, cx);
+            s.set_placeholder(format!("Search with {} or enter an address or file path", engine.label()), window, cx);
         });
     }
 
@@ -2510,6 +2547,7 @@ impl BrowserApp {
                 cx.notify();
             }
             PaletteAction::ToggleBookmark => self.favorite_tab(self.active_tab_id, window, cx),
+            PaletteAction::OpenFile => self.choose_files(window, cx),
             PaletteAction::OpenFavorites => self.open_favorites_page(window, cx),
             PaletteAction::Canvas(place) => self.open_canvas(place,window,cx),
             PaletteAction::NewTab => {
@@ -2608,6 +2646,8 @@ impl BrowserApp {
         match shortcut {
             BrowserShortcut::Agents => unreachable!(),
             BrowserShortcut::AddFavorite => self.favorite_tab(active_id, window, cx),
+            BrowserShortcut::OpenFile => self.choose_files(window, cx),
+            BrowserShortcut::FullScreen => window.toggle_fullscreen(),
             BrowserShortcut::ManageFavorites => self.open_favorites_page(window, cx),
             BrowserShortcut::FocusFavorites => self.focus_favorites(window, cx),
             BrowserShortcut::CommandPalette => {
@@ -3043,7 +3083,7 @@ impl BrowserApp {
                 })
         };
         let exposed =
-            |t: &&TabState| !t.is_inprivate && task.is_none_or(|a| !t.loading && a.allows(t));
+            |t: &&TabState| t.agent_visible() && task.is_none_or(|a| !t.loading && a.allows(t));
         let active = self.tabs.iter().filter(exposed).find(|t| t.id == id);
         let active_origin = active
             .map(|t| {
@@ -3140,7 +3180,7 @@ impl BrowserApp {
         };
         self.omnibox.typed = value.clone();
         self.omnibox.selected = None;
-        if !self.settings.address_bar_suggestions || value.trim().is_empty() {
+        if !self.settings.address_bar_suggestions || value.trim().is_empty() || local_file::looks_local(&value) {
             self.close_omnibox_dropdown(cx);
             return;
         }
@@ -3269,7 +3309,14 @@ impl BrowserApp {
         cx.notify();
     }
 
-    fn resolve_url(&self, raw: &str) -> String {
+    fn resolve_url(&self, raw: &str) -> Result<String, &'static str> {
+        if local_file::looks_local(raw) {
+            return local_file::resolve(raw);
+        }
+        Ok(self.resolve_web_address(raw))
+    }
+
+    fn resolve_web_address(&self, raw: &str) -> String {
         if let Some(tail) = raw.trim().strip_prefix("ternlet://canvas") {
             let hash = tail.strip_prefix('/').unwrap_or(tail);
             if hash.is_empty() || hash.starts_with('#') {
@@ -3291,7 +3338,10 @@ impl BrowserApp {
 
     fn navigate_tab_to(&mut self, tab_id: TabId, raw_url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.active_tab_id == tab_id;
-        let mut url = self.resolve_url(raw_url);
+        let mut url = match self.resolve_url(raw_url) {
+            Ok(url) => url,
+            Err(reason) => return self.set_status_toast(reason, true, cx),
+        };
         if webview_host::canvas::is_canvas(&url) && tab_is_inprivate(&self.tabs,tab_id) != Some(false) {
             url = NEW_TAB_URL.into();
         }
@@ -3310,7 +3360,7 @@ impl BrowserApp {
         if let Some(tab) = self.tab_mut(tab_id) {
             tab.evidence.start(0);
             is_inprivate = tab.is_inprivate;
-            tab.url = url.clone();
+            tab.set_destination(&url);
             tab.origin = origin_from_url(&url);
             tab.loading = !is_nt;
             tab.creation_error = None;
@@ -3399,11 +3449,14 @@ impl BrowserApp {
     }
 
     fn open_tab(&mut self, url: String, private: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut resolved = match self.resolve_url(&url) {
+            Ok(url) => url,
+            Err(reason) => return self.set_status_toast(reason, true, cx),
+        };
         self.leave_tab_context(private, window, cx);
         self.save_runner_draft(window, cx);
         let tab_id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
-        let mut resolved = self.resolve_url(&url);
         if private && webview_host::canvas::is_canvas(&resolved) { resolved = NEW_TAB_URL.into(); }
         if url == "ternlet://search" {
             resolved = NEW_TAB_URL.to_string();
@@ -4071,9 +4124,9 @@ impl BrowserApp {
                     return;
                 }
                 let target = self.tabs.iter().find(|t| t.id == tab_id);
-                if target.is_none_or(|t| t.is_inprivate) {
+                if target.is_none_or(|t| !t.agent_visible()) {
                     let _ = response_tx.send(Err(
-                        "MCP tools cannot navigate or control InPrivate tabs.".to_string(),
+                        "MCP tools cannot navigate or control local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4091,7 +4144,11 @@ impl BrowserApp {
                     ));
                     return;
                 }
-                let normalized = self.resolve_url(&url);
+                if local_file::looks_local(&url) {
+                    let _ = response_tx.send(Err("Only the user can open local files.".into()));
+                    return;
+                }
+                let normalized = self.resolve_web_address(&url);
                 if let Some(owner) = owner
                     && let Some(task) = self.agents[owner]
                         .task
@@ -4111,9 +4168,9 @@ impl BrowserApp {
                     return;
                 }
                 if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
-                    if tab.is_inprivate {
+                    if !tab.agent_visible() {
                         let _ = response_tx.send(Err(
-                            "MCP tools cannot switch to InPrivate tabs.".to_string(),
+                            "MCP tools cannot switch to local file or InPrivate tabs.".to_string(),
                         ));
                     } else {
                         self.switch_tab(tab_id, window, cx);
@@ -4166,7 +4223,7 @@ impl BrowserApp {
                 let active_id = self.active_tab_id;
                 let should_reload = self
                     .active_tab()
-                    .is_some_and(|t| !t.is_new_tab() && !t.is_inprivate && t.webview_created);
+                    .is_some_and(|t| !t.is_new_tab() && t.agent_visible() && t.webview_created);
                 if should_reload {
                     if let Some(host) = &self.webview_host {
                         host.reload(active_id);
@@ -4199,9 +4256,9 @@ impl BrowserApp {
                     let _ = response_tx.send(Err(format!("Tab {tab_id} does not exist")));
                     return;
                 };
-                if target_tab.is_inprivate {
+                if !target_tab.agent_visible() {
                     let _ = response_tx.send(Err(
-                        "MCP tools cannot access InPrivate tabs.".to_string(),
+                        "MCP tools cannot access local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4284,9 +4341,9 @@ impl BrowserApp {
                     let _ = response_tx.send(Err(format!("Tab {tab_id} does not exist")));
                     return;
                 };
-                if target_tab.is_inprivate {
+                if !target_tab.agent_visible() {
                     let _ = response_tx.send(Err(
-                        "MCP tools cannot access InPrivate tabs.".to_string(),
+                        "MCP tools cannot access local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4397,9 +4454,9 @@ impl BrowserApp {
                     let _ = response_tx.send(Err(format!("Tab {tab_id} does not exist")));
                     return;
                 };
-                if target_tab.is_inprivate {
+                if !target_tab.agent_visible() {
                     let _ = response_tx.send(Err(
-                        "Custom tools cannot be saved or used in InPrivate tabs.".to_string(),
+                        "Custom tools cannot be saved or used in local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4472,9 +4529,9 @@ impl BrowserApp {
                     let _ = response_tx.send(Err(format!("Tab {tab_id} does not exist")));
                     return;
                 };
-                if target_tab.is_inprivate {
+                if !target_tab.agent_visible() {
                     let _ = response_tx.send(Err(
-                        "Custom tools cannot be modified from InPrivate tabs.".to_string(),
+                        "Custom tools cannot be modified from local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4523,7 +4580,7 @@ impl BrowserApp {
                 combined.push_str(&self.custom_skill_text);
                 combined.push_str(CUSTOM_TOOL_RUNTIME_LIMITS);
                 if let Some(tid) = tab_id {
-                    if let Some(tab) = self.tabs.iter().find(|t| t.id == tid && !t.is_inprivate) {
+                    if let Some(tab) = self.tabs.iter().find(|t| t.id == tid && t.agent_visible()) {
                         let site_scope = self.tab_site_scope(tab);
                         if !site_scope.is_empty() {
                             let site_path = storage::site_skill_path_for_origin(
@@ -4551,9 +4608,9 @@ impl BrowserApp {
                     let _ = response_tx.send(Err(format!("Tab {tab_id} does not exist")));
                     return;
                 };
-                if tab.is_inprivate {
+                if !tab.agent_visible() {
                     let _ = response_tx.send(Err(
-                        "Per-site skills are disabled in InPrivate tabs.".to_string(),
+                        "Per-site skills are disabled in local file or InPrivate tabs.".to_string(),
                     ));
                     return;
                 }
@@ -4602,9 +4659,9 @@ impl BrowserApp {
                             let _ = response_tx.send(Err(format!("Tab {tid} does not exist")));
                             return;
                         };
-                        if target_tab.is_inprivate {
+                        if !target_tab.agent_visible() {
                             let _ = response_tx.send(Err(
-                                "Per-site skills cannot be saved from InPrivate tabs.".to_string(),
+                                "Per-site skills cannot be saved from local file or InPrivate tabs.".to_string(),
                             ));
                             return;
                         }
@@ -4660,7 +4717,7 @@ impl BrowserApp {
     }
 
     /// Reconcile a tab's effective `tools` list from its live `native_tools` and any cached
-    /// `SiteCustomToolPack` for its origin (InPrivate tabs always stay native-only).
+    /// `SiteCustomToolPack` for its origin (local file or InPrivate tabs always stay native-only).
     fn restore_tool_arguments(
         &mut self,
         tab_id: TabId,
@@ -4701,7 +4758,7 @@ impl BrowserApp {
                 tab.origin = origin.clone();
             }
 
-            let custom_pack = if tab.is_inprivate || tab.url.is_empty() {
+            let custom_pack = if !tab.agent_visible() || tab.url.is_empty() {
                 None
             } else {
                 self.custom_tools.match_url(&tab.url)
@@ -4887,9 +4944,9 @@ impl BrowserApp {
             );
             return;
         }
-        if tab.is_inprivate {
+        if !tab.agent_visible() {
             self.set_status_toast(
-                "Custom tools cannot be generated or cached for InPrivate tabs",
+                "Custom tools cannot be generated or cached for local file or InPrivate tabs",
                 true,
                 cx,
             );
@@ -5004,10 +5061,10 @@ impl BrowserApp {
             }
             return;
         };
-        if tab.is_inprivate || self.is_favorites_tab(tab) || webview_host::canvas::is_canvas(&tab.url) {
+        if !tab.agent_visible() || self.is_favorites_tab(tab) || webview_host::canvas::is_canvas(&tab.url) {
             if let Some(tx) = response_tx {
-                let _ = tx.send(Err(if tab.is_inprivate {
-                    "Custom tools cannot execute in InPrivate tabs.".to_string()
+                let _ = tx.send(Err(if !tab.agent_visible() {
+                    "Custom tools cannot execute in local file or InPrivate tabs.".to_string()
                 } else {
                     "Custom tools cannot run on built-in Favorites or Canvas.".to_string()
                 }));
@@ -5743,7 +5800,7 @@ impl BrowserApp {
                 .iter()
                 .find(|t| t.id == req.tab_id)
                 .is_some_and(|tab| {
-                    if tab.is_inprivate || tab.loading {
+                    if !tab.agent_visible() || tab.loading {
                         return false;
                     }
                     if let PendingApprovalAction::WebMcp { registration, .. } = &req.action {
@@ -5987,7 +6044,7 @@ impl BrowserApp {
         policy: TabExposurePolicy,
     ) -> String {
         let mut prefix = String::new();
-        if let Some(tab) = active.filter(|t| !t.is_inprivate) {
+        if let Some(tab) = active.filter(|t| t.agent_visible()) {
             let names: Vec<_> = tab
                 .tools
                 .iter()
@@ -6104,7 +6161,7 @@ impl BrowserApp {
                 if let Some(tab) = self.tab_mut(tab_id) {
                     tab.loading = true;
                     tab.evidence.start(document);
-                    tab.url = url.clone();
+                    tab.set_destination(&url);
                     tab.origin = origin_from_url(&url);
                     tab.favicon = None;
                     tab.reset_tools();
@@ -6145,6 +6202,11 @@ impl BrowserApp {
                     .filter(|a| a.paused.is_none())
                 {
                     task.requested = None;
+                }
+                if !success && tab_id == self.active_tab_id
+                    && self.active_tab().is_some_and(|t| local_file::is_file(&t.url))
+                {
+                    self.set_status_toast("Cannot open this file. Check its location and permissions, then reload.", true, cx);
                 }
                 if let Some((url, title, inprivate)) = completed_url_title {
                     if !inprivate && url != webview_host::canvas::RECEIVE {
@@ -6201,7 +6263,7 @@ impl BrowserApp {
                 };
                 if let Some(tab) = self.tab_mut(tab_id) {
                     if changed { tab.binding_epoch = Uuid::new_v4(); }
-                    tab.url = url.clone();
+                    tab.set_destination(&url);
                     let new_origin = origin_from_url(&url);
                     if !tab.origin.is_empty() && tab.origin != new_origin && !tab.loading {
                         tab.evidence.start(0);
@@ -6263,8 +6325,8 @@ impl BrowserApp {
             HostEvent::TitleChanged { tab_id, title } => {
                 let mut updated: Option<(String, String, bool)> = None;
                 if let Some(tab) = self.tab_mut(tab_id) {
-                    tab.title = if title.trim().is_empty() {
-                        tab.url.clone()
+                    tab.title = if title.trim().is_empty() || title == tab.url {
+                        files::filename(&tab.url).unwrap_or_else(|| tab.url.clone())
                     } else {
                         title
                     };
@@ -6516,7 +6578,9 @@ impl BrowserApp {
                 self.push_trace(tab_id, TraceKind::Error, message, None);
             }
             HostEvent::BridgeMessage { tab_id, message } => {
-                self.handle_bridge_message(tab_id, message, window, cx);
+                if self.tabs.iter().any(|t| t.id == tab_id && !local_file::is_file(&t.url)) {
+                    self.handle_bridge_message(tab_id, message, window, cx);
+                }
             }
             HostEvent::InternalRequest {
                 tab_id,
@@ -6734,6 +6798,9 @@ impl BrowserApp {
             "open" => {
                 let id = args.get("id").and_then(|v| v.as_str()).unwrap_or_default();
                 match self.settings.bookmarks.iter().find(|b| b.id == id) {
+                    Some(bm) if local_file::looks_local(&bm.url) => {
+                        self.reply_internal(tab_id, request_id, Err("Open local files from the native favorites bar or Ctrl+O.".into()));
+                    }
                     Some(bm) => {
                         let (url, title) = (bm.url.clone(), bm.title.clone());
                         self.reply_internal(
@@ -7125,6 +7192,12 @@ impl BrowserApp {
         let current = self.profile_name.clone();
         let profs = storage::list_profiles();
         let mut items = vec![
+            NativeMenuItem::Action {
+                id: 4,
+                label: "Open file…\tCtrl+O".into(),
+                checked: false,
+                enabled: true,
+            },
             NativeMenuItem::Header("Browsing Mode".to_string()),
             NativeMenuItem::Action {
                 id: 1,
@@ -7165,6 +7238,7 @@ impl BrowserApp {
                 1 => this.open_inprivate_tab("https://duckduckgo.com".to_string(), window, cx),
                 2 => this.switch_profile_preference("Work".to_string(), cx),
                 3 => this.open_settings_section(SettingsSection::EdgeImport, cx),
+                4 => this.choose_files(window, cx),
                 id if id >= 100 => {
                     if let Some(p_name) = profs.get((id - 100) as usize) {
                         this.switch_profile_preference(p_name.clone(), cx);
@@ -8396,7 +8470,7 @@ impl BrowserApp {
 
     /// A banner about site access or saved tools, shown above the agent chat.
     fn site_access_banner(&self) -> Option<String> {
-        let tab = self.active_tab().filter(|t| !t.is_inprivate && !t.is_new_tab())?;
+        let tab = self.active_tab().filter(|t| t.can_attach())?;
         let custom = tab.tools.iter().any(|t| t.source.is_custom());
         let count = tab.native_tools.len();
         if tab.needs_site_access() {
@@ -14325,6 +14399,12 @@ impl BrowserApp {
                     PaletteAction::FocusUrl,
                 ),
                 (
+                    "Open file… (Ctrl+O)".to_string(),
+                    IconName::FileText,
+                    vec!["file", "open", "local", "html", "pdf"],
+                    PaletteAction::OpenFile,
+                ),
+                (
                     "New Tab (Ctrl+T)".to_string(),
                     IconName::Plus,
                     vec!["tab", "open"],
@@ -14573,6 +14653,7 @@ impl Render for BrowserApp {
             self.settings.dock.width,
             window.viewport_size().width.into(),
         );
+        let full_screen = window.is_fullscreen() && !is_new_tab && !self.address_focused(window, cx);
         let viewport_panel = div()
             .relative()
             .flex_1()
@@ -14706,6 +14787,12 @@ impl Render for BrowserApp {
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 this.handle_shortcut(BrowserShortcut::Forward, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleFullScreen, window, cx| {
+                this.handle_shortcut(BrowserShortcut::FullScreen, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
+                this.choose_files(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ReloadPage, window, cx| {
                 this.handle_shortcut(BrowserShortcut::Reload, window, cx);
             }))
@@ -14751,10 +14838,9 @@ impl Render for BrowserApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.render_title_bar(cx))
-            .child(self.render_nav_bar(window, cx))
+            .when(!full_screen, |d| d.child(self.render_title_bar(cx)).child(self.render_nav_bar(window, cx)))
             .when(
-                self.settings.show_bookmarks_bar,
+                !full_screen && self.settings.show_bookmarks_bar,
                 |d| d.child(self.render_bookmarks_bar(window, cx)),
             )
             .when(
@@ -14806,7 +14892,7 @@ impl Render for BrowserApp {
                         )
                     }),
             )
-            .child(self.render_status_bar(cx))
+            .when(!full_screen, |d| d.child(self.render_status_bar(cx)))
             .when(self.overview.is_open(), |d| {
                 d.child(self.render_agents_overview(cx))
             })

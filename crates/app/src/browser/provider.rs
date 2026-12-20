@@ -189,7 +189,7 @@ impl BrowserApp {
             return;
         }
         if targets.as_ref().is_some_and(|t| {
-            !t.belongs_to(owner, self.active_tab().is_some_and(|tab| tab.is_inprivate))
+            !t.belongs_to(owner, self.active_tab().is_some_and(|tab| !tab.agent_visible()))
         }) {
             self.set_status_toast("Check the working tab before retrying.", true, cx);
             return;
@@ -219,7 +219,7 @@ impl BrowserApp {
                 |tab| self.tab_site_scope(tab),
             )
         });
-        if self.active_tab().is_some_and(|t| t.is_inprivate) {
+        if self.active_tab().is_some_and(|t| !t.agent_visible()) {
             targets =
                 PromptTargets::capture(None, &[], &[], TabExposurePolicy::ActiveTabOnly, |_| {
                     String::new()

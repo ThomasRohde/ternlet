@@ -88,8 +88,13 @@ impl Layout {
     }
     pub fn target(&self, pos: Pos, data: &Transfer) -> Option<Zone> {
         let zone = self.zone(pos)?;
-        (self.permits(data) && (zone == Zone::Address || matches!(data, Transfer::Web(_))))
-            .then_some(zone)
+        let allowed = match data {
+            Transfer::Web(_) => self.permits(data),
+            Transfer::Text(_) => zone == Zone::Address,
+            Transfer::Local(_) => zone != Zone::Bar,
+            Transfer::Files(_) => zone == Zone::Strip,
+        };
+        allowed.then_some(zone)
     }
 }
 
@@ -576,7 +581,10 @@ impl BrowserApp {
                 if let Some(host) = &self.webview_host {
                     host.focus_host_window();
                 }
-                let text = data.value().to_owned();
+                let text = match data {
+                    Transfer::Local(url) => local_file::display(&url),
+                    _ => data.value().to_owned(),
+                };
                 self.omnibox = OmniboxDropdown {
                     editing: true,
                     typed: text.clone(),
@@ -589,7 +597,17 @@ impl BrowserApp {
                 });
                 cx.notify();
             }
-            (Zone::Strip, Transfer::Web(url)) => {
+            (Zone::Strip, Transfer::Files(urls)) => {
+                let private = self.active_tab().is_some_and(|t| t.is_inprivate);
+                let mut first = None;
+                for (offset, url) in urls.into_iter().enumerate() {
+                    let id = self.open_background(&url, private, cx);
+                    first.get_or_insert(id);
+                    self.move_tab(id, marker.slot + offset, cx);
+                }
+                if let Some(id) = first { self.switch_tab(id, window, cx); }
+            }
+            (Zone::Strip, Transfer::Web(url) | Transfer::Local(url)) => {
                 let private = self.active_tab().is_some_and(|t| t.is_inprivate);
                 self.open_tab(url, private, window, cx);
                 self.move_tab(self.active_tab_id, marker.slot, cx);

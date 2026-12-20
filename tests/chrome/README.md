@@ -11,6 +11,12 @@ cargo build --release --locked --bin ternlet
 
 The launcher starts a loopback practice page and Ternlet. It points each child browser at `reports\chrome\preview` for its application data. Leave the PowerShell process running until you close the browser. Rerunning the command reuses the saved port and profile, so you can test persistence. Use `-Fresh` for a separate, uniquely named run. Use `-Check` to load the page in a throwaway run and exit. Neither option erases anything. The preview has sample bookmarks, including links to external sites. Use only test data.
 
+## Local file regression check
+
+Build the release executable and run `.\scripts\try-local-files.ps1`. For a debug build use `.\scripts\try-local-files.ps1 -Executable target\debug\ternlet.exe`. The script starts a disposable Ternlet profile under `reports/files`, opens a relative path with spaces, Unicode and literal # and % characters, and checks the page title set by a sibling script after applying a sibling stylesheet. It checks automatic reload on save and recreation, the absence of the injected bridge, and denial of listing and inspection through the preview process’s MCP endpoint.
+
+For interactive checks, use **Ctrl+O** with both the address bar and a web page focused. Cancel once and verify that the active tab is unchanged. Choose two local pages, then drop the same pair on the tab strip. Each operation should open two tabs. Drop one on the address field and verify that it waits for Enter. Toggle **Reload when file changes**, save twice, turn it off, save again and check that the last save requires a manual refresh. Check **F11** twice to enter and leave full screen.
+
 ## Repeatable regression checks
 
 The Windows checks also require Python 3.11+ with `pywin32` installed. Use a standard English Windows layout. The test scales fixed coordinates to the current monitor and uses a 1280 × 720 logical client area. Keep the desktop unlocked. No test requires a paid provider, credentials or DevTools.
