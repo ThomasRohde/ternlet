@@ -61,6 +61,7 @@ impl ToolOutput {
         // An explicit MCP envelope can have a summary unlike its structured data.
         let mut raw = result.raw_result;
         let mut structured = None;
+        let mut envelope = false;
         let mut failed = !result.ok;
         if let Some(Value::Object(obj)) = &mut raw {
             if obj.get("content").is_some_and(Value::is_array)
@@ -71,6 +72,7 @@ impl ToolOutput {
                     )
                 })
             {
+                envelope = true;
                 failed |= obj.get("isError").and_then(Value::as_bool) == Some(true);
                 structured = obj.remove("structuredContent");
             } else if obj.len() == 1 && obj.get("structuredContent").is_some_and(Value::is_object) {
@@ -80,29 +82,63 @@ impl ToolOutput {
             }
         }
 
-        // The WebMCP bridge preserves image blocks as JSON. Promote only
-        // Canvas's explicit PNG envelope, never ordinary JSON tool data.
+        // The WebMCP bridge preserves image blocks as JSON. Match them
+        // against the original MCP envelope so that ordinary JSON business
+        // data, even an object with a "type" field, remains ordinary data.
         let mut content = result.content;
-        let mut png = None;
-        if !failed
-            && result.tool_name == "canvas_capture"
-            && !has_schema
-            && let [
-                ToolContentBlock::Text { .. },
-                ToolContentBlock::Json { data },
-            ] = content.as_slice()
-            && data["type"] == "image"
-            && data["mimeType"] == "image/png"
-            && let Some(encoded) = data["data"].as_str()
-        {
-            if encoded.len() > 4_000_000
-                || !super::base64_decode_simple(encoded)
-                    .is_ok_and(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        let mut image = None;
+        let canvas = result.tool_name == "canvas_capture" && !has_schema;
+        for (index, block) in content.iter_mut().enumerate() {
+            let ToolContentBlock::Json { data } = block else {
+                continue;
+            };
+            if data["type"] != "image"
+                || !(canvas
+                    || (envelope && raw.as_ref().is_some_and(|r| r["content"][index] == *data)))
             {
-                return Err("Invalid Canvas PNG.".into());
+                continue;
             }
-            png = Some(encoded.to_owned());
-            content.pop();
+            if failed {
+                *block = ToolContentBlock::Text {
+                    text: "Image omitted from failed tool result.".into(),
+                };
+                continue;
+            }
+            if image.is_some() {
+                return Err("Request one image per tool call.".into());
+            }
+            let mime = data["mimeType"].as_str().unwrap_or_default();
+            let encoded = data["data"].as_str().unwrap_or_default();
+            let limit = if canvas { 4_000_000 } else { 11_184_812 };
+            if encoded.len() > limit
+                || !STANDARD.decode(encoded).is_ok_and(|bytes| {
+                    bytes.len() <= 8 * 1024 * 1024
+                        && match mime {
+                            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                            "image/jpeg" if !canvas => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+                            "image/webp" if !canvas => {
+                                bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+                            }
+                            _ => false,
+                        }
+                })
+            {
+                return Err(
+                    "Invalid or oversized tool image. Request a smaller PNG, JPEG or WebP.".into(),
+                );
+            }
+            image = Some((mime.to_owned(), encoded.to_owned()));
+            *block = ToolContentBlock::Text {
+                text: String::new(),
+            };
+        }
+        if image.is_some() {
+            content.retain(|b| !matches!(b, ToolContentBlock::Text { text } if text.is_empty()));
+            if content.is_empty() {
+                content.push(ToolContentBlock::Text {
+                    text: "Image from tool".into(),
+                });
+            }
         }
         let single_block = content.len() == 1;
         let text = if content.is_empty() {
@@ -137,7 +173,7 @@ impl ToolOutput {
         Ok(Self {
             text,
             structured,
-            image: png.map(|data| ("image/png".to_owned(), data)),
+            image,
         })
     }
 }
@@ -197,6 +233,24 @@ mod tests {
         assert_eq!(wire["content"][0]["text"], "viewport");
         assert_eq!(wire["content"][1]["type"], "image");
         assert_eq!(wire["content"][1]["data"], png);
+    }
+
+    #[test]
+    fn image_requires_an_explicit_envelope_and_never_appears_in_prompt_text() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        let block = json!({"type":"image","mimeType":"image/png","data":png});
+        let mut result = page(Some(json!({"content":[block]})), "");
+        result.content = vec![ToolContentBlock::Json {
+            data: block.clone(),
+        }];
+        let (text, image) = ToolOutput::page(result.clone(), false)
+            .unwrap()
+            .into_rich()
+            .unwrap();
+        assert!(!text.contains(png));
+        assert_eq!(image.unwrap().1, STANDARD.decode(png).unwrap());
+        result.raw_result = Some(block);
+        assert!(ToolOutput::page(result, false).unwrap().image.is_none());
     }
 
     #[test]

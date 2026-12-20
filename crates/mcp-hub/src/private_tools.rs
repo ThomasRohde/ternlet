@@ -21,8 +21,20 @@ impl Default for AgentTools {
     }
 }
 
-pub(super) fn reserved(name: &str) -> bool {
+pub(super) fn reserved(mut name: &str) -> bool {
+    // An active tool may itself be named like another tab's alias. Check
+    // through every prefix in both list and call paths.
+    while let Some((_, inner)) = parse_namespaced_tool(name) {
+        name = inner;
+    }
     name.starts_with("ternlet_local_")
+}
+
+#[test]
+fn reserve_explicit_and_nested_tab_aliases() {
+    assert!(reserved("tab2__ternlet_local_files_read"));
+    assert!(reserved("tab3__tab2__ternlet_local_files_read"));
+    assert!(!reserved("tab2__get_local_time"));
 }
 
 impl AgentChannel {
@@ -75,7 +87,7 @@ impl SharedHubState {
             policy
                 .local
                 .iter()
-                .filter(|s| reserved(&s.name))
+                .filter(|s| s.name.starts_with("ternlet_local_"))
                 .map(|spec| {
                     let mut tool = Tool::default();
                     tool.name = Cow::Owned(spec.name.clone());
