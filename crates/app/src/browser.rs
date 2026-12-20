@@ -14,6 +14,7 @@ mod files;
 use webview_host::local_file;
 mod task;
 mod tool_card;
+mod tool_result;
 mod tool_versions;
 mod transcript;
 mod transcript_view;
@@ -5434,14 +5435,6 @@ impl BrowserApp {
             res.raw_result.clone()
         };
 
-        let formatted_output = if let Some(err) = &res.error {
-            err.clone()
-        } else if let Some(raw) = &res.raw_result {
-            serde_json::to_string_pretty(raw).unwrap_or_else(|_| raw.to_string())
-        } else {
-            serde_json::to_string_pretty(&res.content).unwrap_or_default()
-        };
-
         let owner = self.agents.call_owner(&res.call_id);
         if let Some(owner) = owner {
             let session = &mut self.agents[owner];
@@ -5464,7 +5457,7 @@ impl BrowserApp {
                     if pending.response_tx.is_some()
                         && bridge_call_id.as_ref() == Some(&res.call_id)
                     {
-                        *result = Some(formatted_output.clone());
+                        *result = Some(tool_result::output(&res));
                         *duration_ms = Some(res.duration_ms);
                         *ok = Some(res.ok);
                         if status == "Running" {
@@ -10822,14 +10815,7 @@ impl BrowserApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let is_json = res.error.is_none();
-        let payload = if let Some(err) = &res.error {
-            err.clone()
-        } else if let Some(raw) = &res.raw_result {
-            serde_json::to_string_pretty(raw).unwrap_or_else(|_| raw.to_string())
-        } else {
-            serde_json::to_string_pretty(&res.content).unwrap_or_default()
-        };
+
         let status = if res.ok { "Result" } else { "Error" };
 
         div()
@@ -10873,21 +10859,19 @@ impl BrowserApp {
                             .child(format!("{} ms", res.duration_ms)),
                     ),
             )
-            .child(if is_json {
-                TextView::markdown(
-                    SharedString::from(format!("res-md-{}", res.call_id)),
-                    format!("```json\n{payload}\n```"),
-                )
-                .on_link_click(ui_link_handler(cx.entity().downgrade()))
-                .selectable(true)
-                .text_xs()
-                .into_any_element()
-            } else {
+            .child(if let Some(error) = &res.error {
                 div()
                     .text_xs()
                     .text_color(theme.danger)
-                    .child(payload)
+                    .child(error.clone())
                     .into_any_element()
+            } else {
+                tool_result::Json {
+                    owner: self.active_tab_id,
+                    call: res.call_id.clone(),
+                    browser: cx.entity().downgrade(),
+                }
+                .into_any_element()
             })
     }
 
