@@ -118,7 +118,7 @@ def instrument(src):
     )
 
 
-def prepare(label, ref, allocations=False):
+def prepare(label, ref, allocations=False, text_probe=None):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", label):
         raise ValueError("Use a short alphanumeric build name")
     dest = OUT / label
@@ -164,8 +164,13 @@ def prepare(label, ref, allocations=False):
         "utf-8",
     )
     instrument(dest / "crates/app/src")
+    if text_probe:
+        import text_probe as parser_probe
+
+        parser_probe.install(dest, text_probe)
     (dest / "source.json").write_text(
-        json.dumps({"revision": version, "allocations": allocations}), "utf-8"
+        json.dumps({"revision": version, "allocations": allocations, "text_probe": bool(text_probe)}),
+        "utf-8",
     )
     return dest
 
@@ -189,9 +194,10 @@ if __name__ == "__main__":
     cli.add_argument("ref", help="Git revision or working for a source snapshot including local edits")
     cli.add_argument("--prepare-only", action="store_true")
     cli.add_argument("--allocations", action="store_true", help="Separate Rust heap request pass")
+    cli.add_argument("--text-probe", type=Path, help="Local gpui-base .crate for a separate parser pass")
     cli.add_argument("--jobs", type=int, default=3)
     args = cli.parse_args()
-    folder = prepare(args.label, args.ref, args.allocations)
+    folder = prepare(args.label, args.ref, args.allocations, args.text_probe)
     print(folder, flush=True)
     if not args.prepare_only:
         build(folder, args.jobs)

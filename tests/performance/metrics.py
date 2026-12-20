@@ -207,6 +207,14 @@ def interval(events, start, end, pairs=()):
             "render_agent_panel",
             "render_tools_inspector",
             "handle_agent_event",
+            "md_append",
+            "md_replace",
+            "rich_layout",
+            "rich_prepaint",
+            "rich_paint",
+            "multiline_layout",
+            "multiline_prepaint",
+            "multiline_paint",
         ):
             stats[key] = [round(x, 4) for x in durations[key]]
     return dict(
