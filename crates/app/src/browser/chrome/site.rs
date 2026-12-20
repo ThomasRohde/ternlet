@@ -227,7 +227,7 @@ impl Location {
             Kind::File => show(
                 FileText,
                 "File on this device",
-                "This address opens a file. Website connection details do not apply.",
+                "Only you can see this file until you attach or share it.",
                 false,
             ),
             Kind::Local if self.prefix == "http://" => show(
@@ -456,9 +456,6 @@ impl BrowserApp {
         }
     }
     fn agent_permission(&self, tab: &TabState) -> &'static str {
-        if local_file::is_file(&tab.url) {
-            return "Agent access is off for local files";
-        }
         if tab.is_inprivate {
             return "Unavailable in InPrivate";
         }
@@ -535,7 +532,7 @@ impl BrowserApp {
         };
         let origin = loc.origin.clone();
         let show_permissions = !matches!(panel.permissions, Permissions::NotApplicable);
-        let show_tools = loc.kind != Kind::Blank
+        let show_tools = !matches!(loc.kind, Kind::Blank | Kind::File)
             && !matches!(
                 tab.evidence.connection,
                 Connection::Failed | Connection::CertificateError
@@ -615,10 +612,12 @@ impl BrowserApp {
                             .text_color(page.color(cx))
                             .child(page.title),
                     )
-                    .child(div().mt(px(3.)).text_color(muted).child(page.detail))
+                    .when(loc.kind != Kind::File, |d| {
+                        d.child(div().mt(px(3.)).text_color(muted).child(page.detail))
+                    })
                     .when(loc.kind == Kind::File, |d| {
                         let id = tab.id;
-                        d.child(
+                        d.child(self.local_site_controls(tab, cx)).child(
                             Button::new("site-file-watch")
                                 .mt(px(7.))
                                 .small()
@@ -772,6 +771,149 @@ impl BrowserApp {
             });
         body.focus_trap("site-info-body", &panel.focus)
             .into_any_element()
+    }
+
+    fn local_site_controls(&self, tab: &TabState, cx: &mut Context<Self>) -> AnyElement {
+        let Some(path) = local_file::path(&tab.url) else {
+            return div().child("Local file unavailable").into_any_element();
+        };
+        let muted = cx.theme().muted_foreground;
+        let full = path.display().to_string();
+        let reveal = full.clone();
+        let parent = path.parent().map(PathBuf::from);
+        let tab_id = tab.id;
+        let owners = self.shared_with(tab_id);
+        let mut controls = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .mt_1()
+            .text_xs()
+            .child(
+                div().font_medium().truncate().child(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            )
+            .child(
+                div().text_color(muted).child(
+                    parent
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        Button::new("local-copy-path")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Copy)
+                            .label("Copy path")
+                            .on_click(cx.listener(move |app, _, win, cx| {
+                                app.dismiss_panel(win, cx);
+                                cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+                                app.set_status_toast("File path copied", false, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("local-reveal")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::FolderOpen)
+                            .label("Show in Explorer")
+                            .on_click(cx.listener(move |app, _, win, cx| {
+                                app.dismiss_panel(win, cx);
+                                Self::reveal_download_in_folder(&reveal);
+                            })),
+                    ),
+            );
+        if tab.is_inprivate {
+            return controls
+                .child("Sharing unavailable in InPrivate")
+                .into_any_element();
+        }
+        let state = if owners.is_empty() {
+            "Agent access off · Local WebMCP off".to_owned()
+        } else {
+            owners
+                .iter()
+                .filter_map(|&owner| {
+                    let session = &self.agents[owner];
+                    Some(format!(
+                        "{} · {} on tab {}",
+                        session.local.live.as_ref()?.scope(),
+                        session.kind.short_label(),
+                        owner.0
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        controls = controls
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .pt_2()
+                    .child(div().font_medium().child(state)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        Button::new("local-attach")
+                            .xsmall()
+                            .label("Attach snapshot")
+                            .on_click(cx.listener(move |app, _, win, cx| {
+                                app.dismiss_panel(win, cx);
+                                app.local_action(local::LocalAction::Document, win, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("local-share")
+                            .xsmall()
+                            .label("Share with agent…")
+                            .on_click(cx.listener(move |app, _, win, cx| {
+                                app.dismiss_panel(win, cx);
+                                app.show_agent_panel();
+                                app.agents[tab_id].local.view = local::View::Tools;
+                                cx.notify();
+                            })),
+                    )
+                    .when_some(parent, |row, dir| {
+                        row.child(
+                            Button::new("local-folder")
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::FolderOpen)
+                                .label("Add workspace folder…")
+                                .on_click(cx.listener(move |app, _, win, cx| {
+                                    app.dismiss_panel(win, cx);
+                                    app.review_folder(dir.clone(), cx);
+                                })),
+                        )
+                    })
+                    .when(!owners.is_empty(), |row| {
+                        row.child(
+                            Button::new("local-revoke")
+                                .xsmall()
+                                .label("Stop sharing")
+                                .on_click(cx.listener(move |app, _, win, cx| {
+                                    app.retire_document(tab_id, win, cx);
+                                })),
+                        )
+                    }),
+            );
+        controls.into_any_element()
     }
 }
 

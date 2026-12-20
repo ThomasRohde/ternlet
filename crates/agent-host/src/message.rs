@@ -410,7 +410,9 @@ impl ToolMedia {
             self.warning = Some(reason);
             if let Some(mut value) = screenshot {
                 value["imageIncluded"] = json!(false);
-                value["warning"] = json!(format!("No image sent. {reason} Do not infer visual details."));
+                value["warning"] = json!(format!(
+                    "No image sent. {reason} Do not infer visual details."
+                ));
                 return Value::String(value.to_string());
             }
             return Value::String(format!(

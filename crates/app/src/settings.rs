@@ -227,6 +227,36 @@ impl ParallelAgents {
     }
 }
 
+/// Menu preferences only. No path, clipboard permission or local-page grant
+/// can be restored by selecting a provider or loading its defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolGroups {
+    pub browser: bool,
+    pub websites: bool,
+    pub files: bool,
+    pub documents: bool,
+    pub artifacts: bool,
+    pub clipboard: bool,
+    pub vision: Option<bool>,
+    pub model_tools: Option<bool>,
+}
+
+impl Default for ToolGroups {
+    fn default() -> Self {
+        Self {
+            browser: true,
+            websites: true,
+            files: true,
+            documents: true,
+            artifacts: true,
+            clipboard: false,
+            vision: None,
+            model_tools: None,
+        }
+    }
+}
+
 /// Persistent user settings & origin-scoped permission memory stored in `%LOCALAPPDATA%\Ternlet\Profiles\<profile>\settings.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -276,6 +306,10 @@ pub struct AppSettings {
     pub selected_agent: AgentKind,
     #[serde(default)]
     pub parallel_agents: ParallelAgents,
+    #[serde(default)]
+    pub default_tools: ToolGroups,
+    #[serde(default)]
+    pub agent_tools: HashMap<AgentKind, ToolGroups>,
     /// Menus and last confirmed choices for this profile, never permissions or modes.
     #[serde(default, deserialize_with = "load_pickers", skip_serializing_if = "HashMap::is_empty")]
     agent_pickers: HashMap<AgentKind, AgentPreferences>,
@@ -456,6 +490,8 @@ impl Default for AppSettings {
             denied_origins: BTreeSet::new(),
             selected_agent: default_agent_kind(),
             parallel_agents: ParallelAgents::default(),
+            default_tools: ToolGroups::default(),
+            agent_tools: HashMap::new(),
             agent_pickers: HashMap::new(),
             custom_agent: CustomAgentProfile::default(),
             direct_generation: uuid::Uuid::new_v4(),

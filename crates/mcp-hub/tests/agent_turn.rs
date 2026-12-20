@@ -26,9 +26,12 @@ async fn local_tools_bind_to_one_live_channel_and_transfer_images() {
     bound.publish(snap.clone());
     other.publish(snap);
     bound.configure_tools(mcp_hub::AgentTools {
-        browser: false, websites: false,
+        browser: false,
+        websites: false,
         local: vec![mcp_hub::EffectiveToolSpec {
-            name: name.into(), description:"Read".into(), parameters:json!({"type":"object"}),
+            name: name.into(),
+            description: "Read".into(),
+            parameters: json!({"type":"object"}),
         }],
     });
     for denied in [public, other.hub()] {
@@ -37,13 +40,34 @@ async fn local_tools_bind_to_one_live_channel_and_transfer_images() {
     }
     let client = bound.hub();
     assert_eq!(client.list_effective_tools().len(), 1);
-    assert!(client.execute_tool_direct("browser_list_tabs", json!({})).await.is_err());
-    assert!(client.execute_tool_direct("tab1__lookup", json!({})).await.is_err());
+    assert!(
+        client
+            .execute_tool_direct("browser_list_tabs", json!({}))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .execute_tool_direct("tab1__lookup", json!({}))
+            .await
+            .is_err()
+    );
     let job = tokio::spawn(async move { client.execute_tool_rich(name, json!({})).await });
-    let McpCommand::Agent { stamp, command } = timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap() else { panic!() };
+    let McpCommand::Agent { stamp, command } = timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!()
+    };
     assert!(bound.accepts(stamp, TabId(0)) && !other.owns(stamp));
-    let McpCommand::LocalTool { response_tx, .. } = *command else { panic!() };
-    let reply = ("Example".to_string(), Some(("image/jpeg".to_string(), vec![255,216,255])));
+    let McpCommand::LocalTool { response_tx, .. } = *command else {
+        panic!()
+    };
+    let reply = (
+        "Example".to_string(),
+        Some(("image/jpeg".to_string(), vec![255, 216, 255])),
+    );
     response_tx.send(Ok(reply.clone())).unwrap();
     assert_eq!(job.await.unwrap().unwrap(), reply);
     let expired = bound.hub();

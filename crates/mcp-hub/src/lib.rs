@@ -371,21 +371,22 @@ impl McpHubHandle {
             .read()
             .expect("snapshot lock poisoned")
             .clone();
-        self.shared.exposed_tools(&snap)
+        self.shared
+            .exposed_tools(&snap)
             .into_iter()
-            .map(|t| {
-                EffectiveToolSpec {
-                    name: t.name.into_owned(),
-                    description: t.description.map(|d| d.into_owned()).unwrap_or_default(),
-                    parameters: Value::Object((*t.input_schema).clone()),
-                }
+            .map(|t| EffectiveToolSpec {
+                name: t.name.into_owned(),
+                description: t.description.map(|d| d.into_owned()).unwrap_or_default(),
+                parameters: Value::Object((*t.input_schema).clone()),
             })
             .collect()
     }
 
     /// Execute any exposed tool directly through the same router & HITL gate as MCP clients.
     pub async fn execute_tool_direct(&self, name: &str, args: Value) -> Result<String, String> {
-        self.execute_tool_rich(name, args).await.map(|(text, _)| text)
+        self.execute_tool_rich(name, args)
+            .await
+            .map(|(text, _)| text)
     }
 
     pub async fn execute_tool_rich(&self, name: &str, args: Value) -> Result<RichReply, String> {
@@ -1154,8 +1155,10 @@ async fn route_tool(
     if private_tools::reserved(name) {
         return private_tools::execute(shared, name, args).await;
     }
-    if shared.agent.is_some() && !shared.browser_enabled()
-        && builtin_browser_tools().iter().any(|t| t.name == name) {
+    if shared.agent.is_some()
+        && !shared.browser_enabled()
+        && builtin_browser_tools().iter().any(|t| t.name == name)
+    {
         return Err("Browser tools are off for this chat.".into());
     }
     let builtin = match name {

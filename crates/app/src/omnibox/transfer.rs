@@ -11,6 +11,8 @@ pub enum Transfer {
     Web(String),
     Text(String),
     Local(String),
+    /// Validated CF_HDROP locations. Never text, search terms or URLs.
+    Paths(Vec<std::path::PathBuf>),
     Files(Vec<String>),
 }
 
@@ -18,7 +20,7 @@ impl Transfer {
     pub fn value(&self) -> &str {
         match self {
             Self::Web(v) | Self::Text(v) | Self::Local(v) => v,
-            Self::Files(_) => "", // multiple files are only valid on the tab strip
+            Self::Files(_) | Self::Paths(_) => "",
         }
     }
 
@@ -69,6 +71,25 @@ impl Transfer {
     /// contents or give a file name to a search provider.
     pub fn from_file(path: &Path) -> Option<Self> {
         webview_host::local_file::from_path(path).ok().map(Self::Local)
+    }
+
+    pub fn file_offer(paths: Vec<std::path::PathBuf>) -> Option<Self> {
+        ((1..=32).contains(&paths.len())
+            && paths
+                .iter()
+                .all(|p| webview_host::local_file::validate_location(p).is_ok()))
+        .then_some(Self::Paths(paths))
+    }
+
+    pub fn navigation(paths: &[std::path::PathBuf]) -> Option<Self> {
+        if let [path] = paths {
+            return Self::from_file(path);
+        }
+        let urls = paths
+            .iter()
+            .map(|p| webview_host::local_file::from_path(p).ok())
+            .collect::<Option<Vec<_>>>()?;
+        (!urls.is_empty()).then_some(Self::Files(urls))
     }
 }
 

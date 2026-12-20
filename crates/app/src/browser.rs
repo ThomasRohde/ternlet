@@ -1,5 +1,6 @@
 mod canvas;
 mod lifecycle;
+mod local;
 mod overview;
 mod parallel_settings;
 mod provider;
@@ -530,6 +531,7 @@ fn trim_downloads(items: &mut Vec<DownloadItem>) {
 /// Only one page or custom invocation can own a document's interactive
 /// confirmation at a time. CDP reads and distinct tabs remain independent.
 struct PendingToolCall {
+    sensitive: bool,
     call_id: String,
     tab_id: TabId,
     tool: ToolDescriptor,
@@ -846,6 +848,10 @@ enum PaletteAction {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 enum ChatEntry {
+    Artifact {
+        id: usize,
+        card: local::ArtifactCard,
+    },
     User {
         id: usize,
         text: String,
@@ -1303,6 +1309,7 @@ impl BrowserApp {
         let next_tab_id = initial_tabs.len() as u64 + 1;
 
         let active_tab_id = initial_tabs[active_tab_index].id;
+        let chat_writer = transcript::Writer::new(&persisted_store);
         let (agents, chat_history, next_session_id, next_chat_id) =
             persisted_store.restore(&initial_tabs, active_tab_id, &settings, window, cx);
         let active_initial_url = initial_tabs[active_tab_index].url.clone();
@@ -1501,7 +1508,7 @@ impl BrowserApp {
             chat_history,
             next_session_id,
             next_chat_id,
-            chat_writer: transcript::Writer::default(),
+            chat_writer,
             chat_revision: 0,
             chat_writable,
             shutdown: false,
@@ -1551,6 +1558,7 @@ impl BrowserApp {
         } else if !app.chat_history.is_empty() || app.agents.sessions.len() > 1 {
             app.schedule_chat_save(cx);
         }
+        app.reload_draft_files(cx);
         app.sync_mcp_hub();
         app.mcp_hub
             .set_approval_timeout(app.settings.approval_timeout());
@@ -3555,6 +3563,7 @@ impl BrowserApp {
     }
 
     fn dispose_tab(&mut self, tab_id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.retire_document(tab_id, window, cx);
         if !self.tabs.iter().any(|t| t.id == tab_id) {
             return;
         }
@@ -4081,12 +4090,26 @@ impl BrowserApp {
     // --- Internal Bridge Command Handling & HITL Approval ---
 
     fn handle_mcp_command(&mut self, cmd: McpCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch_command(cmd, false, window, cx);
+    }
+
+    fn dispatch_command(
+        &mut self,
+        cmd: McpCommand,
+        reviewed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (cmd, turn) = match cmd {
             McpCommand::Agent { stamp, command } => {
                 let Some(target) = command.embedded_target() else {
                     return;
                 };
-                if !self.accepts_command(stamp, target) {
+                if !self.command_scope(
+                    stamp,
+                    target,
+                    matches!(*command, McpCommand::LocalTool { .. }),
+                ) {
                     return;
                 }
                 let Some(id) = self.agents.owner(stamp) else {
@@ -4113,6 +4136,22 @@ impl BrowserApp {
         let owner = turn.and_then(|stamp| self.agents.owner(stamp));
         match cmd {
             McpCommand::Agent { .. } => unreachable!(),
+            McpCommand::LocalTool {
+                name,
+                args,
+                response_tx,
+            } => {
+                if let (Some(owner), Some(stamp)) = (owner, turn) {
+                    self.run_local(
+                        local::Caller { owner, stamp },
+                        name,
+                        args,
+                        response_tx,
+                        window,
+                        cx,
+                    );
+                }
+            }
             McpCommand::Describe { args, response_tx } => {
                 if !response_tx.is_closed() {
                     let result = self.describe_ternlet(args, owner).map(|v| v.to_string());
@@ -4121,6 +4160,20 @@ impl BrowserApp {
             }
             McpCommand::Navigate { tab_id, url, response_tx } => {
                 if response_tx.is_closed() {
+                    return;
+                }
+                if !reviewed
+                    && let (Some(id), Some(stamp)) = (owner, turn)
+                    && self.agents[id].local.sensitive
+                {
+                    self.review_navigation(
+                        local::Caller { owner: id, stamp },
+                        tab_id,
+                        url,
+                        response_tx,
+                        window,
+                        cx,
+                    );
                     return;
                 }
                 let target = self.tabs.iter().find(|t| t.id == tab_id);
@@ -4407,7 +4460,7 @@ impl BrowserApp {
                             || (!bare_origin.is_empty()
                                 && self.settings.approved_origins.contains(&bare_origin))));
 
-                if auto_allowed {
+                if auto_allowed && !owner.is_some_and(|id| self.agents[id].local.sensitive) {
                     self.dispatch_mcp_tool_call(
                         turn,
                         call_id,
@@ -4422,7 +4475,11 @@ impl BrowserApp {
                         tab_id,
                         TraceKind::UserInteraction,
                         format!("Approval required before executing '{tool_name}' on {origin}"),
-                        Some(arguments.clone()),
+                        if owner.is_some_and(|id| self.agents[id].local.sensitive) {
+                            None
+                        } else {
+                            Some(arguments.clone())
+                        },
                     );
                     self.pending_approvals.push(PendingApproval {
                         revision: self.tool_versions.revision(),
@@ -5121,9 +5178,11 @@ impl BrowserApp {
         .to_string();
 
         let req_id = Uuid::new_v4().to_string();
+        let sensitive = self.sensitive_call(&call_id);
         self.pending_custom_execs.insert(
             req_id.clone(),
             PendingToolCall {
+                sensitive,
                 call_id: call_id.clone(),
                 tab_id,
                 tool: spec.to_descriptor(&site_scope),
@@ -5139,7 +5198,7 @@ impl BrowserApp {
             tab_id,
             TraceKind::InvocationStart,
             format!("Custom invoke '{tool_name}'"),
-            Some(arguments),
+            (!sensitive).then_some(arguments),
         );
         host.call_devtools_protocol_method(tab_id, req_id.clone(), "Runtime.evaluate", &params);
         cx.spawn(async move |this, cx| {
@@ -5349,6 +5408,12 @@ impl BrowserApp {
         }
     }
 
+    fn sensitive_call(&self, call_id: &str) -> bool {
+        self.agents
+            .call_owner(call_id)
+            .is_some_and(|id| self.agents[id].local.sensitive)
+    }
+
     fn finish_tool_invocation(
         &mut self,
         pending: PendingToolCall,
@@ -5356,7 +5421,13 @@ impl BrowserApp {
         cx: &mut Context<Self>,
     ) {
         let tab_id = pending.tab_id;
-        let summary = if res.ok {
+        let summary = if pending.sensitive {
+            let outcome = if res.ok { "succeeded" } else { "failed" };
+            format!(
+                "'{}' {outcome} ({} ms) · private result",
+                res.tool_name, res.duration_ms
+            )
+        } else if res.ok {
             format!("'{}' succeeded ({} ms)", res.tool_name, res.duration_ms)
         } else {
             format!(
@@ -5366,7 +5437,11 @@ impl BrowserApp {
                 res.error.as_deref().unwrap_or("unknown error")
             )
         };
-        let detail = res.raw_result.clone();
+        let detail = if pending.sensitive {
+            None
+        } else {
+            res.raw_result.clone()
+        };
 
         let formatted_output = if let Some(err) = &res.error {
             err.clone()
@@ -5433,7 +5508,7 @@ impl BrowserApp {
                 tab.in_flight_call_id = next;
                 tab.pending_hitl = None;
             }
-            if tab.tools.contains(&pending.tool) {
+            if !pending.sensitive && tab.tools.contains(&pending.tool) {
                 tab.last_result = Some(res);
             }
         }
@@ -5531,7 +5606,7 @@ impl BrowserApp {
                 } = &mut session.entries[ix]
                 {
                     *bridge_call_id = Some(call_id.clone());
-                    *args = Some(arguments.clone());
+                    *args = (!session.local.sensitive).then(|| arguments.clone());
                 }
                 session.scroller.update(cx, |scroller, cx| {
                     if ix < scroller.item_count() {
@@ -5608,7 +5683,9 @@ impl BrowserApp {
         };
 
         let source = if response_tx.is_some() { "Agent" } else { "Manual" };
+        let sensitive = self.sensitive_call(&call_id);
         let pending = PendingToolCall {
+            sensitive,
             call_id: call_id.clone(),
             tab_id,
             tool,
@@ -5628,7 +5705,12 @@ impl BrowserApp {
             tab.in_flight_call_id = Some(call_id);
             tab.pending_hitl = None;
         }
-        self.push_trace(tab_id, TraceKind::InvocationStart, format!("{source} invoke '{tool_name}'"), Some(arguments));
+        self.push_trace(
+            tab_id,
+            TraceKind::InvocationStart,
+            format!("{source} invoke '{tool_name}'"),
+            (!sensitive).then_some(arguments),
+        );
     }
 
     fn cancel_pending_approvals_for_tab(&mut self, tab_id: TabId, reason: &str) {
@@ -6080,7 +6162,7 @@ impl BrowserApp {
             .filter_map(|tid| tabs.iter().find(|t| t.id == *tid && t.can_attach()))
             .map(|t| {
                 format!(
-                    "tab {} (\"{}\" - {})",
+                    "tab {0} (\"{1}\" - {2}), read with browser_read_page({{\"tabId\":{0}}})",
                     t.id.0,
                     if t.loading { "Loading" } else { &t.title },
                     t.url
@@ -6150,7 +6232,12 @@ impl BrowserApp {
             HostEvent::PermissionsRead { tab_id, request, origin, permissions } => {
                 self.permissions_read(tab_id, request, origin, permissions, cx);
             }
-            HostEvent::NavigationStarting { tab_id, url, document } => {
+            HostEvent::NavigationStarting {
+                tab_id,
+                url,
+                document,
+            } => {
+                self.retire_document(tab_id, window, cx);
                 self.handoff_navigation(tab_id, &url);
                 if tab_id == self.active_tab_id {
                     self.dismiss_site(cx);
@@ -6247,7 +6334,12 @@ impl BrowserApp {
                     return;
                 }
                 let changed = self.tabs.iter().any(|t| t.id == tab_id && t.url != url);
-                if changed { self.interrupt_handoff(tab_id); }
+                if changed {
+                    self.retire_document(tab_id, window, cx);
+                }
+                if changed {
+                    self.interrupt_handoff(tab_id);
+                }
                 let scope_changed = if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
                     let old_scope = self.tab_site_scope(tab);
                     let new_pack_scope = if !tab.is_inprivate {
@@ -6443,6 +6535,22 @@ impl BrowserApp {
                 }
                 self.show_agent_panel();
                 window.activate_window();
+                if let PageContextAction::AskAgentSelection(selection) = &action
+                    && (!self.agent().local.files.draft.is_empty()
+                        || !self.agent().local.processing.is_empty()
+                        || !self.agent().composer.read(cx).value().trim().is_empty())
+                {
+                    // A page selection should never implicitly submit a draft.
+                    let quote = format!(
+                        "\n\nSelected page text\n> {}\n",
+                        selection.replace('\n', "\n> ")
+                    );
+                    self.agent()
+                        .composer
+                        .update(cx, |input, cx| input.insert(quote, window, cx));
+                    self.focus_agent_chat(window, cx);
+                    return;
+                }
                 let prompt = match action {
                     PageContextAction::AskAgentSelection(sel) => format!(
                         "Explain and analyze this selected text from the current webpage:\n\n> {}",
@@ -8948,23 +9056,6 @@ impl BrowserApp {
                     .map(|t| (t.id, truncate_str(&t.title, 20)))
             })
             .collect();
-        let open_tabs_for_menu: Vec<(TabId, String, bool)> = self
-            .tabs
-            .iter()
-            .filter(|t| {
-                t.id != owner
-                    && t.can_attach()
-                    && self.active_tab().is_some_and(|a| !a.is_inprivate)
-            })
-            .map(|t| {
-                (
-                    t.id,
-                    truncate_str(&t.title, 24),
-                    self.agent().attached.contains(&t.id),
-                )
-            })
-            .collect();
-
         div()
             .flex()
             .flex_col()
@@ -9148,12 +9239,28 @@ impl BrowserApp {
                 let id = p.id;
                 let title = &p.title;
                 div().flex().flex_col().gap_1().px_3().py_2()
-                    .child(div().text_sm().child(match work_tab {
+                    .child(div().text_sm().font_medium().child(match work_tab {
+                        _ if p.local => format!("Review request · {}", selected.short_label()),
                         Some(tab) => format!("Allow {} once? Working tab · {}", selected.short_label(), self.tab_site_scope(tab)),
                         None => format!("Allow {} once?", selected.short_label()),
                     }))
                     .child(div().id(SharedString::from(format!("permission-{id}")))
-                        .max_h(px(120.)).overflow_y_scroll().text_xs().child(title.clone()))
+                        .max_h(px(if p.local && self.agent().local.view == local::View::Composer {
+                            226.
+                        } else if p.local {
+                            // Keep Revoke, Deny and Stop visible together.
+                            100.
+                        } else {
+                            120.
+                        })).overflow_y_scroll().text_xs()
+                        .when(p.local,|d|d.p_2().rounded_md().bg(theme.muted).font_family("Consolas").line_height(px(16.)))
+                        .when(!p.local,|d|d.child(title.clone()))
+                        .when(p.local,|d|d.children(title.lines().map(|line|{
+                            let add=line.starts_with('+') && !line.starts_with("+++ ");
+                            let remove=line.starts_with('-') && !line.starts_with("--- ");
+                            div().min_h(px(8.)).when(add,|d|d.bg(theme.success.opacity(0.13)))
+                                .when(remove,|d|d.bg(theme.danger.opacity(0.13))).child(line.to_owned())
+                        }))))
                     .child(div().flex().gap_2()
                         .child(Button::new(SharedString::from(format!("deny-{id}")))
                             .small().label("Deny").on_click(cx.listener(move |this, _, window, cx| {
@@ -9194,6 +9301,7 @@ impl BrowserApp {
                                 _ => None,
                             };
                             let is_skill_update = skill_scope.is_some();
+                            let sensitive = req.turn.is_some() && self.agents[owner].local.sensitive;
 
                             let accent = match skill_scope {
                                 Some(SkillScope::Global) => theme.primary,
@@ -9225,6 +9333,7 @@ impl BrowserApp {
                                     title,
                                     ..
                                 } => format!("SITE SKILL ({}) · Add lesson: {title}", req.origin),
+                                _ if sensitive => format!("Send these arguments to {} for `{}`? Check for local information.", req.origin, req.tool_name),
                                 _ => format!("Allow `{}` on {}?", req.tool_name, req.origin),
                             };
 
@@ -9398,7 +9507,7 @@ impl BrowserApp {
                                     })),
                                 )
                                 .when(
-                                    !is_save_custom && !is_delete_custom && !is_skill_update,
+                                    !sensitive && !is_save_custom && !is_delete_custom && !is_skill_update,
                                     |row| {
                                         row.child(
                                             Button::new(SharedString::from(format!(
@@ -9624,10 +9733,12 @@ impl BrowserApp {
                         };
 
                         match entry {
+                            ChatEntry::Artifact { id, card } => card.render(id,app,app_entity.clone(),cx),
                             ChatEntry::User { id, text } => div()
                                 .px_3()
                                 .py_1()
-                                .child(
+                                .children(app.sent_files(id,app_entity.clone(),cx))
+                                .when(!text.is_empty(),|d|d.child(
                                     Message::new()
                                         .id(SharedString::from(format!("msg-user-{id}")))
                                         .alignment(MessageAlignment::End)
@@ -9648,7 +9759,7 @@ impl BrowserApp {
                                                     ),
                                             ),
                                         ),
-                                )
+                                ))
                                 .into_any_element(),
                             ChatEntry::Assistant {
                                 id,
@@ -9663,6 +9774,9 @@ impl BrowserApp {
                                 let text_for_copy = text.clone();
                                 let entity_copy = app_entity.clone();
                                 let entity_retry = app_entity.clone();
+                                let retry_entry = app.agent().entries[..ix].iter().rev().find_map(|e|match e{
+                                    ChatEntry::User{id,..}=>Some(*id),_=>None,
+                                });
                                 let is_copied = copied_id == Some(id);
 
                                 div()
@@ -9750,7 +9864,7 @@ impl BrowserApp {
                                                                     cx,
                                                                     |this, cx| {
                                                                         this.retry_prompt(
-                                                                            p, targets.clone(),
+                                                                            p, targets.clone(), retry_entry,
                                                                             window,
                                                                             cx,
                                                                         );
@@ -10031,7 +10145,7 @@ impl BrowserApp {
                                         .child(text),
                                 )
                                 .when(is_error && !is_busy && ix + 1 == app.agent().entries.len()
-                                    && app.agent().kind == AgentKind::OpenAiCodex, |card| {
+                                    && app.agent().last_prompt.is_some(), |card| {
                                     let reconnect = app_entity.clone();
                                     let restore = app_entity.clone();
                                     card.child(div().flex().gap_2()
@@ -10044,6 +10158,9 @@ impl BrowserApp {
                                                 .on_click(move |_, window, cx| {
                                                     restore.update(cx, |this, cx| {
                                                         if this.agent().composer.read(cx).value().is_empty() {
+                                                            if let Some(entry)=this.agent().local.last_submission
+                                                                && this.agent().local.files.messages.contains_key(&entry)
+                                                                && !this.restore_files(this.active_tab_id,entry,cx){return;}
                                                             this.agent().composer.update(cx, |input, cx| {
                                                                 input.set_value(prompt.clone(), window, cx);
                                                             });
@@ -10109,6 +10226,9 @@ impl BrowserApp {
                             .border_1()
                             .border_color(theme.border)
                             .bg(theme.background)
+                            .relative()
+                            .child(self.chrome.drag.measure(chrome::drag::Zone::Composer(owner,self.agent().local.key)))
+                            .child(self.composer_files(cx))
                             .when(!attached_chips.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -10142,6 +10262,12 @@ impl BrowserApp {
                             })
                             .child(
                                 Textarea::new(&self.agent().composer)
+                                    .on_paste({
+                                        let app=app_entity.downgrade();
+                                        move |item,_,cx|app.update(cx,|this,cx| {
+                                            this.active_tab_id==owner && this.paste_files(item,cx)
+                                        }).unwrap_or(true)
+                                    })
                                     .appearance(false)
                                     .bordered(false)
                                     .small()
@@ -10166,20 +10292,26 @@ impl BrowserApp {
                                                     .xsmall()
                                                     .ghost()
                                                     .icon(IconName::Plus)
-                                                    .tooltip("Actions, @tab Context & Agents")
+                                                    .tooltip("Attach files, tabs and screenshots")
                                                     .dropdown_menu_with_anchor(
                                                         Anchor::BottomLeft,
                                                         {
                                                             let entity = app_entity.clone();
-                                                            let tab_choices =
-                                                                open_tabs_for_menu.clone();
+                                                            let actions=self.local_actions();
                                                             move |menu, _, _| {
                                                                 let e_new = entity.clone();
                                                                 let e_scan = entity.clone();
                                                                 let e_tools = entity.clone();
                                                                 let mut m = menu
                                                                     .min_w(px(220.0))
-                                                                    .max_h(px(380.0))
+                                                                    .max_h(px(380.0));
+                                                                for &(action,label,icon) in &actions {
+                                                                    let app=entity.clone();
+                                                                    m=m.item(PopupMenuItem::new(label).icon(icon).on_click(move |_,window,cx|{
+                                                                        app.update(cx,|app,cx|app.local_action(action,window,cx));
+                                                                    }));
+                                                                }
+                                                                m=m.separator()
                                                                     .item(
                                                                         PopupMenuItem::new(
                                                                             "New Chat",
@@ -10229,60 +10361,15 @@ impl BrowserApp {
                                                                             },
                                                                         ),
                                                                     );
-                                                                if !tab_choices.is_empty() {
-                                                                    m = m
-                                                                        .separator()
-                                                                        .label("Attach Tab Context (@tab)");
-                                                                    for (tid, ttitle, attached) in
-                                                                        &tab_choices
-                                                                    {
-                                                                        let tid = *tid;
-                                                                        let e = entity.clone();
-                                                                        m = m.item(
-                                                                            PopupMenuItem::new(
-                                                                                format!(
-                                                                                    "@Tab {}: {ttitle}",
-                                                                                    tid.0
-                                                                                ),
-                                                                            )
-                                                                            .checked(*attached)
-                                                                            .on_click(
-                                                                                move |_, _, cx| {
-                                                                                    e.update(
-                                                                                        cx,
-                                                                                        |this, cx| {
-                                                                                            this.toggle_attached_tab(tid, cx);
-                                                                                        },
-                                                                                    );
-                                                                                },
-                                                                            ),
-                                                                        );
-                                                                    }
-                                                                }
-                                                                m = m.separator().label("AI Agent");
-                                                                for kind in all_agents {
-                                                                    let e = entity.clone();
-                                                                    m = m.item(
-                                                                        PopupMenuItem::new(
-                                                                            kind.display_name(),
-                                                                        )
-                                                                        .checked(selected == kind)
-                                                                        .on_click(
-                                                                            move |_, window, cx| {
-                                                                                e.update(
-                                                                                    cx,
-                                                                                    |this, cx| {
-                                                                                        this.select_agent(kind, window, cx);
-                                                                                    },
-                                                                                );
-                                                                            },
-                                                                        ),
-                                                                    );
-                                                                }
                                                                 m
                                                             }
                                                         },
                                                     ),
+                                            )
+                                            .child(
+                                                Button::new("composer-tools").xsmall().ghost().icon(IconName::SlidersHorizontal)
+                                                    .tooltip("Tools and permissions")
+                                                    .on_click(cx.listener(|app,_,win,cx|app.local_action(local::LocalAction::Tools,win,cx)))
                                             )
                                             .child(
                                                 Button::new("composer-model-menu")
@@ -15601,16 +15688,21 @@ mod tests {
         let mut waiting = Vec::new();
         for (id, tab) in [("one", 1), ("two", 1), ("other", 2)] {
             let (sender, receiver) = oneshot::channel();
-            pending.insert(id.to_string(), PendingToolCall {
-                call_id: id.into(),
-                tab_id: TabId(tab),
-                tool: serde_json::from_value(serde_json::json!({
-                    "name":"lookup", "description":"test", "source":"imperativeDocument",
-                    "inputSchema":{"type":"object"}
-                })).unwrap(),
-                started_at: std::time::Instant::now(),
-                response_tx: Some(sender),
-            });
+            pending.insert(
+                id.to_string(),
+                PendingToolCall {
+                    sensitive: false,
+                    call_id: id.into(),
+                    tab_id: TabId(tab),
+                    tool: serde_json::from_value(serde_json::json!({
+                        "name":"lookup", "description":"test", "source":"imperativeDocument",
+                        "inputSchema":{"type":"object"}
+                    }))
+                    .unwrap(),
+                    started_at: std::time::Instant::now(),
+                    response_tx: Some(sender),
+                },
+            );
             waiting.push(receiver);
         }
         assert!(PendingToolCall::busy_on(pending.values(), TabId(1)));

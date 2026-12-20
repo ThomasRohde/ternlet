@@ -26,6 +26,9 @@ webmcp-bridge-js.workspace = true
 webmcp-protocol.workspace = true
 webview-host.workspace = true
 
+[dev-dependencies]
+tempfile = "3.27"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",

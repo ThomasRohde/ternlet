@@ -5,7 +5,7 @@
 use super::drag::{External, Layout};
 use crate::omnibox::transfer::{MAX_UNITS, Transfer};
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::{
@@ -28,6 +28,7 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON},
         Shell::{CFSTR_INETURLW, DragQueryFileW, HDROP, SHCreateDataObject},
+        WindowsAndMessaging::GetCursorPos,
     },
 };
 use windows::core::{BOOL, HRESULT, Ref, Result, implement};
@@ -84,11 +85,9 @@ fn read_offer(data: &IDataObject) -> Option<Transfer> {
                     return None;
                 }
                 let name = String::from_utf16(&buf[..n]).ok()?;
-                let file = Transfer::from_file(Path::new(&name))?;
-                if count == 1 { return Some(file); }
-                files.push(file.value().to_owned());
+                files.push(PathBuf::from(name));
             }
-            return Some(Transfer::Files(files));
+            return Transfer::file_offer(files);
         }
         let bytes = unsafe { GlobalSize(handle) };
         if bytes < 2 {
@@ -145,6 +144,18 @@ impl Target {
             let layout = self.layout.try_borrow().ok()?;
             let pos = layout.logical(point.x, point.y);
             let zone = layout.target(pos, data)?;
+            // A stale sender message can carry the last drag's coordinates.
+            // Never change a file drop's meaning when those disagree with
+            // the actual pointer destination at release.
+            if drop && matches!(data, Transfer::Paths(_)) {
+                let mut cursor = POINT::default();
+                unsafe { GetCursorPos(&mut cursor) }.ok()?;
+                if !unsafe { ScreenToClient(self.hwnd, &mut cursor) }.as_bool()
+                    || layout.target(layout.logical(cursor.x, cursor.y), data) != Some(zone)
+                {
+                    return None;
+                }
+            }
             let operation = if offered.contains(DROPEFFECT_COPY) {
                 DROPEFFECT_COPY
             } else if offered.contains(DROPEFFECT_LINK) {

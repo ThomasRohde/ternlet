@@ -44,6 +44,8 @@ impl Usage {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SavedConversation {
+    #[serde(default)]
+    pub files: local::StoredFiles,
     pub agent: AgentKind,
     pub entries: Vec<ChatEntry>,
     #[serde(default)]
@@ -86,6 +88,7 @@ impl SavedConversation {
     pub fn empty(settings: &AppSettings) -> Self {
         Self {
             agent: settings.selected_agent,
+            files: Default::default(),
             entries: Vec::new(),
             draft: String::new(),
             direct_model: None,
@@ -145,6 +148,12 @@ impl SavedConversation {
             .entries
             .iter()
             .find_map(|e| match e {
+                ChatEntry::User { id, text } if text.trim().is_empty() => self
+                    .files
+                    .messages
+                    .get(id)
+                    .and_then(|files| files.first())
+                    .map(|file| truncate_str(&file.name, 42)),
                 ChatEntry::User { text, .. } => Some(truncate_str(text.trim(), 42)),
                 _ => None,
             })
@@ -172,6 +181,7 @@ impl AgentSession {
         });
         SavedConversation {
             agent: self.kind,
+            files: self.local.stored(),
             entries: self.entries.iter().map(durable_entry).collect(),
             draft: self.composer.read(cx).value().to_string(),
             direct_model: Some(self.direct_model.read(cx).value().to_string()),
@@ -200,6 +210,10 @@ impl AgentSession {
 // thread. A provider with no tool name can put a whole command in its title.
 fn durable_entry(entry: &ChatEntry) -> ChatEntry {
     match entry {
+        ChatEntry::Artifact { id, card } => ChatEntry::Artifact {
+            id: *id,
+            card: card.receipt(),
+        },
         ChatEntry::ToolCall {
             id,
             raw_tool_name,
@@ -296,6 +310,13 @@ fn decode_row<T: serde::de::DeserializeOwned>(
 }
 
 impl PersistedChats {
+    pub fn file_ids(&self) -> HashSet<Uuid> {
+        self.sessions
+            .values()
+            .chain(self.history.iter().map(|s| &s.chat))
+            .flat_map(|chat| chat.files.ids())
+            .collect()
+    }
     fn decode(raw: &[u8], settings: &AppSettings) -> (Self, bool) {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(raw) else {
             return (Self::default(), true);
@@ -383,6 +404,7 @@ impl PersistedChats {
             .flat_map(|s| &s.entries)
             .filter_map(|e| match e {
                 ChatEntry::User { id, .. }
+                | ChatEntry::Artifact { id, .. }
                 | ChatEntry::Assistant { id, .. }
                 | ChatEntry::ToolCall { id, .. } => Some(*id),
                 ChatEntry::Notice { .. } => None,
@@ -405,7 +427,8 @@ impl PersistedChats {
         // atomic writes must not silently discard the orphaned conversation.
         let mut id = self.next_id();
         for (_, saved) in self.sessions {
-            if !saved.entries.is_empty() || !saved.draft.is_empty() {
+            if !saved.entries.is_empty() || !saved.draft.is_empty() || !saved.files.draft.is_empty()
+            {
                 self.history.insert(0, saved.archive(id));
                 id = id.saturating_add(1);
             }
@@ -421,14 +444,24 @@ impl PersistedChats {
 /// Serialise the debounced background writer with Clear and the final quit
 /// flush. A late older snapshot must never overwrite a newer successful one.
 #[derive(Default, Clone)]
-pub(super) struct Writer(Arc<Mutex<u64>>);
+pub(super) struct Writer(Arc<Mutex<(u64, HashSet<Uuid>)>>);
 
 impl Writer {
+    pub fn new(chats: &PersistedChats) -> Self {
+        Self(Arc::new(Mutex::new((0, chats.file_ids()))))
+    }
     pub fn write(&self, path: &Path, revision: u64, chats: PersistedChats) -> io::Result<()> {
         let mut latest = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if revision > *latest {
+        if revision > latest.0 {
             chats.save(path)?;
-            *latest = revision;
+            let keep = chats.file_ids();
+            if (latest.0 == 0 || !latest.1.is_subset(&keep))
+                && let Some(profile) = path.parent()
+            {
+                let removed = latest.1.difference(&keep).copied().collect();
+                local::attachments::cleanup(profile, &keep, &removed);
+            }
+            *latest = (revision, keep);
         }
         Ok(())
     }
@@ -541,7 +574,10 @@ impl BrowserApp {
             return None;
         }
         let session = self.agents.sessions.get(&id)?;
-        if session.entries.is_empty() && session.composer.read(cx).value().is_empty() {
+        if session.entries.is_empty()
+            && session.composer.read(cx).value().is_empty()
+            && session.local.files.draft.is_empty()
+        {
             return None;
         }
         let key = self.next_session_id;
@@ -606,6 +642,7 @@ impl BrowserApp {
             AgentSession::new(id, &self.settings, Some(restored), window, cx),
         );
         self.agents[id].unread = false;
+        self.reload_draft_files(cx);
         self.schedule_chat_save(cx);
         self.drive_agents(window, cx);
         self.set_status_toast("Restored conversation. No actions resumed.", false, cx);

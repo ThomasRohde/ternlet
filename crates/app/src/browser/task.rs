@@ -188,6 +188,7 @@ impl BrowserApp {
         &mut self,
         prompt: String,
         targets: Option<PromptTargets>,
+        entry: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -201,10 +202,14 @@ impl BrowserApp {
                 .chain(&t.attached)
                 .all(|s| self.site(s.id).is_some_and(|live| s.compatible(&live)))
         });
-        if !available {
+        let restore = entry.is_some_and(|id| self.agent().local.files.messages.contains_key(&id));
+        if !available || restore || !self.agent().local.files.draft.is_empty() {
             let input = self.agent().composer.clone();
             let current = input.read(cx).value().to_string();
             let notice = if current.is_empty() || current.trim() == prompt {
+                if restore && !self.restore_files(self.active_tab_id, entry.unwrap(), cx) {
+                    return;
+                }
                 input.update(cx, |input, cx| {
                     input.set_value(prompt, window, cx);
                     input.focus(window, cx);
@@ -231,6 +236,9 @@ impl BrowserApp {
             );
         }
         let session = &self.agents[owner];
+        if let Some(channel) = &session.channel {
+            channel.configure_tools(self.local_tools(owner));
+        }
         if let Some(task) = &session.task
             && (task.paused.is_some()
                 || self
@@ -273,7 +281,7 @@ impl BrowserApp {
         channel.publish(self.snapshot_for(task.id().unwrap_or(TabId(0)), Some(task), skills));
     }
 
-    pub(super) fn task_context(&self, owner: TabId) -> String {
+    pub(super) fn task_context(&self, owner: TabId, include_browser: bool) -> String {
         let Some(task) = &self.agents[owner].task else {
             return String::new();
         };
@@ -282,6 +290,11 @@ impl BrowserApp {
         let mut prefix = String::new();
         if !task.history.is_empty() {
             prefix.push_str(&format!("[Prior chat for reference only. Recheck current page and permissions.]\n{}[End prior chat]\n",task.history));
+        }
+        // Reconnecting ACP sessions can still use their own chat history
+        // when no tab is visible or the browser groups are disabled.
+        if !include_browser {
+            return prefix;
         }
         prefix.push_str(&Self::agent_page_context(
             active,
@@ -308,6 +321,7 @@ impl BrowserApp {
         self.agents.scheduler.remove(owner);
         self.retire_operations(owner, "Browser task ended", cx);
         let session = &mut self.agents[owner];
+        session.local.turn = None;
         session.channel = None;
         if session
             .handle
@@ -433,6 +447,12 @@ impl BrowserApp {
     }
 
     pub(super) fn accepts_command(&self, stamp: mcp_hub::TurnStamp, id: TabId) -> bool {
+        self.command_scope(stamp, id, false)
+    }
+
+    // A hidden local tab may still host a chat. Only private tools can run
+    // without an agent-visible owner. Browser-wide commands also use tab 0.
+    pub(super) fn command_scope(&self, stamp: mcp_hub::TurnStamp, id: TabId, local: bool) -> bool {
         let Some(owner) = self.agents.owner(stamp) else {
             return false;
         };
@@ -442,7 +462,7 @@ impl BrowserApp {
             .as_ref()
             .is_some_and(|ch| ch.accepts(stamp, id))
             && session.task.as_ref().is_some_and(|a| {
-                a.id() == Some(owner)
+                (a.id() == Some(owner) || (local && id == TabId(0) && a.id().is_none()))
                     && a.paused.is_none()
                     && (id == TabId(0)
                         || self

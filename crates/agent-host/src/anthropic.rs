@@ -9,8 +9,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::{AgentEvent, AgentKind, AgentMessage, AgentSessionHandle, DirectApiConfig, SessionCommand};
 use crate::message::{Format, ToolMedia};
+use crate::{
+    AgentEvent, AgentKind, AgentMessage, AgentSessionHandle, DirectApiConfig, SessionCommand,
+};
 
 /// Default Claude model for the Direct API agent.
 pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";

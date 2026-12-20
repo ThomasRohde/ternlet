@@ -50,6 +50,19 @@ pub fn display(url: &str) -> String {
 
 // Validate before consulting the filesystem, including for percent-escaped URLs.
 pub fn from_path(p: &Path) -> Result<String, &'static str> {
+    validate_location(p)?;
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if !EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+        return Err("Unsupported file. Choose an HTML page, PDF, text file or image.");
+    }
+    Url::from_file_path(p)
+        .map(String::from)
+        .map_err(|_| INVALID)
+}
+
+/// Shared lexical and drive checks. This alone grants neither navigation
+/// nor file access. The destination applies its own policy at commit.
+pub fn validate_location(p: &Path) -> Result<(), &'static str> {
     let s = p.to_str().ok_or(INVALID)?;
     if !drive(s)
         || !p.is_absolute()
@@ -79,17 +92,11 @@ pub fn from_path(p: &Path) -> Result<String, &'static str> {
             return Err(INVALID);
         }
     }
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    if !EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-        return Err("Unsupported file. Choose an HTML page, PDF, text file or image.");
-    }
     let root = [s.as_bytes()[0] as u16, 58, 92, 0];
     if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
         return Err(INVALID);
     }
-    Url::from_file_path(p)
-        .map(String::from)
-        .map_err(|_| INVALID)
+    Ok(())
 }
 
 pub fn resolve(raw: &str) -> Result<String, &'static str> {

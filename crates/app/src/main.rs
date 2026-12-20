@@ -23,6 +23,9 @@ use crate::browser::BrowserApp;
 use crate::settings::AppSettings;
 
 fn main() {
+    if ternlet_documents::run_worker() {
+        return;
+    }
     // Subprocess mode: tiny stdio-to-TCP MCP bridge spawned by ACP agents (e.g., Antigravity).
     let mut args = std::env::args().skip(1);
     let mut launch = Vec::new();

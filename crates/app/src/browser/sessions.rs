@@ -69,6 +69,7 @@ impl Stream {
 }
 
 pub(super) struct Permission {
+    pub local: bool,
     pub id: Uuid,
     pub title: String,
     pub reply: oneshot::Sender<bool>,
@@ -76,6 +77,7 @@ pub(super) struct Permission {
 }
 
 pub(super) struct AgentSession {
+    pub local: local::LocalSession,
     pub kind: AgentKind,
     pub handle: Option<AgentSessionHandle>,
     pub connection: Uuid,
@@ -197,6 +199,7 @@ impl AgentSession {
             .map(|p| p.selectors())
             .unwrap_or_else(|| settings.selectors_for(kind));
         Self {
+            local: local::LocalSession::restore(saved.files),
             kind,
             handle: None,
             connection: Uuid::new_v4(),
@@ -304,6 +307,7 @@ impl BrowserApp {
             self.schedule_chat_save(cx);
         }
         self.agent().remeasure_last(cx);
+        self.reload_draft_files(cx);
         self.sync_taskbar_attention(false);
     }
 
@@ -474,7 +478,13 @@ impl BrowserApp {
         };
         let targets = s.last_targets.clone();
         self.visit_agent(id, window, cx);
-        self.retry_prompt(prompt, targets, window, cx);
+        let entry = self.agent().local.last_submission.or_else(|| {
+            self.agent().entries.iter().rev().find_map(|e| match e {
+                ChatEntry::User { id, .. } => Some(*id),
+                _ => None,
+            })
+        });
+        self.retry_prompt(prompt, targets, entry, window, cx);
     }
 }
 

@@ -11,6 +11,7 @@ type Rect = Bounds<Pixels>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::browser) enum Zone {
+    Composer(TabId, Uuid),
     Address,
     Bar,
     Strip,
@@ -50,6 +51,7 @@ pub(in crate::browser) fn ghost(
 pub(super) struct Layout {
     scale: f32,
     address: Option<Rect>,
+    composer: Option<(Rect, Zone)>,
     bar: Option<Rect>,
     strip: ScrollHandle,
     tab_area: Option<Rect>,
@@ -64,6 +66,11 @@ impl Layout {
     fn zone(&self, pos: Pos) -> Option<Zone> {
         if self.blocked {
             return None;
+        }
+        if let Some((rect, zone)) = self.composer
+            && rect.contains(&pos)
+        {
+            return Some(zone);
         }
         if self.address.is_some_and(|b| b.contains(&pos)) {
             return Some(Zone::Address);
@@ -88,7 +95,14 @@ impl Layout {
     }
     pub fn target(&self, pos: Pos, data: &Transfer) -> Option<Zone> {
         let zone = self.zone(pos)?;
+        if matches!(zone, Zone::Composer(..)) {
+            return matches!(data, Transfer::Paths(_)).then_some(zone);
+        }
         let allowed = match data {
+            Transfer::Paths(paths) => {
+                (zone == Zone::Strip || (zone == Zone::Address && paths.len() == 1))
+                    && Transfer::navigation(paths).is_some()
+            }
             Transfer::Web(_) => self.permits(data),
             Transfer::Text(_) => zone == Zone::Address,
             Transfer::Local(_) => zone != Zone::Bar,
@@ -175,6 +189,7 @@ impl DragState {
                 let mut l = layout.borrow_mut();
                 l.scale = window.scale_factor();
                 match zone {
+                    Zone::Composer(..) => l.composer = Some((bounds, zone)),
                     Zone::Bar => l.bar = Some(bounds),
                     Zone::Address => l.address = Some(bounds),
                     Zone::Strip => l.tab_area = Some(bounds),
@@ -244,6 +259,7 @@ impl BrowserApp {
         }
         layout.scale = window.scale_factor();
         layout.strip = self.tab_strip_scroll.clone();
+        layout.composer = None;
         layout.blocked = self.command_palette_open || self.settings_sheet_open;
         if !self.settings.show_bookmarks_bar {
             layout.bar = None;
@@ -276,6 +292,7 @@ impl BrowserApp {
             return None;
         }
         let (slot, bounds) = match zone {
+            Zone::Composer(..) => (0, layout.composer?.0),
             Zone::Address => (0, layout.address?),
             Zone::Bar => {
                 let bar = layout.bar?;
@@ -365,7 +382,7 @@ impl BrowserApp {
             .w(r.size.width)
             .h(r.size.height);
         Some(
-            if marker.zone == Zone::Address {
+            if matches!(marker.zone, Zone::Address | Zone::Composer(..)) {
                 d.flex()
                     .items_center()
                     .justify_end()
@@ -382,7 +399,11 @@ impl BrowserApp {
                             .text_color(color)
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child("Drop to edit   ·   Enter to go"),
+                            .child(if marker.zone == Zone::Address {
+                                "Drop to edit   ·   Enter to go"
+                            } else {
+                                "Drop to attach to this chat"
+                            }),
                     )
             } else {
                 d.bg(color).rounded_full()
@@ -427,6 +448,9 @@ impl BrowserApp {
 
     fn internal_marker(&self, pos: Pos, payload: &Payload) -> Option<Marker> {
         let zone = self.chrome.drag.layout.borrow().zone(pos)?;
+        if matches!(zone, Zone::Composer(..)) {
+            return None;
+        }
         if !matches!(
             (payload, zone),
             (Payload::Tab(_), Zone::Strip) | (Payload::Favorite(_), Zone::Bar)
@@ -574,6 +598,21 @@ impl BrowserApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let data = match data {
+            Transfer::Paths(paths) => {
+                if let Zone::Composer(owner, key) = marker.zone {
+                    if self.active_tab_id == owner && self.agent().local.key == key {
+                        self.attach_drop(paths, window, cx);
+                    }
+                    return;
+                }
+                let Some(data) = Transfer::navigation(&paths) else {
+                    return;
+                };
+                data
+            }
+            data => data,
+        };
         self.dismiss_panel(window, cx);
         match (marker.zone, data) {
             (Zone::Address, data) => {
@@ -679,6 +718,43 @@ impl BrowserApp {
 #[cfg(test)]
 mod tests {
     use super::{Bookmark, destination, move_favorite};
+    #[test]
+    fn destination_controls_file_validation_and_never_uses_webview_space() {
+        use super::{Bounds, Layout, TabId, Transfer, Uuid, Zone, point, px};
+        let point_at = |y: f32| point(px(60.), px(y));
+        let rect = |y| Bounds::from_corners(point(px(0.), px(y)), point(px(100.), px(y + 20.)));
+        let composer = Zone::Composer(TabId(5), Uuid::new_v4());
+        let layout = Layout {
+            scale: 1.5,
+            tab_area: Some(rect(0.)),
+            address: Some(rect(30.)),
+            composer: Some((rect(120.), composer)),
+            ..Default::default()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, b"fixture").unwrap();
+            Transfer::file_offer(vec![path]).unwrap()
+        };
+        let sheet = file("orders.xlsx");
+        let page = file("report.html");
+        for data in [&page, &sheet] {
+            assert_eq!(layout.target(layout.logical(90, 195), data), Some(composer));
+            assert_eq!(layout.target(point_at(85.), data), None);
+        }
+        assert_eq!(layout.target(point_at(10.), &page), Some(Zone::Strip));
+        assert_eq!(layout.target(point_at(40.), &page), Some(Zone::Address));
+        assert_eq!(layout.target(point_at(10.), &sheet), None);
+        assert_eq!(layout.target(point_at(40.), &sheet), None);
+        assert_eq!(
+            layout.target(
+                point_at(130.),
+                &Transfer::Web("https://example.test/".into())
+            ),
+            None
+        );
+    }
     #[test]
     fn tab_moves_cannot_cross_the_pin_boundary_or_lose_the_last_slot() {
         assert_eq!(destination(1, 0, 3, 7), 0);

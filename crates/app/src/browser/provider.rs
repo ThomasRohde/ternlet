@@ -109,12 +109,31 @@ impl BrowserApp {
         if self.agent().kind == kind {
             return;
         }
+        if !self.agent().local.processing.is_empty() {
+            self.set_status_toast(
+                "Wait for the attachments to load before switching agents.",
+                false,
+                cx,
+            );
+            return;
+        }
         let had_messages = !self.agent().entries.is_empty();
         self.teardown_agent_session(owner, cx);
         if had_messages {
             self.archive_chat(owner, cx);
         }
         let s = &mut self.agents[owner];
+        let draft = std::mem::take(&mut s.local.files.draft);
+        let temporary = s.local.files.temporary;
+        let pending_text = s.local.pending_text.take();
+        let failed_import = s.local.failed_import.take();
+        s.local = local::LocalSession::restore(local::StoredFiles {
+            draft,
+            temporary,
+            ..Default::default()
+        });
+        s.local.pending_text = pending_text;
+        s.local.failed_import = failed_import;
         s.kind = kind;
         s.remember_pickers = true;
         s.selectors = self.settings.selectors_for(kind);
@@ -201,7 +220,11 @@ impl BrowserApp {
             .unwrap_or_else(|| input.read(cx).value().to_string())
             .trim()
             .to_owned();
-        if prompt.is_empty() {
+        self.bind_local_recipient(owner, cx);
+        let use_draft = text.is_none();
+        if !self.check_submission(use_draft, cx)
+            || (prompt.is_empty() && (!use_draft || self.agent().local.files.draft.is_empty()))
+        {
             return;
         }
         if text.is_none() {
@@ -273,6 +296,7 @@ impl BrowserApp {
             },
             cx,
         );
+        self.capture_local(owner, entry_id, use_draft);
         let task = self.capture_task(owner, replay, targets.clone());
         self.canvas.start_task(task.id(), kind);
         let s = &mut self.agents[owner];
@@ -431,24 +455,12 @@ impl BrowserApp {
         let Some(pending) = s.pending.as_ref() else {
             return Ok(());
         };
-        let mut payload = String::new();
-        if !pending.instructions.trim().is_empty() {
-            payload.push_str(&format!(
-                "[Instructions: {}]\n",
-                pending.instructions.trim()
-            ));
-        }
-        if s.kind == AgentKind::OpenAiCodex {
-            payload.push_str(agent_host::CODEX_BROWSER_CONTEXT);
-        }
-        payload.push_str(&self.task_context(owner));
-        payload.push('\n');
-        payload.push_str(&pending.text);
+        let payload = self.local_message(owner, pending)?;
         let handle = s.handle.as_ref().ok_or("Connection ended")?;
         let hub = s.channel.as_ref().ok_or("Browser task expired")?.hub();
         if handle.fixed_endpoint() {
             handle
-                .send_bound_prompt(payload, hub)
+                .send_bound_message(payload, hub)
                 .map_err(|e| e.to_string())?;
         } else {
             let stream = Stream {
@@ -458,7 +470,7 @@ impl BrowserApp {
             };
             let (events, rx) = mpsc::unbounded_channel();
             handle
-                .send_bound_turn(payload, hub, events)
+                .send_bound_message_turn(payload, hub, events)
                 .map_err(|e| e.to_string())?;
             self.watch_agent(stream, rx, window, cx);
         }
@@ -515,7 +527,11 @@ impl BrowserApp {
         let Some(pending) = s.pending.take() else {
             return false;
         };
-        if s.composer.read(cx).value().is_empty() {
+        if s.composer.read(cx).value().is_empty()
+            && s.local.files.draft.is_empty()
+            && s.local.processing.is_empty()
+        {
+            s.local.recover(pending.entry_id);
             s.composer
                 .update(cx, |input, cx| input.set_value(pending.text, window, cx));
             s.entries.retain(
@@ -564,6 +580,7 @@ impl BrowserApp {
             AgentEvent::Permission { title, reply } => {
                 if s.task.as_ref().is_some_and(|t| t.paused.is_none()) && !reply.is_closed() {
                     s.permissions.push(Permission {
+                        local: false,
                         id: Uuid::new_v4(),
                         title,
                         reply,
@@ -659,7 +676,21 @@ impl BrowserApp {
                 title,
                 name,
             } => {
-                let clean = clean_tool_display_name(name.as_deref(), &title);
+                let raw_tool_name = clean_tool_display_name(name.as_deref(), &title);
+                let clean = match raw_tool_name.as_str() {
+                    "local_files_list" => "List workspace files",
+                    "local_files_search" => "Search workspace",
+                    "local_files_read" => "Read workspace file",
+                    "local_files_change" => "Change file",
+                    "local_attachment" => "Read attachment",
+                    "local_document" => "Inspect shared document",
+                    "local_clipboard" => "Read clipboard",
+                    "local_artifacts_list" => "List generated files",
+                    "local_artifacts_open" => "Request preview",
+                    label if label.starts_with("local_document_tool_") => "Local WebMCP",
+                    _ => &raw_tool_name,
+                }
+                .to_owned();
                 self.canvas.task_step(owner);
                 s.status = format!("Running {clean}…");
                 let id = self.next_chat_id;
@@ -671,7 +702,7 @@ impl BrowserApp {
                         tool_call_id,
                         bridge_call_id: None,
                         title: clean.clone(),
-                        raw_tool_name: clean,
+                        raw_tool_name,
                         status: "Running".to_string(),
                         arguments: None,
                         result: None,
@@ -719,6 +750,9 @@ impl BrowserApp {
                         cx,
                     );
                 } else {
+                    if let Some(entry) = s.local.last_submission {
+                        s.local.sent(entry);
+                    }
                     self.finish_turn(owner, Activity::Completed, cx);
                 }
             }

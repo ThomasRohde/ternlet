@@ -33,7 +33,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         spec(
             "files_read",
-            "Inspect metadata, list document sections, or read text, a section or an image. Lines and sections start at 1. Offset counts characters in the selected range or sections in structure mode.",
+            "For workspace files only. User attachments are separate. Inspect metadata, list sections or read text or images. Lines and sections start at 1. Offset counts characters in the selected range or sections in structure mode.",
             json!({
                 "workspace":workspace,"path":path,"mode":{"type":"string","enum":["metadata","structure","content"]},
                 "section":integer,"start_line":integer,"end_line":integer,"offset":offset
