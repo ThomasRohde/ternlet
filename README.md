@@ -137,6 +137,14 @@ The website is static and needs no account or build. Documents, revisions, snaps
 
 [Authoring and gallery](docs/canvas/README.md) · [Agent tools and capabilities](docs/canvas/webmcp.md) · [How to test](docs/canvas/verification.md) · [Design decisions](docs/canvas/decisions.md)
 
+### Work with files in agent chat
+
+Press **Ctrl+I** and paste a screenshot, drop a workbook on the composer or use **+ → Attach files**. Combine a snapshot with an **@tab** to compare a document with a website. Opening a local file with **Ctrl+O** keeps it private. To share the open document, click the file icon beside its address.
+
+Ask a tool-capable agent to build a self-contained HTML dashboard. Open the generated card, enable **Reload when file changes** and use **Original chat** to request edits. The agent can work in a private output folder even if you have never shared a project directory.
+
+[Walkthrough and screenshots](docs/agent-files.md) · [File formats](docs/agent-document-formats.md) · [Tested providers](docs/agent-provider-support.md) · [Permissions](docs/agent-file-security.md)
+
 ### Universal AI Browsing & Embedded Multi-Agent Workspace (`agent-host` + `mcp-hub`)
 
 Choose the default provider for new chats under **Settings → Parallel Agents**. Each regular tab keeps its own provider and available model and reasoning choices. The profile also keeps a menu of choices for each provider. You can pick from the saved menu while offline. For a new agent, open the model menu in the composer and choose **Connect to load models**. You can also choose **Refresh models** to update a saved menu. Neither action sends a chat message.
@@ -287,6 +295,8 @@ ternlet/
 │   ├── edge-import/           # Microsoft Edge profile discovery, Bookmarks, History, DPAPI v10 & Netscape/JSON cookie parsers
 │   ├── mcp-hub/               # Local rmcp Streamable HTTP, universal web tools, --mcp-stdio-bridge & /handoff server
 │   ├── agent-host/            # ACP, Claude/Codex CLI, Claude API & OpenAI-compat LLM runners
+│   ├── documents/             # Bounded local text, image, PDF and Office readers
+│   ├── workspace-files/       # Windows folder grants, edits and generated files
 │   └── app/                   # GPUI + gpui-kit browser UI, Start Page, Omnibox, Profile Storage, Agent Chat & Settings
 ├── extensions/edge-handoff/   # Bundled Manifest V3 Microsoft Edge Companion Extension
 ├── docs/screenshots/          # README screenshots

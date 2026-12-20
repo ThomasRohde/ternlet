@@ -8,6 +8,8 @@ Profiles/Default/
 ├── history.json
 ├── session.json
 ├── chats.json
+├── attachments/              # Opaque snapshot files
+├── artifacts/                # One output directory per generating chat session
 ├── webview-userdata/
 ├── tools/
 │   └── sites/
@@ -32,6 +34,16 @@ Profiles/Default/
 `chats.json` contains readable local text. It can include drafts, page information quoted in chat, model and reasoning choices, tool names and outcomes, timing and reported usage. Treat this file and its backups as private. Raw tool arguments, tool results, live targets, provider credentials from settings and pending authorization grants are excluded from new transcript records. Anything you or your provider writes in a message can still appear in the text. InPrivate conversations are excluded. [Parallel Agents](agent-tasks.md) explains when recent messages can be sent to a provider.
 
 Ternlet batches chat writes, replaces the file atomically and flushes before normal shutdown. The browser session and chat file are separate writes. An unexpected exit can lose the most recent changes. An interrupted conversation can be reviewed and continued manually. Restarting never sends queued prompts or approves actions.
+
+### Attachment copies and generated files
+
+By default, regular profiles retain [attachment snapshots](agent-files.md) in `attachments/<uuid>.snapshot`. These are ordinary local copies. Clipboard bitmaps become PNG. Chat JSON stores IDs, display names, byte counts, digests and retention flags. An attachment receipt contains no original absolute path. Text that you paste into the editor or quote in chat can still appear in the transcript. Browser history and tab state can contain local paths independently.
+
+**Tools → Keep attachment copies** affects the current conversation. Turning it off asks before removing existing saved copies. An in-use copy referenced by another saved conversation survives. Future attachments in this chat stay in memory. Turning retention back on applies to new attachments. Restore a saved draft to use its original snapshot, even if the source moved. Missing or changed copies require a deliberate reattachment. Temporary attachments have to be attached again after restart.
+
+Ternlet checks a 512 MiB profile budget when saving snapshots. The chat writer removes unreferenced snapshots after a successful history save. It also checks for abandoned entries older than a day on the first write. Removing a conversation cannot delete a file in a chosen project folder.
+
+Generated files under `artifacts/<session-id>/` survive chat removal. Use **Show in Explorer** to manage these files and **Save as** to keep a separate copy. A reopened card verifies the generated version. Restored chats start with a fresh output folder on first use and no previous project or live document permissions. User folder cards retain a receipt without persisting an absolute path. Share that file again to resume work.
 
 ### Upgrading an older profile
 

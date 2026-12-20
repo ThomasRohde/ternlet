@@ -20,7 +20,7 @@ Open HTML or HTM, PDF, TXT, LOG, SVG, PNG, JPEG, GIF, WebP, AVIF, BMP and ICO fi
 
 Choose **Reload when file changes** on the tab menu or in file information. Ternlet checks the document’s modification time and size in the background. After a save settles, the tab reloads, discarding any unsaved page state. If the file disappears, monitoring continues until it returns. Monitoring stops when you turn it off, leave the file, close the tab or restart Ternlet. Changes to linked assets alone require a manual reload.
 
-WebView2 loads the file directly. Relative stylesheets, images and ordinary scripts work. Web apps that fetch local data or import modules may need a development server. HTML can run scripts and make network requests, so open files you trust. Local tabs are excluded from agent inspection, WebMCP and Canvas tab feeds. Regular browsing can save file paths in history, session data and favorites. Use InPrivate to avoid session and history entries.
+WebView2 loads the file directly. Relative stylesheets, images and ordinary scripts work. Web apps that fetch local data or import modules may need a development server. HTML can run scripts and make network requests, so open files you trust. Local tabs stay out of automatic agent context, website tool discovery, external MCP and Canvas tab feeds. The file icon beside the address lets you [attach a snapshot or share this document explicitly](../agent-files.md#share-an-open-document) with an embedded agent. Reloading ends live document access. Regular browsing can save file paths in history, session data and favorites. Use InPrivate to avoid session and history entries.
 
 ## Keep the pages you use
 

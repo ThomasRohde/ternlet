@@ -27,6 +27,8 @@ The following results are from a test of the Ternlet agent host on 20 December 2
 | Other OpenAI-compatible and local endpoints | Local Chat Completions HTTP fixture | Simulated user images, tool images and tools off. Actual model support depends on the endpoint. |
 | Custom ACP | Local subprocess fixture | Verified image negotiation and delivery, including rejection when the adapter omits support. No third-party custom agent was tested live. |
 
+The native Windows panel also used **OpenAI Direct API with gpt-4.1-mini** for [end-to-end checks](../tests/agent-files/README.md). It interpreted a pasted Windows bitmap, compared PDF and XLSX contents, combined a web tab with an attachment, read browser and shared-preview screenshots, and created and edited an HTML artifact. The other live rows cover the synthetic image through the agent host. No live result for those routes establishes the complete editing workflow.
+
 A provider can support the transport but still refuse a request because of the selected model, account access, usage limits or media size. A successful image prompt also says nothing about whether that adapter passes MCP image results to its model.
 
 ## Why the transports differ
