@@ -194,6 +194,52 @@ async fn client_timeout_closes_the_pending_page_approval() {
 }
 
 #[tokio::test]
+async fn both_stdio_connections_review_metadata_on_their_own_channel() {
+    let (public, mut commands) = start_mcp_hub().await.unwrap();
+    public.enable_permission_reviews();
+    let turn = public.agent_channel().unwrap();
+    let private = turn.hub();
+    private.enable_permission_reviews();
+    turn.publish(BrowserSnapshot::default());
+    for (client, embedded) in [(&public, false), (&private, true)] {
+        let mut stream = connect(client.stdio_bridge_addr()).await;
+        send(
+            &mut stream,
+            json!({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"browser_list_tabs","arguments":{}}}),
+        )
+        .await;
+        let cmd = tokio::time::timeout(Duration::from_secs(3), commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let command = match cmd {
+            McpCommand::Agent { stamp, command } => {
+                assert!(embedded && turn.owns(stamp));
+                *command
+            }
+            other => {
+                assert!(!embedded);
+                other
+            }
+        };
+        let McpCommand::ReviewRead {
+            tab_id: TabId(0),
+            tool_name,
+            response_tx,
+        } = command
+        else {
+            panic!("expected aggregate metadata review")
+        };
+        assert_eq!(tool_name, "browser_list_tabs");
+        response_tx.send(Err("blocked in fixture".into())).unwrap();
+        let result = response(&mut stream, 2).await;
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["content"][0]["text"], "blocked in fixture");
+    }
+}
+
+#[tokio::test]
 async fn embedded_stdio_advertises_only_the_bound_inventory() {
     let (public, _) = start_mcp_hub().await.unwrap();
     let turn = public.agent_channel().unwrap();

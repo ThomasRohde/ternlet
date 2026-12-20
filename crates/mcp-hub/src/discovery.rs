@@ -1,6 +1,6 @@
 //! Describe what the current tab exposes without treating an empty registry as
 //! evidence that a site lacks WebMCP. Page hints never grant access.
-use super::{BrowserSnapshot, SharedHubState, TabExposurePolicy, active_tool_alias};
+use super::{BrowserSnapshot, TabExposurePolicy, active_tool_alias, private_tools, turn};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
@@ -75,7 +75,7 @@ struct Wait {
     timeout_ms: Option<u64>,
 }
 
-pub(super) async fn page_info(shared: &SharedHubState, args: Value) -> Result<String, String> {
+pub(super) async fn page_info(shared: &turn::Call<'_>, args: Value) -> Result<String, String> {
     let explicit = args.get("tabId").is_some();
     let wait: Wait = serde_json::from_value(args.clone())
         .map_err(|e| format!("Invalid page info options: {e}"))?;
@@ -134,6 +134,7 @@ pub(super) async fn page_info(shared: &SharedHubState, args: Value) -> Result<St
                 && ((wait.wait_for_ready && snap.discovery.loading)
                     || tool.is_some_and(|name| {
                         !snap.active_tools.iter().any(|t| {
+                            !private_tools::reserved(&t.name) &&
                             active_tool_alias(snap, &t.name, namespaced)
                                 .as_deref()
                                 .unwrap_or(&t.name)
@@ -141,12 +142,19 @@ pub(super) async fn page_info(shared: &SharedHubState, args: Value) -> Result<St
                         })
                     }));
             if !pending || Instant::now() >= deadline {
-                Some(describe(snap, exposed, pending, namespaced))
+                let pin = shared.read_reviews.pin(id);
+                if pin.is_some() && !exposed {
+                    return Err("The active tab is unavailable to browser tools.".into());
+                }
+                Some((describe(snap, exposed, pending, namespaced), pin))
             } else {
                 None
             }
         };
-        if let Some(data) = data {
+        if let Some((data, pin)) = data {
+            if let Some(pin) = pin {
+                pin.approve(shared, "browser_get_page_info").await?;
+            }
             return serde_json::to_string_pretty(&data).map_err(|e| e.to_string());
         }
         let _ = timeout_at(deadline, changed).await;
@@ -181,7 +189,7 @@ fn describe(snap: &BrowserSnapshot, exposed: bool, timed_out: bool, namespaced: 
         "hasSiteToolsControl": discovery.has_site_tools_control,
         "nativeToolCount": discovery.native_count,
         "toolHint": discovery.guidance(custom),
-        "webmcpTools": tools.iter().map(|t| json!({
+        "webmcpTools": tools.iter().filter(|t| !private_tools::reserved(&t.name)).map(|t| json!({
             "name": active_tool_alias(snap, &t.name, namespaced).as_deref().unwrap_or(&t.name),
             "description": t.description, "source": t.source,
             "isCustom": t.source.is_custom(), "readOnly": t.is_read_only(),

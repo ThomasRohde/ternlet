@@ -103,6 +103,7 @@ impl AgentChannel {
         }
         snapshot.tabs.retain(|t| t.id != tab);
         snapshot.all_tab_tools.retain(|t| t.id != tab);
+        self.hub.shared.read_reviews.invalidate(Some(tab));
         self.gate().send_modify(|g| {
             g.stamp.sequence += 1;
             g.changed.insert(tab, g.stamp.sequence);
@@ -218,6 +219,7 @@ impl McpHubHandle {
         let stdio_bridge_addr = format!("{}/{}", tcp.local_addr()?, token);
         let shared = Arc::new(SharedHubState {
             tool_policy: Default::default(),
+            read_reviews: Default::default(),
             snapshot: RwLock::new(BrowserSnapshot::default()),
             cmd_tx: self.shared.cmd_tx.clone(),
             tools_changed_tx: broadcast::channel(32).0,
@@ -308,6 +310,9 @@ pub(super) struct Call<'a> {
     // Recorded when the router resolves the command, not inferred from
     // tool argument names. Page tools can themselves have a "tabId" field.
     target: OnceLock<TabId>,
+    // Keep the pin past the approval itself, including any subsequent
+    // UI lookup and a parked provider waiting for permission to resume.
+    read: OnceLock<watch::Receiver<()>>,
 }
 
 impl std::ops::Deref for Call<'_> {
@@ -318,7 +323,23 @@ impl std::ops::Deref for Call<'_> {
 }
 
 impl Call<'_> {
+    pub(super) fn bind_read(&self, validity: watch::Receiver<()>) -> Result<(), String> {
+        self.read.set(validity).map_err(|_| "Read already reviewed")?;
+        self.ensure_current()
+    }
+
+    pub(super) fn read_revision(&self) -> Option<watch::Receiver<()>> {
+        self.read.get().cloned()
+    }
+
+    fn read_expired(&self) -> bool {
+        self.read.get().is_some_and(|pin| pin.has_changed().is_err())
+    }
+
     fn current(&self, gate: &Gate) -> bool {
+        if self.read_expired() {
+            return false;
+        }
         let Some(stamp) = self.stamp else {
             return true;
         };
@@ -330,7 +351,7 @@ impl Call<'_> {
     }
 
     pub(super) fn ensure_current(&self) -> Result<(), String> {
-        if self
+        if self.read_expired() || self
             .agent
             .as_ref()
             .is_some_and(|gate| !self.current(&gate.borrow()))
@@ -342,14 +363,28 @@ impl Call<'_> {
 
     pub(super) async fn send(&self, command: McpCommand) -> Result<(), String> {
         const OFFLINE: &str = "Browser UI is no longer running";
+        if self.read_expired() {
+            return Err(CHANGED.into());
+        }
         let Some(stamp) = self.stamp else {
             return self.cmd_tx.send(command).map_err(|_| OFFLINE.into());
         };
         let Some(tab) = command.embedded_target() else {
             return Err("This command is unavailable to embedded agents.".into());
         };
-        if !matches!(command, McpCommand::Describe { .. }) {
-            self.target.set(tab).map_err(|_| "Command already routed")?;
+        match &command {
+            // Aggregate reads retain the whole-inventory stamp. An explicit
+            // read and its follow-up operation must use the very same tab.
+            McpCommand::Describe { .. } | McpCommand::ReviewRead { .. } if tab == TabId(0) => {}
+            McpCommand::Describe { .. }
+            | McpCommand::ReviewRead { .. }
+            | McpCommand::GetAuthoringSkill { .. }
+            | McpCommand::GetSiteSkill { .. } => {
+                if *self.target.get_or_init(|| tab) != tab {
+                    return Err(CHANGED.into());
+                }
+            }
+            _ => self.target.set(tab).map_err(|_| "Command already routed")?,
         }
         // The scheduler can park the turn while arguments are validated.
         // Hold the read guard through the nonblocking enqueue so it cannot
@@ -382,9 +417,12 @@ pub(super) async fn execute(
         state,
         stamp: None,
         target: OnceLock::new(),
+        read: OnceLock::new(),
     };
     let Some(sender) = &state.agent else {
-        return route_tool(&call, name, args).await;
+        let output = route_tool(&call, name, args).await?;
+        call.ensure_current()?;
+        return Ok(output);
     };
     let mut rx = sender.subscribe();
     let arrival = rx.borrow().stamp;

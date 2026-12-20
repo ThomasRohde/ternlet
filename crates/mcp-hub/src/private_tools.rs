@@ -57,6 +57,9 @@ impl AgentChannel {
         let hub = self.hub();
         let mut current = hub.shared.tool_policy.write().expect("agent tools");
         if *current != policy {
+            if !policy.browser {
+                hub.shared.read_reviews.invalidate(None);
+            }
             *current = policy;
             drop(current);
             hub.notify_tool_list_changed();

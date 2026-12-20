@@ -5,6 +5,7 @@ mod discovery;
 mod output;
 mod private_tools;
 pub use private_tools::{AgentTools, RichReply};
+mod read_review;
 mod turn;
 pub use turn::{AgentChannel, TurnStamp};
 
@@ -96,7 +97,7 @@ pub enum SkillScope {
     Site,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BrowserSnapshot {
     pub active_tab: TabId,
     pub active_url: String,
@@ -137,6 +138,13 @@ pub enum McpCommand {
         name: String,
         args: Value,
         response_tx: oneshot::Sender<Result<RichReply, String>>,
+    },
+    /// Validate a metadata read before its result can leave the hub.
+    /// Tab zero is an aggregate browser read, never the active tab.
+    ReviewRead {
+        tab_id: TabId,
+        tool_name: String,
+        response_tx: oneshot::Sender<Result<(), String>>,
     },
     Describe {
         args: Value,
@@ -217,8 +225,10 @@ impl McpCommand {
     /// Tab zero denotes a browser-wide operation, never a document.
     pub fn embedded_target(&self) -> Option<TabId> {
         match self {
-            Self::Describe { .. } | Self::LocalTool { .. } => Some(TabId(0)),
-            Self::RunCdp { tab_id, .. }
+            Self::LocalTool { .. } => Some(TabId(0)),
+            Self::Describe { args, .. } => Some(read_review::describe_target(args)),
+            Self::ReviewRead { tab_id, .. }
+            | Self::RunCdp { tab_id, .. }
             | Self::InvokePageTool { tab_id, .. }
             | Self::SaveCustomTools { tab_id, .. }
             | Self::DeleteCustomTools { tab_id, .. }
@@ -234,6 +244,7 @@ impl McpCommand {
 
 struct SharedHubState {
     tool_policy: RwLock<AgentTools>,
+    read_reviews: read_review::Reviews,
     agent: Option<tokio::sync::watch::Sender<turn::Gate>>,
     snapshot: RwLock<BrowserSnapshot>,
     cmd_tx: mpsc::UnboundedSender<McpCommand>,
@@ -343,6 +354,7 @@ impl McpHubHandle {
     pub fn update_snapshot(&self, next: BrowserSnapshot) {
         let tools_changed = {
             let mut guard = self.shared.snapshot.write().expect("snapshot lock poisoned");
+            self.shared.read_reviews.update(&guard, &next);
             let changed = guard.active_tab != next.active_tab
                 || guard.active_origin != next.active_origin
                 || guard.exposure_policy != next.exposure_policy
@@ -463,6 +475,7 @@ pub async fn start_mcp_hub() -> Result<(McpHubHandle, mpsc::UnboundedReceiver<Mc
 
     let shared = Arc::new(SharedHubState {
         tool_policy: Default::default(),
+        read_reviews: Default::default(),
         agent: None,
         snapshot: RwLock::new(BrowserSnapshot::default()),
         cmd_tx,
@@ -1163,26 +1176,9 @@ async fn route_tool(
     }
     shared.check_page_script_args(name, &args)?;
     let builtin = match name {
-        "ternlet_describe" => {
-            let (response_tx, response_rx) = oneshot::channel();
-            shared
-                .send(McpCommand::Describe { args, response_tx })
-                .await?;
-            match tokio::time::timeout(Duration::from_secs(5), response_rx).await {
-                Ok(Ok(reply)) => reply,
-                _ => Err("Browser discovery expired or this turn lost access".into()),
-            }
-        }
+        "ternlet_describe" => read_review::describe(shared, args).await,
         "browser_get_page_info" => discovery::page_info(shared, args).await,
-        "browser_list_tabs" => {
-            let tabs = shared
-                .snapshot
-                .read()
-                .expect("snapshot lock poisoned")
-                .tabs
-                .clone();
-            Ok(serde_json::to_string_pretty(&tabs).unwrap_or_default())
-        }
+        "browser_list_tabs" => read_review::list_tabs(shared).await,
         "browser_switch_tab" if shared.agent.is_some() => {
             return Err("The user controls the visible tab. Use tabId or a tabN__ tool for explicitly available tabs.".into());
         }
@@ -1207,11 +1203,7 @@ async fn route_tool(
                     response_tx,
                 })
                 .await?;
-            match tokio::time::timeout(Duration::from_secs(10), response_rx).await {
-                Ok(Ok(Ok(msg))) => Ok(msg),
-                Ok(Ok(Err(err))) => Err(err),
-                _ => Err("Switch tab command timed out".to_string()),
-            }
+            read_review::response(shared, name, response_rx).await
         }
         "browser_navigate" => {
             let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
@@ -1226,11 +1218,9 @@ async fn route_tool(
                     response_tx,
                 })
                 .await?;
-            match tokio::time::timeout(Duration::from_secs(15), response_rx).await {
-                Ok(Ok(Ok(final_url))) => Ok(format!("Navigated {tab_id} to {final_url}")),
-                Ok(Ok(Err(err))) => Err(err),
-                _ => Err("Navigation command timed out".to_string()),
-            }
+            read_review::response(shared, name, response_rx)
+                .await
+                .map(|url| format!("Navigated {tab_id} to {url}"))
         }
         "browser_read_page" => {
             let tab_id = resolve_target_tab_id(shared, &args)?;
@@ -1525,40 +1515,8 @@ async fn route_tool(
                 )),
             }
         }
-        "browser_get_authoring_skill" => {
-            let tab_id = if shared.agent.is_some() || args.get("tabId").is_some() {
-                Some(resolve_target_tab_id(shared, &args)?)
-            } else {
-                resolve_target_tab_id(shared, &args).ok()
-            };
-            let (response_tx, response_rx) = oneshot::channel();
-            shared
-                .send(McpCommand::GetAuthoringSkill {
-                    tab_id,
-                    response_tx,
-                })
-                .await?;
-            match tokio::time::timeout(Duration::from_secs(10), response_rx).await {
-                Ok(Ok(Ok(skill))) => Ok(skill),
-                Ok(Ok(Err(err))) => Err(err),
-                _ => Err("Failed to load custom tools authoring skill".to_string()),
-            }
-        }
-        "browser_get_site_skill" => {
-            let tab_id = resolve_target_tab_id(shared, &args)?;
-            let (response_tx, response_rx) = oneshot::channel();
-            shared
-                .send(McpCommand::GetSiteSkill {
-                    tab_id,
-                    response_tx,
-                })
-                .await?;
-            match tokio::time::timeout(Duration::from_secs(10), response_rx).await {
-                Ok(Ok(Ok(skill))) => Ok(skill),
-                Ok(Ok(Err(err))) => Err(err),
-                _ => Err("Failed to load per-site skill".to_string()),
-            }
-        }
+        "browser_get_authoring_skill" | "browser_get_site_skill" =>
+            read_review::skill(shared, name, &args).await,
         "browser_propose_skill_update" => {
             let scope = match args
                 .get("scope")

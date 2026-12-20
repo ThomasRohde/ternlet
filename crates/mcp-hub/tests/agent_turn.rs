@@ -13,6 +13,8 @@ use webmcp_protocol::{TabId, ToolContentBlock, ToolInvocationResult};
 
 #[path = "agent_turn/parallel.rs"]
 mod parallel;
+#[path = "agent_turn/read_review.rs"]
+mod read_review;
 
 #[tokio::test]
 async fn local_tools_bind_to_one_live_channel_and_transfer_images() {
