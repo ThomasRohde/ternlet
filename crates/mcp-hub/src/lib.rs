@@ -3,6 +3,8 @@
 
 mod discovery;
 mod output;
+mod private_tools;
+pub use private_tools::{AgentTools, RichReply};
 mod turn;
 pub use turn::{AgentChannel, TurnStamp};
 
@@ -130,6 +132,12 @@ impl Default for BrowserSnapshot {
 /// Commands dispatched from an MCP client or Direct LLM runner into the GPUI browser UI.
 pub enum McpCommand {
     Agent { stamp: TurnStamp, command: Box<McpCommand> },
+    /// Only enqueued inside Agent. The receiving session owns all grants.
+    LocalTool {
+        name: String,
+        args: Value,
+        response_tx: oneshot::Sender<Result<RichReply, String>>,
+    },
     Describe {
         args: Value,
         response_tx: oneshot::Sender<Result<String, String>>,
@@ -209,7 +217,7 @@ impl McpCommand {
     /// Tab zero denotes a browser-wide operation, never a document.
     pub fn embedded_target(&self) -> Option<TabId> {
         match self {
-            Self::Describe { .. } => Some(TabId(0)),
+            Self::Describe { .. } | Self::LocalTool { .. } => Some(TabId(0)),
             Self::RunCdp { tab_id, .. }
             | Self::InvokePageTool { tab_id, .. }
             | Self::SaveCustomTools { tab_id, .. }
@@ -225,6 +233,7 @@ impl McpCommand {
 }
 
 struct SharedHubState {
+    tool_policy: RwLock<AgentTools>,
     agent: Option<tokio::sync::watch::Sender<turn::Gate>>,
     snapshot: RwLock<BrowserSnapshot>,
     cmd_tx: mpsc::UnboundedSender<McpCommand>,
@@ -266,7 +275,7 @@ async fn await_with_approval_timeout<T>(
 }
 
 /// Lightweight OpenAI-compatible tool spec for Direct LLM API callers.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EffectiveToolSpec {
     pub name: String,
     pub description: String,
@@ -362,27 +371,24 @@ impl McpHubHandle {
             .read()
             .expect("snapshot lock poisoned")
             .clone();
-        collect_exposed_rmcp_tools(&snap, self.shared.agent.is_some())
+        self.shared.exposed_tools(&snap)
             .into_iter()
             .map(|t| {
-                let mut spec = EffectiveToolSpec {
+                EffectiveToolSpec {
                     name: t.name.into_owned(),
                     description: t.description.map(|d| d.into_owned()).unwrap_or_default(),
                     parameters: Value::Object((*t.input_schema).clone()),
-                };
-                if spec.name == "browser_capture_screenshot" {
-                    spec.description = "Save a PNG screenshot of the tab viewport and return the local file path and byte count.".into();
-                    if let Some(fields) = spec.parameters["properties"].as_object_mut() {
-                        fields.remove("includeImage");
-                    }
                 }
-                spec
             })
             .collect()
     }
 
     /// Execute any exposed tool directly through the same router & HITL gate as MCP clients.
     pub async fn execute_tool_direct(&self, name: &str, args: Value) -> Result<String, String> {
+        self.execute_tool_rich(name, args).await.map(|(text, _)| text)
+    }
+
+    pub async fn execute_tool_rich(&self, name: &str, args: Value) -> Result<RichReply, String> {
         // A stopped or disconnected in-process runner drops this future. Its
         // session events may already be detached from the UI at that point.
         struct OnCancel<'a>(Option<&'a mpsc::UnboundedSender<McpCommand>>);
@@ -396,7 +402,7 @@ impl McpHubHandle {
         let mut on_cancel = OnCancel(Some(&self.shared.cmd_tx));
         let result = turn::execute(&self.shared, name, args)
             .await
-            .map(|result| result.text);
+            .and_then(ToolOutput::into_rich);
         on_cancel.0 = None;
         result
     }
@@ -455,6 +461,7 @@ pub async fn start_mcp_hub() -> Result<(McpHubHandle, mpsc::UnboundedReceiver<Mc
     let handoff_token = load_or_create_handoff_token();
 
     let shared = Arc::new(SharedHubState {
+        tool_policy: Default::default(),
         agent: None,
         snapshot: RwLock::new(BrowserSnapshot::default()),
         cmd_tx,
@@ -1038,7 +1045,7 @@ impl ServerHandler for McpHubHandler {
             .expect("snapshot lock poisoned")
             .clone();
         Ok(ListToolsResult {
-            tools: collect_exposed_rmcp_tools(&snap, self.shared.agent.is_some()),
+            tools: self.shared.exposed_tools(&snap),
             ..Default::default()
         })
     }
@@ -1144,6 +1151,13 @@ async fn route_tool(
     name: &str,
     args: Value,
 ) -> Result<ToolOutput, String> {
+    if private_tools::reserved(name) {
+        return private_tools::execute(shared, name, args).await;
+    }
+    if shared.agent.is_some() && !shared.browser_enabled()
+        && builtin_browser_tools().iter().any(|t| t.name == name) {
+        return Err("Browser tools are off for this chat.".into());
+    }
     let builtin = match name {
         "ternlet_describe" => {
             let (response_tx, response_rx) = oneshot::channel();
@@ -1323,6 +1337,16 @@ async fn route_tool(
             let Some(Value::String(b64)) = val.get_mut("data").map(Value::take) else {
                 return Err("CDP Page.captureScreenshot returned no image data".to_string());
             };
+            if shared.agent.is_some() {
+                let bytes = base64_decode_simple(&b64).map_err(|_| "Invalid screenshot")?;
+                if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() > 8 * 1024 * 1024 {
+                    return Err("Invalid screenshot or PNG larger than 8 MiB.".into());
+                }
+                return Ok(ToolOutput::screenshot(
+                    serde_json::json!({"tabId":tab_id.0, "bytes":bytes.len(),"imageIncluded":include_image}).to_string(),
+                    include_image.then_some(b64),
+                ));
+            }
             let shot_dir = std::env::var("LOCALAPPDATA")
                 .map(|d| data_root(std::path::Path::new(&d)).join("screenshots"))
                 .unwrap_or_else(|_| std::env::temp_dir().join("Ternlet-screenshots"));
@@ -1612,6 +1636,9 @@ async fn execute_page_tool(
     name: &str,
     args: Value,
 ) -> Result<ToolOutput, String> {
+    if shared.agent.is_some() && !shared.websites_enabled() {
+        return Err("Website tools are off for this chat.".into());
+    }
     // Resolve target tab + WebMCP tool (either active tab or namespaced background tab)
     let (tab_id, registration) = {
         let guard = shared.snapshot.read().expect("snapshot lock poisoned");

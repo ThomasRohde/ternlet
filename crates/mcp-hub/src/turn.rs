@@ -217,6 +217,7 @@ impl McpHubHandle {
         let endpoint_url = format!("http://{}{route}", http.local_addr()?);
         let stdio_bridge_addr = format!("{}/{}", tcp.local_addr()?, token);
         let shared = Arc::new(SharedHubState {
+            tool_policy: Default::default(),
             snapshot: RwLock::new(BrowserSnapshot::default()),
             cmd_tx: self.shared.cmd_tx.clone(),
             tools_changed_tx: broadcast::channel(32).0,

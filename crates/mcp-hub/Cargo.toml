@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22"
 axum.workspace = true
 chrono.workspace = true
 rmcp.workspace = true

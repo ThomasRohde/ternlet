@@ -1,4 +1,5 @@
 //! Keep the page's JSON separate from its text rendering until the caller is known.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
 use webmcp_protocol::{ToolContentBlock, ToolInvocationResult};
@@ -7,7 +8,7 @@ use webmcp_protocol::{ToolContentBlock, ToolInvocationResult};
 pub(super) struct ToolOutput {
     pub text: String,
     structured: Option<Value>,
-    png: Option<String>,
+    image: Option<(String, String)>,
 }
 
 impl ToolOutput {
@@ -15,21 +16,40 @@ impl ToolOutput {
         Self {
             text,
             structured: None,
-            png: None,
+            image: None,
         }
     }
 
     pub fn screenshot(text: String, png: Option<String>) -> Self {
         Self {
-            png,
+            image: png.map(|data| ("image/png".to_owned(), data)),
             ..Self::plain(text)
         }
     }
 
+    pub fn rich((text, image): super::RichReply) -> Self {
+        Self {
+            text,
+            image: image.map(|(mime, bytes)| (mime, STANDARD.encode(bytes))),
+            structured: None,
+        }
+    }
+
+    pub fn into_rich(self) -> Result<super::RichReply, String> {
+        let image = match self.image {
+            Some((mime, encoded)) => Some((
+                mime,
+                STANDARD.decode(encoded).map_err(|_| "Invalid image data")?,
+            )),
+            None => None,
+        };
+        Ok((self.text, image))
+    }
+
     pub fn into_mcp(self) -> CallToolResult {
         let mut content = vec![ContentBlock::text(self.text)];
-        if let Some(data) = self.png {
-            content.push(ContentBlock::image(data, "image/png"));
+        if let Some((mime, data)) = self.image {
+            content.push(ContentBlock::image(data, mime));
         }
         let mut result = CallToolResult::success(content);
         result.structured_content = self.structured;
@@ -117,7 +137,7 @@ impl ToolOutput {
         Ok(Self {
             text,
             structured,
-            png,
+            image: png.map(|data| ("image/png".to_owned(), data)),
         })
     }
 }

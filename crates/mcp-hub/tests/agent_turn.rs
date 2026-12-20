@@ -14,6 +14,43 @@ use webmcp_protocol::{TabId, ToolContentBlock, ToolInvocationResult};
 #[path = "agent_turn/parallel.rs"]
 mod parallel;
 
+#[tokio::test]
+async fn local_tools_bind_to_one_live_channel_and_transfer_images() {
+    let (public, mut rx) = start_mcp_hub().await.unwrap();
+    let bound = public.agent_channel().unwrap();
+    let other = public.agent_channel().unwrap();
+    let name = "ternlet_local_files_read";
+    let mut snap = snapshot(1, &[]);
+    snap.active_tools[0].name = name.into();
+    public.update_snapshot(snap.clone());
+    bound.publish(snap.clone());
+    other.publish(snap);
+    bound.configure_tools(mcp_hub::AgentTools {
+        browser: false, websites: false,
+        local: vec![mcp_hub::EffectiveToolSpec {
+            name: name.into(), description:"Read".into(), parameters:json!({"type":"object"}),
+        }],
+    });
+    for denied in [public, other.hub()] {
+        assert!(!denied.list_effective_tools().iter().any(|t| t.name == name));
+        assert!(denied.execute_tool_direct(name, json!({})).await.is_err());
+    }
+    let client = bound.hub();
+    assert_eq!(client.list_effective_tools().len(), 1);
+    assert!(client.execute_tool_direct("browser_list_tabs", json!({})).await.is_err());
+    assert!(client.execute_tool_direct("tab1__lookup", json!({})).await.is_err());
+    let job = tokio::spawn(async move { client.execute_tool_rich(name, json!({})).await });
+    let McpCommand::Agent { stamp, command } = timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap() else { panic!() };
+    assert!(bound.accepts(stamp, TabId(0)) && !other.owns(stamp));
+    let McpCommand::LocalTool { response_tx, .. } = *command else { panic!() };
+    let reply = ("Example".to_string(), Some(("image/jpeg".to_string(), vec![255,216,255])));
+    response_tx.send(Ok(reply.clone())).unwrap();
+    assert_eq!(job.await.unwrap().unwrap(), reply);
+    let expired = bound.hub();
+    drop(bound);
+    assert!(expired.execute_tool_rich(name, json!({})).await.is_err());
+}
+
 fn page(id: u64) -> TabToolsSnapshot {
     let origin = format!("https://site{id}.example");
     TabToolsSnapshot{
