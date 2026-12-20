@@ -15,6 +15,8 @@ A workspace gives the selected agent in this conversation access to the files be
 
 In the agent panel, choose **+ → Add workspace folder**, pick a folder and select a permission. Open the workspace indicator to see all granted folders and change access. A conversation supports up to eight user-selected folders. Revoke a folder to stop the active turn and withdraw its grant. Changing a permission also invalidates proposals from the previous permission.
 
+The table gives the upper limit of each folder grant. **Yes** means the [permission mode](agent-permissions.md#choose-a-mode) can allow the operation automatically. **Balanced** asks before changes to a user folder. **Trusted** can automate ordinary changes only with **Allow changes**. **Ask** reviews even reads. In **Custom**, choose shared reads and eligible folder edits separately. A website rule has no effect on a folder.
+
 | Operation | Read only | Ask before changes | Allow changes |
 | --- | --- | --- | --- |
 | List, inspect, read and search | Yes | Yes | Yes |

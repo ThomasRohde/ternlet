@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Choose Ask, Balanced, Trusted or Custom in the agent composer. Set defaults by agent or profile, inspect recent decisions and revoke rules in **Manage permissions…**.
+- Allow eligible tools for a task or conversation, or trust an application's current tools for the browser session or across restarts. On GitHub Pages, trust follows the project path.
+- Review website changes, browser actions, workspace diffs, clipboard requests and outgoing local information in native cards. Press Ctrl+I to focus a waiting review.
+
+### Changed
+
+- Verified Antigravity ACP requests can proceed to Ternlet's private tool checks without a redundant provider question. Independent provider actions retain their own review.
+- Previous site blocks remain effective. Earlier broad approvals appear as inactive rules that you can remove or narrow. The previous option to review all reads maps to Ask.
+
 ## [1.22.1] - 2026-12-20
 
 ### Added

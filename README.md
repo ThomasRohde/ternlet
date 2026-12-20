@@ -145,6 +145,14 @@ Ask a tool-capable agent to build a self-contained HTML dashboard. Open the gene
 
 [Walkthrough and screenshots](docs/agent-files.md) · [File formats](docs/agent-document-formats.md) · [Tested providers](docs/agent-provider-support.md) · [Permissions](docs/agent-file-security.md)
 
+### Agent permissions
+
+Open the shield in the composer. **Balanced** allows ordinary reads and asks before changing a website. Choose **Ask** to review calls individually. For a modelling session, open the application, check its address and choose **Trust for browser session**. This switches the chat to **Trusted** and permits ordinary edits with the tools currently registered there. **Custom** lets you choose categories individually.
+
+**Tools** sets what the agent can access. **Agent permissions** determines which operations need a decision. A provider's own **Provider mode** lives in the model menu. In **Manage permissions…**, open **Rules** to revoke access or **Activity** to see why a call ran or stopped. Local data disclosure, destructive operations and installing code still require review.
+
+[Permissions guide and Kinetic Studio walkthrough](docs/agent-permissions.md) · [Provider compatibility](docs/agent-permission-providers.md) · [Verification results](docs/agent-permission-verification.md)
+
 ### Universal AI Browsing & Embedded Multi-Agent Workspace (`agent-host` + `mcp-hub`)
 
 Choose the default provider for new chats under **Settings → Parallel Agents**. Each regular tab keeps its own provider and available model and reasoning choices. The profile also keeps a menu of choices for each provider. You can pick from the saved menu while offline. For a new agent, open the model menu in the composer and choose **Connect to load models**. You can also choose **Refresh models** to update a saved menu. Neither action sends a chat message.
@@ -165,7 +173,7 @@ Direct API reads `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` only
 - **Universal Web Tools (Every Website):** `browser_read_page` (clean Markdown extraction), `browser_get_selection`, `browser_extract_links`, and `browser_capture_screenshot` work on any open tab, whether or not the site implements WebMCP.
 - **Native Webpage Right-Click AI Menu:** Right-click any text selection or webpage to choose **Ask AI Agent about selection** or **Summarize page with AI Agent**.
 - **Multi-tab context and saved chats.** Attach tabs from the composer `+` menu. The agent can read attached tabs without selecting them. Reopening a saved chat restores the transcript and starts a fresh agent session on the next prompt. Include any earlier details the agent will need.
-- **Human-in-the-Loop (HITL) Safety & Origin Memory:** Mutating WebMCP tools show inline approval cards (**Allow Once**, **Always Allow Origin**, **Deny**, **Block Origin**) persisted per profile, with optional auto-approval for `readOnlyHint: true` tools.
+- **Review a tool call.** Check the target tab, address and arguments. Choose **Allow once** or **Deny**. Eligible website operations also offer task, conversation and saved rules. Applications on GitHub Pages have separate scopes.
 
 ### Browse while your agents work
 
@@ -201,7 +209,7 @@ Ternlet prefers `codex-acp` and points it at your installed Codex CLI. Set `CODE
 
 Check the CLI version and sign-in method in the agent header and select a model in the composer. If Codex rejects a model, select another and use **Restore prompt** to review the request before sending it again. **Reconnect** starts a fresh session. Neither action replays previous tool calls.
 
-ACP permission cards apply to one request. Closing the session or stopping the turn declines outstanding cards. Website approval preferences are separate.
+ACP providers can ask their own questions. Ternlet shows only supported choices with a known scope. For a verified Antigravity request, Ternlet can forward the operation once and check it at the private tool boundary. Closing the session or stopping the turn retires outstanding questions.
 
 To run the opt-in integration checks, install both tools, sign in with Codex, then run the following command. The tests use your account and consume model usage. They start a local MCP hub with a synthetic tab, check a greeting, retrieve the random tab title, verify recall and stop a running turn.
 
@@ -241,7 +249,7 @@ Browser shortcuts work in the native window and when focus is inside a WebView2 
 | `Ctrl+F` | Find in Page |
 | `Ctrl+J` | Toggle Downloads bar |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom In / Zoom Out / Reset Zoom |
-| `Ctrl+I` | Focus Agent Chat composer |
+| `Ctrl+I` | Focus the first waiting review, otherwise the agent composer |
 | `Ctrl+Shift+K` | Open Agents. Use ↑ and ↓ to choose a task, Enter to visit and Esc to dismiss. |
 | `Ctrl+Shift+I` | Open the Page tools drawer (WebMCP Tools Inspector) |
 | `Ctrl+B` | Toggle AI side panel |

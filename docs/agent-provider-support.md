@@ -1,5 +1,7 @@
 # Agent providers and file input
 
+For approval choices, verified Antigravity forwarding and provider execution modes, see the [provider permission matrix](agent-permission-providers.md). The attachment checks below cover a different feature.
+
 ## What reaches the model
 
 An attachment is a snapshot. The host sends a display name and the relevant content. A tool-enabled conversation can also use an opaque reference to request more sections or inspect the original snapshot. A workspace grant, live document share or generated artifact is a separate capability.

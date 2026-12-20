@@ -1,12 +1,12 @@
 # Provider permissions in Ternlet
 
-A provider may ask whether it can send a tool call. Ternlet decides separately whether the actual tool can run. The **Tools** panel controls which capabilities are available. **Agent permissions** govern operations within that access. The provider's **Mode** menu, when offered, changes how the external agent works. Ternlet does not change that mode when you trust an application.
+A provider may ask whether it can send a tool call. Ternlet decides separately whether the actual tool can run. The **Tools** panel controls which capabilities are available. [Agent permissions](agent-permissions.md) govern operations within that access. The **Provider mode** section of the model menu, when offered, changes how the external agent works. Ternlet does not change that mode when you trust an application.
 
 A provider approval cannot enable disabled tools, select a website or workspace, authorize shell access through an application grant, or waive a sensitive disclosure review. An external agent can have its own tools, permissions and saved settings. Ternlet controls only the capabilities it supplies.
 
 ## Compatibility matrix
 
-Results below distinguish live provider checks on Windows on 20 December 2026 from installed adapter inspection and offline protocol fixtures. The live checks used disposable working directories and synthetic tools. The desktop verification report covers the native application and Kinetic Studio.
+Results below distinguish live provider checks on Windows on 20 December 2026 from installed adapter inspection and offline protocol fixtures. The host checks used disposable working directories and synthetic tools. The [desktop verification report](agent-permission-verification.md) covers separate runs with the native application and real Kinetic Studio tools.
 
 | Route and installed version | Identity and provider choices | What happens in Ternlet | Evidence |
 | --- | --- | --- | --- |
@@ -19,9 +19,15 @@ Results below distinguish live provider checks on Windows on 20 December 2026 fr
 | [Gemini CLI ACP](https://geminicli.com/docs/cli/acp-mode/) 0.65.0 | Current documentation describes `_meta["gemini-cli"].mcp` with server and tool names. The installed permission mapper omits this metadata. It has separate tool, server and saved choices. | Review once. A tool-only Gemini session choice is available only with the documented structured Ternlet target and matching option ID. Server-wide and permanently saved choices are excluded. | Installed adapter inspection and protocol fixtures. No live permission claim. |
 | [Custom ACP](https://agentclientprotocol.com/protocol/v1/tool-calls) | The executable chooses its options, metadata and modes. Labels and names are untrusted. | Explicit one-time review when available. No Antigravity forwarding, implicit persistence or inferred permission from a matching name. | Local subprocess fixtures including concurrent sessions, cancellation and stale responses. |
 | [Native Claude Messages API](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) | Structured client tool use with call ID, name and input. | Ternlet receives the operation directly. No separate ACP decision. | Offline streaming fixture. |
-| [OpenAI-compatible APIs](https://developers.openai.com/api/docs/guides/function-calling) and local models | Function call ID, name and JSON arguments. Actual model support varies. | Ternlet receives the operation directly. No ACP decision. Tools-off conversations reject unsolicited calls. | Offline Chat Completions fixture. |
+| [OpenAI-compatible APIs](https://developers.openai.com/api/docs/guides/function-calling) and local models | Function call ID, name and JSON arguments. Actual model support varies. | Ternlet receives the operation directly. No ACP decision. Tools-off conversations reject unsolicited calls. | Live OpenAI Chat Completions and offline fixtures. Local models were not tested live. |
 
-The earlier [attachment compatibility checks](agent-provider-support.md) encountered a Copilot usage limit and a Gemini client compatibility error. They did not verify permission behavior for either provider. Credentials, usage limits, model support and external configuration can change the observed results.
+In native Balanced runs with Antigravity, Codex ACP, Claude Code ACP and OpenAI Chat Completions, a blank Studio project received a red cube after one visible edit review. Claude repeated one failed inspection. Only Antigravity sent provider permission requests for those probes. The API run used `gpt-4.1-mini`. The [attachment compatibility checks](agent-provider-support.md) encountered a Copilot usage limit and a Gemini client compatibility error. They did not verify permission behavior for either provider. Credentials, usage limits, model support and external configuration can change the observed results.
+
+### Provider execution and persistence
+
+The ACP session advertises the modes and choices that the adapter supports. Selecting a mode in the provider menu sends a provider session update. Choices such as a provider plan mode, model or effort setting do not supply a Ternlet capability. For the CLI fallbacks the launch arguments determine the execution policy. The direct APIs return structured calls for Ternlet to execute and have no external process-mode selector.
+
+Ternlet can remember an application or tool rule in the browser profile. It does not write external provider permission files. Codex and Gemini can offer specific provider-session options when the adapter supplies their structured metadata and option IDs. Claude settings updates, Copilot's ambiguous “always” scope and unknown persistent options are excluded. A new ACP connection can end a provider-session approval even within one Ternlet conversation. If a provider offers no understood positive response, the user can decline or cancel.
 
 ## How Antigravity forwarding works
 
@@ -33,10 +39,13 @@ The actual MCP request carries its own arguments. At that boundary Ternlet resol
 
 ### When a separate provider question remains
 
+Ternlet reads **Approval Wait Time** when each ACP question arrives. At the deadline Ternlet cancels that question and removes its card. A late reply cannot approve it. Choose **Never** to disable Ternlet’s deadline. An adapter may stop waiting earlier.
+
 - An unrecognized adapter version, a custom launcher, a public or HTTP endpoint, an ambiguous tool or missing call information falls back to review. The verified version is 1.5.18 at the default Windows installation under `AppData/Local/agy/bin` in the user's home directory. The integration does not depend on a particular model.
 - [Antigravity permissions](https://antigravity.google/docs/permissions/?tab=cli) support rules such as `mcp(ternlet/studio_describe)`. Denials take priority over review rules, then allowances. To preserve existing rules, the host keeps the original server name and manual path when it finds MCP rules or cannot safely interpret the default settings file. Ternlet only reads the relevant settings and never writes provider preferences.
 - In the installed version, `agy acp --settings` rejected the flag. Putting a session-only `--settings` override before `acp` initialized successfully, but the narrowly named synthetic read still prompted. Ternlet does not rely on this override or use a blanket permission flag.
 - For other ACP agents, a response is bound to the exact question, including when two sessions use identical IDs. Missing or duplicate option identifiers fail closed. An unsupported or ambiguous choice is never replaced with an “always” response. An ACP option labeled “always” can have materially different effects across providers.
+- Claude Code ACP 0.88.0 marks `exit-plan-default` as `allow_once`, but selecting it leaves plan mode and sets manual edit approval for the provider session. Ternlet labels this choice **Leave plan mode · manual edits** and omits the automatic and bypass options.
 - If the remaining question is about sharing private information, changing a file or a privileged operation, review the destination and proposed action. An application grant cannot remove those safeguards.
 
 ## Reproducing the checks

@@ -72,6 +72,8 @@ Local HTML applications can register imperative tools with `document.modelContex
 
 ## Project folders and tool controls
 
+Use the shield or **Tools → Agent permissions** to choose a [permission mode](agent-permissions.md). **Balanced** asks before editing a user folder. **Trusted** can automate ordinary edits inside a folder you explicitly share with **Allow changes**. Generated files have a separate managed workspace.
+
 Choose **+ → Add workspace folder**, select a small project folder and choose **Read only**, **Ask before changes** or **Allow changes**. Click the folder indicator to see all grants, change access or choose **Revoke access**. Review the relative path and diff before authorizing a write. Moving, deleting, clearing or overwriting an entire user file requires a separate decision even with changes allowed. See the [operation matrix](agent-file-security.md#grant-review-and-revoke).
 
 <img src="screenshots/agent-files/tools-narrow.png" width="350" alt="Tool controls, clipboard disabled and an attached Excel file in the narrow dark panel" />
