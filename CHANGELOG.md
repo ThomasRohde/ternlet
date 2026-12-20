@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.23.1] - 2026-12-20
+
+### Fixed
+
+- Typing stays responsive with **Page tools** open, including after an agent finishes a long series of tool calls.
+- Long replies take less work to display while they stream. Scroll back to read an earlier paragraph, edit a draft or switch tabs and return without losing your place.
+- Collapsed tool cards and the permission badge do less work on each redraw. Ternlet still checks permissions for every tool request.
+- The agent activity indicator redraws less of the browser while you work on the page.
+
+See the [Windows performance comparison](docs/responsiveness.md) for measurements and remaining limitations.
+
 ## [1.23.0] - 2026-12-20
 
 ### Added
