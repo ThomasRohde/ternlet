@@ -559,8 +559,8 @@ impl BrowserApp {
     }
 
     fn website_allowed(&self, tab: &TabState, reg: &webmcp_protocol::ToolDescriptor) -> bool {
-        use crate::permissions::{Area, Effect};
-        let effect=if reg.is_read_only() {Effect::Read} else {Effect::Edit};
+        use crate::permissions::{Area, declared_effect};
+        let effect = declared_effect(reg);
         storage::split_scope_key(&reg.origin).0 == tab.origin
             && tab.permission_site().key().is_some()
             && !reg.source.is_custom() && !reg.auto_submit && reg.annotations.destructive_hint != Some(true)

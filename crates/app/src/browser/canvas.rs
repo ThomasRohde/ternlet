@@ -287,7 +287,7 @@ impl BrowserApp {
                     }
                     for t in &tab.tools {
                         let decision = self.review(owner,tab.id,crate::permissions::Area::Website,
-                            crate::permissions::classify(t,&json!({})),Some(t)).decision;
+                            crate::permissions::declared_effect(t),Some(t)).decision;
                         let namespaced = embedded || policy == TabExposurePolicy::AllTabsNamespaced;
                         let name = mcp_hub::page_tool_name(active, tab.id, &t.name, namespaced);
                         tools.push(json!({"tabId":tab.id.0,"name":clipped(&name),"source":t.source,

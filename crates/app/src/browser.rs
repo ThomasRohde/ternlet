@@ -5851,15 +5851,12 @@ impl BrowserApp {
                     if !tab.agent_visible() || tab.loading {
                         return false;
                     }
-                    if let PendingApprovalAction::WebMcp { registration, .. } = &req.action {
-                        if !tab.tools.contains(registration) {
-                            return false;
-                        }
-                    }
-                    if !storage::url_matches_approval_scope(&tab.url, &tab.origin, &req.origin) {
+                    if let PendingApprovalAction::WebMcp { registration, .. } = &req.action
+                        && !tab.tools.contains(registration)
+                    {
                         return false;
                     }
-                    true
+                    storage::url_matches_approval_scope(&tab.url, &tab.origin, &req.origin)
                 });
             if !scope_valid {
                 let err_msg = format!(
@@ -5878,8 +5875,11 @@ impl BrowserApp {
                 return;
             }
 
-            if !self.remember_choice(&req, choice) {
+            if !self.remember_choice(&req, choice, cx) {
+                self.retire_decision(&req, "Permission could not be saved");
                 req.action.reject("This permission is no longer available.".into());
+                self.sync_taskbar_attention(false);
+                cx.notify();
                 return;
             }
             match req.action {
@@ -6029,7 +6029,7 @@ impl BrowserApp {
                 } => {}
             }
         } else {
-            if self.remember_choice(&req, choice) && choice != Choice::Deny {
+            if self.remember_choice(&req, choice, cx) && choice != Choice::Deny {
                 self.invalidate_reviews();
             }
             req.action.reject(format!("User declined '{}'", req.tool_name));
@@ -14076,6 +14076,7 @@ impl BrowserApp {
 
 impl Render for BrowserApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prune_card_state();
         self.refresh_location();
         self.prepare_drop_targets(window);
         // The settings sheet covers the agent chat, so the hidden composer must not

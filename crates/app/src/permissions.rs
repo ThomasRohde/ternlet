@@ -2,7 +2,7 @@
 //! boundary has already established. No secrets, tool arguments or consent
 //! tokens are persisted. An Allow decision is never an execution credential.
 mod effects;
-pub use effects::classify;
+pub use effects::{classify, declared_effect};
 
 use agent_host::AgentKind;
 use serde::{Deserialize, Serialize};
@@ -531,6 +531,11 @@ impl Policy<'_> {
         }
         if let Some(Confirm(why)) = request.restriction {
             return Confirm(why);
+        }
+        if matches!(request.area, Area::Website | Area::Canvas)
+            && request.site.and_then(Site::key).is_none()
+        {
+            return Confirm("Application identity unconfirmed");
         }
         match request.effect {
             Effect::Read | Effect::Edit => {}

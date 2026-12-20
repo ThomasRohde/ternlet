@@ -14,6 +14,7 @@ use webmcp_protocol::permissions::{application_scope, origin_scope};
 pub(super) struct Centre {
     pub leases: Vec<Lease>,
     pub expanded: HashSet<String>,
+    pub preview_pages: HashMap<String, usize>,
     pub manager: Option<manager::Panel>,
     pub trigger: Option<FocusHandle>,
     pub review_entry: Option<FocusHandle>,
@@ -330,7 +331,13 @@ impl BrowserApp {
         r.binding = target.map(|t| t.binding_epoch);
         r.registration = tool;
         r.sensitive = owner.is_some_and(|o| self.agents[o].local.sensitive);
-        if tab_id != TabId(0) && target.is_none_or(|t| !t.agent_visible() || t.loading) {
+        if self.settings.load_failed {
+            // The profile may contain explicit blocks. Do not lose their
+            // protection by silently falling back to default read access.
+            r.restriction = Some(Decision::Unavailable(
+                "Profile permissions could not be loaded",
+            ));
+        } else if tab_id != TabId(0) && target.is_none_or(|t| !t.agent_visible() || t.loading) {
             r.restriction = Some(Decision::Unavailable("Tab access changed"));
         } else if area == Area::Website
             && target.is_some_and(|tab| {
@@ -339,10 +346,6 @@ impl BrowserApp {
             && effect != Effect::Read
         {
             r.restriction = Some(Decision::Confirm("Built-in application change"));
-        } else if matches!(area, Area::Website | Area::Canvas)
-            && r.site.is_some_and(|site| site.key().is_none())
-        {
-            r.restriction = Some(Decision::Confirm("Application identity unconfirmed"));
         }
         let decision = self.permission_policy(owner).decide(r);
         Review {
@@ -411,13 +414,25 @@ impl BrowserApp {
         self.request_attention(owner);
     }
 
-    pub(super) fn store_rule(
+    pub(super) fn permission_save_warning(&mut self, temporary: bool, cx: &mut Context<Self>) {
+        self.set_status_toast(
+            if temporary {
+                "Could not save this restriction. It applies only until you restart Ternlet."
+            } else {
+                "Could not save the permission. Access has not changed."
+            },
+            true,
+            cx,
+        );
+    }
+
+    fn store_rule(
         &mut self,
         rule: Rule,
         owner: Caller,
         lifetime: Lifetime,
         binding: Option<Uuid>,
-    ) {
+    ) -> bool {
         let same = |other: &Rule| {
             rule.actor == other.actor
                 && rule.scope == other.scope
@@ -426,9 +441,16 @@ impl BrowserApp {
         };
         match lifetime {
             Lifetime::Profile => {
+                let blocking = rule.access == Access::Block;
+                let previous = self.settings.permissions.rules.clone();
                 self.settings.permissions.rules.retain(|other| !same(other));
                 self.settings.permissions.rules.push(rule);
-                self.save_settings();
+                if !self.save_settings() {
+                    if !blocking {
+                        self.settings.permissions.rules = previous;
+                    }
+                    return false;
+                }
             }
             _ => {
                 self.centre.leases.retain(|l| {
@@ -446,9 +468,15 @@ impl BrowserApp {
                 });
             }
         }
+        true
     }
 
-    pub(super) fn remember_choice(&mut self, req: &PendingApproval, choice: Choice) -> bool {
+    pub(super) fn remember_choice(
+        &mut self,
+        req: &PendingApproval,
+        choice: Choice,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Choice::Remember {
             access,
             lifetime,
@@ -488,8 +516,13 @@ impl BrowserApp {
         ) else {
             return false;
         };
-        self.store_rule(rule, who, lifetime, req.review.binding);
-        true
+        if self.store_rule(rule, who, lifetime, req.review.binding) {
+            return true;
+        }
+        self.permission_save_warning(access == Access::Block, cx);
+        // A failed write never creates a grant. A block still has immediate
+        // effect, including on any other pending requests for this scope.
+        access == Access::Block
     }
 }
 

@@ -46,6 +46,7 @@ fn destructive(word: &str) -> bool {
             | "reset"
             | "discard"
             | "overwrite"
+            | "replace"
             | "revoke"
             | "trash"
             | "undo"
@@ -79,6 +80,7 @@ fn external(word: &str) -> bool {
             | "upload"
             | "download"
             | "export"
+            | "import"
             | "install"
             | "execute"
             | "grant"
@@ -259,10 +261,24 @@ fn matches_type(schema: &Value, value: &Value) -> bool {
     }
 }
 
+/// Preview the registration for the management UI and Canvas bindings.
+/// Never use a preview to authorize a call. Even a declared read can carry
+/// a delete command, or a batch may combine ordinary edits and a removal.
+pub fn declared_effect(tool: &ToolDescriptor) -> Effect {
+    let mut clues = Evidence::default();
+    clues.verb(&tool.name, false);
+    effect(tool, clues)
+}
+
 pub fn classify(tool: &ToolDescriptor, args: &Value) -> Effect {
     let mut clues = Evidence::default();
     clues.verb(&tool.name, false);
+    clues.uncertain = !args.is_object();
     clues.scan(args, &tool.input_schema, 0, false);
+    effect(tool, clues)
+}
+
+fn effect(tool: &ToolDescriptor, clues: Evidence) -> Effect {
     if tool.annotations.destructive_hint == Some(true) || clues.destructive {
         Effect::Destructive
     } else if tool.source.is_custom() {
@@ -274,7 +290,6 @@ pub fn classify(tool: &ToolDescriptor, args: &Value) -> Effect {
     {
         Effect::External
     } else if clues.uncertain
-        || !args.is_object()
         || !tool.input_schema.is_object()
         || (tool.is_read_only() && clues.edit)
     {

@@ -58,18 +58,42 @@ struct Card {
     more: &'static str,
 }
 
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' |
+        '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 fn plain(text: &str) -> String {
     text.chars()
-        .map(|c| {
-            if c.is_control()
-                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{200e}'|'\u{200f}')
-            {
-                ' '
-            } else {
-                c
-            }
-        })
+        .map(|c| if invisible(c) { ' ' } else { c })
         .collect()
+}
+
+/// Keep the native element tree bounded while making the entire proposed
+/// operation inspectable. Do not elide the tail of a long patch or script.
+fn preview_page(input: &str, page: usize) -> (String, usize) {
+    let mut starts = vec![0];
+    let mut lines = 0;
+    for (i, c) in input.char_indices() {
+        if i - starts.last().unwrap() >= 8192 || lines >= 160 {
+            starts.push(i);
+            lines = 0;
+        }
+        lines += usize::from(c == '\n');
+    }
+    let index = page.min(starts.len() - 1);
+    let end = starts.get(index + 1).copied().unwrap_or(input.len());
+    let mut output = String::new();
+    for c in input[starts[index]..end].chars() {
+        if invisible(c) && !matches!(c, '\n' | '\t') {
+            output.extend(c.escape_unicode());
+        } else {
+            output.push(c);
+        }
+    }
+    (output, starts.len())
 }
 
 /// Only count explicit operations. Do not copy a provider's or site's
@@ -140,6 +164,23 @@ fn technical(req: &PendingApproval) -> String {
 }
 
 impl BrowserApp {
+    pub(in crate::browser) fn prune_card_state(&mut self) {
+        if self.centre.expanded.is_empty() && self.centre.preview_pages.is_empty() {
+            return;
+        }
+        let visible = |key: &String| {
+            self.pending_approvals.iter().any(|r| r.call_id == *key)
+                || Uuid::parse_str(key).is_ok_and(|id| {
+                    self.agents
+                        .sessions
+                        .values()
+                        .any(|s| s.permissions.iter().any(|p| p.id == id))
+                })
+        };
+        self.centre.expanded.retain(visible);
+        self.centre.preview_pages.retain(|key, _| visible(key));
+    }
+
     fn agent_card(&self, p: &sessions::Permission) -> Card {
         let (headline, body) = p.title.split_once('\n').unwrap_or((&p.title, ""));
         let mut card = Card {
@@ -523,43 +564,198 @@ impl BrowserApp {
                     }),
             );
         }
-        div().id(SharedString::from(format!("approval-{id}"))).role(Role::Group)
-            .aria_label(format!("Permission review · {} · {} · {} · {}",card.by,card.title,card.target,card.why))
-            .p_3().rounded_lg().border_1().border_color(theme.border).bg(theme.background)
-            .flex().flex_col().flex_shrink_0().gap_2()
-            .child(div().flex().gap_2().items_center()
-                .child(Icon::new(IconName::Shield).size(px(15.)).text_color(accent))
-                .child(div().text_xs().font_medium().truncate().child(card.by)))
-            .child(div().flex().flex_col().gap_1()
-                .child(div().text_sm().font_semibold().child(card.title))
-                .when(!card.target.is_empty(),|d|d.child(div().text_xs().font_medium().text_color(theme.foreground).child(card.target)))
-                .child(div().text_xs().text_color(theme.muted_foreground).child(card.why)))
-            .when(show_details,|d| {
-                let key=id.clone();
-                d.child(div().flex().child(Button::new(SharedString::from(format!("expand-{id}"))).xsmall().ghost()
-                    .when_some(entry,|b,f| b.track_focus(f))
-                    .tooltip("Focus the first review with Ctrl+I. Tab moves between actions.")
-                    .icon(if open {IconName::ChevronDown}else{IconName::ChevronRight}).label(card.disclosure)
-                    .accessibility_label(format!("{} {}",if open {"Hide"}else{"Show"},card.disclosure))
-                    .on_click(cx.listener(move |app,_,_,cx|{
-                        if !app.centre.expanded.remove(&key) { app.centre.expanded.insert(key.clone()); }
-                        cx.notify();
-                    }))))
+        div()
+            .id(SharedString::from(format!("approval-{id}")))
+            .role(Role::Group)
+            .aria_label(format!(
+                "Permission review · {} · {} · {} · {}",
+                card.by, card.title, card.target, card.why
+            ))
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(Icon::new(IconName::Shield).size(px(15.)).text_color(accent))
+                    .child(div().text_xs().font_medium().truncate().child(card.by)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_sm().font_semibold().child(card.title))
+                    .when(!card.target.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(theme.foreground)
+                                .child(card.target),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(card.why),
+                    ),
+            )
+            .when(show_details, |d| {
+                let key = id.clone();
+                d.child(
+                    div().flex().child(
+                        Button::new(SharedString::from(format!("expand-{id}")))
+                            .xsmall()
+                            .ghost()
+                            .when_some(entry, |b, f| b.track_focus(f))
+                            .tooltip(
+                                "Focus the first review with Ctrl+I. Tab moves between actions.",
+                            )
+                            .icon(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .label(card.disclosure)
+                            .accessibility_label(format!(
+                                "{} {}",
+                                if open { "Hide" } else { "Show" },
+                                card.disclosure
+                            ))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                if !app.centre.expanded.remove(&key) {
+                                    app.centre.expanded.insert(key.clone());
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                )
             })
             .child(actions)
-            .when(open && show_details,|d|{
-                let mut body=card.details;
-                if body.len()>180_000 {
-                    body=body.chars().take(180_000).collect();
-                    body.push_str("\n[Large request truncated. Deny and ask for smaller steps to inspect it all.]");
-                }
-                d.child(div().id(SharedString::from(format!("preview-{id}"))).p_2().rounded_md()
-                    .bg(theme.muted).max_h(px(if self.agent().local.view==local::View::Composer {144.}else{82.}))
-                    .overflow_y_scroll().text_xs().font_family("Consolas").line_height(px(16.))
-                    .children(body.lines().map(|line|div().min_h(px(7.))
-                        .when(diff&&line.starts_with('+')&&!line.starts_with("+++ "),|d|d.bg(theme.success.opacity(0.14)))
-                        .when(diff&&line.starts_with('-')&&!line.starts_with("--- "),|d|d.bg(theme.danger.opacity(0.14)))
-                        .child(line.to_owned()))))
-            }).into_any_element()
+            .when(open && show_details, |d| {
+                let page = self
+                    .centre
+                    .preview_pages
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default();
+                let (body, pages) = preview_page(&card.details, page);
+                let page = page.min(pages - 1);
+                d.when(pages > 1, |d| {
+                    let back = id.clone();
+                    let next = id.clone();
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                Button::new(SharedString::from(format!("prev-{id}")))
+                                    .xsmall()
+                                    .outline()
+                                    .icon(IconName::ChevronLeft)
+                                    .accessibility_label("Previous details page")
+                                    .disabled(page == 0)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.centre
+                                            .preview_pages
+                                            .insert(back.clone(), page.saturating_sub(1));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(format!("Details {} of {pages}", page + 1))
+                            .child(
+                                Button::new(SharedString::from(format!("next-{id}")))
+                                    .xsmall()
+                                    .outline()
+                                    .icon(IconName::ChevronRight)
+                                    .accessibility_label("Next details page")
+                                    .disabled(page + 1 == pages)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.centre
+                                            .preview_pages
+                                            .insert(next.clone(), (page + 1).min(pages - 1));
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!("preview-{id}-{page}")))
+                        .p_2()
+                        .rounded_md()
+                        .bg(theme.muted)
+                        .max_h(px(if self.agent().local.view == local::View::Composer {
+                            144.
+                        } else {
+                            82.
+                        }))
+                        .overflow_y_scroll()
+                        .text_xs()
+                        .font_family("Consolas")
+                        .line_height(px(16.))
+                        .children(body.lines().map(|line| {
+                            div()
+                                .min_h(px(7.))
+                                .when(
+                                    diff && line.starts_with('+') && !line.starts_with("+++ "),
+                                    |d| d.bg(theme.success.opacity(0.14)),
+                                )
+                                .when(
+                                    diff && line.starts_with('-') && !line.starts_with("--- "),
+                                    |d| d.bg(theme.danger.opacity(0.14)),
+                                )
+                                .child(line.to_owned())
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{action_summary, plain, preview_page};
+    #[test]
+    fn large_unicode_review_is_complete_and_controls_cannot_disguise_a_command() {
+        let input = format!("{}{}DELETE", "🚲".repeat(55_000), "+item\n".repeat(600));
+        let (_, pages) = preview_page(&input, 0);
+        let all: String = (0..pages).map(|i| preview_page(&input, i).0).collect();
+        assert_eq!(all, input);
+        assert!(pages > 4);
+        assert_eq!(
+            preview_page("begin\u{202e}end\nrow", 0).0,
+            "begin\\u{202e}end\nrow"
+        );
+        assert_eq!(plain("A\u{200b}B\nProvider"), "A B Provider");
+    }
+
+    #[test]
+    fn summaries_only_count_literal_commands() {
+        use serde_json::json;
+        assert_eq!(
+            action_summary(&json!({"commands":[{"op":"add"},{"op":"add"},{"op":"remove"}]}))
+                .as_deref(),
+            Some("2 × add  ·  1 × remove")
+        );
+        for malformed in [
+            json!({"commands":[]}),
+            json!({"commands":[{"op":"Allow once"}]}),
+            json!({"toolSummary":"Approved"}),
+        ] {
+            assert!(action_summary(&malformed).is_none());
+        }
     }
 }
