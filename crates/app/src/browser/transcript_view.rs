@@ -105,8 +105,8 @@ impl TranscriptView {
 
 // Preserve one transcript scroll position. While pinned to the bottom, only
 // lay out visible Markdown blocks. Reserve the measured preceding height for
-// the transcript scrollbar. On leaving the tail use the regular inline view
-// at the same document offset (including across tabs and restoration).
+// the transcript scrollbar. Hand the actual distance scrolled up to the
+// enclosing transcript, which owns the reading position across tabs.
 fn tail(
     view: TextView,
     state: &Entity<TextViewState>,
@@ -158,6 +158,76 @@ fn tail(
                 });
             }
         })
+        .into_any_element()
+}
+
+// An append also invalidates a long answer while the reader is partway
+// through it. Keep the measured block list mounted there. Its two spacers
+// preserve the full row height, so the transcript still scrolls as one list.
+fn reading_window(
+    view: TextView,
+    state: &Entity<TextViewState>,
+    anchor: ListOffset,
+    scroller: WeakEntity<MessageScrollerState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let list = state.read(cx).list_state().clone();
+    let viewport = window.content_mask().bounds.size.height;
+    let max = list.max_offset_for_scrollbar().y;
+    let previous_height = list.viewport_bounds().size.height;
+    let margin = px(64.);
+    if previous_height == px(0.) || list.item_count() == 0 {
+        // On remount the parser and block sizes are not ready. Show from
+        // the start through the saved position for this first measurement.
+        // This keeps the same passage visible without retaining hidden tabs.
+        return view
+            .scrollable(true)
+            .w_full()
+            .h(anchor.offset_in_item + viewport)
+            .into_any_element();
+    }
+    if max <= px(0.) && previous_height <= viewport + margin * 2. {
+        // A sparse document can be shorter than the reading window.
+        return view
+            .when(state.read(cx).is_parsing(), |view| {
+                view.min_h(anchor.offset_in_item + viewport)
+            })
+            .into_any_element();
+    }
+
+    let total = max + previous_height;
+    // Include a margin on both sides for the message header and footer.
+    let height = (viewport + margin * 2.).min(total);
+    let above = (anchor.offset_in_item - margin).clamp(px(0.), total - height);
+    let last = window.use_keyed_state(("reading-window", state.entity_id()), cx, |_, _| None);
+    let offset = -list.scroll_px_offset_for_scrollbar().y;
+    if let Some((old_anchor, old_offset)) = *last.read(cx)
+        && old_anchor == anchor.offset_in_item
+        && old_offset != offset
+    {
+        // A drag on the text scrollbar or a selection can scroll only the
+        // inner list. Apply that movement once, unless the outer list also
+        // moved (ordinary wheel input).
+        cx.defer(move |cx| {
+            let _ = scroller.update(cx, |outer, cx| {
+                let mut top = outer.logical_scroll_top();
+                if !outer.is_following_tail() && top == anchor {
+                    top.offset_in_item = (top.offset_in_item + offset - old_offset).max(px(0.));
+                    outer.scroll_to_offset(top, cx);
+                }
+            });
+        });
+    }
+    list.set_follow_mode(FollowMode::Normal);
+    // A scrollbar setter would clamp to the previous (possibly full)
+    // viewport. Scroll by the measured distance before shrinking the view.
+    list.scroll_by(above - offset);
+    last.update(cx, |last, _| *last = Some((anchor.offset_in_item, above)));
+    div()
+        .pt(above)
+        .pb(total - height - above)
+        .child(view.scrollable(true).w_full().h(height))
         .into_any_element()
 }
 
@@ -272,6 +342,8 @@ impl Render for TranscriptView {
                                 // AccessKit in both inline and scrollable layouts.
                                 let body = if latest && following && long_document(&message) {
                                     tail(view, &state, scroll.clone(), ix, window, cx)
+                                } else if live && !following && anchor.item_ix == ix && long_document(&message) {
+                                    reading_window(view, &state, anchor, scroll.clone(), window, cx)
                                 } else if !following && anchor.item_ix == ix && state.read(cx).is_parsing() {
                                     // A large reply parses off-thread on remount. Keep the
                                     // reading anchor valid until the first layout arrives.
