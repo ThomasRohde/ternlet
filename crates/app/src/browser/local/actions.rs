@@ -370,8 +370,6 @@ impl BrowserApp {
         }
         cx.notify();
     }
-
-
 }
 
 #[cfg(test)]

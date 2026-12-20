@@ -89,7 +89,10 @@ fn scope_parts(scope: &str) -> Option<(String, String)> {
         return None;
     }
     let url = web_url(scope)?;
-    Some((url.origin().ascii_serialization(), canonical_path(scope, &url)?))
+    Some((
+        url.origin().ascii_serialization(),
+        canonical_path(scope, &url)?,
+    ))
 }
 
 /// Compare an explicit permission key with a live controller URL. Query and

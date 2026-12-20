@@ -733,7 +733,11 @@ impl BrowserApp {
                                         ),
                                 ),
                         )
-                        .child(div().text_color(muted).child(format!("{} · {}", self.permission_policy(Some(tab.id)).mode.label(), self.app_status(tab)))),
+                        .child(div().text_color(muted).child(format!(
+                            "{} · {}",
+                            self.permission_policy(Some(tab.id)).mode.label(),
+                            self.app_status(tab)
+                        ))),
                 )
             });
         body.focus_trap("site-info-body", &panel.focus)

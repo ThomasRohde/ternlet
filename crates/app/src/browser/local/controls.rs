@@ -599,8 +599,19 @@ impl BrowserApp {
                         cx.notify();
                     }))));
         }
-        rows.child(Button::new("tools-permissions").small().outline()
-            .icon(IconName::Shield).label(format!("Agent permissions · {}", self.permission_policy(Some(self.active_tab_id)).mode.label()))
-            .on_click(cx.listener(|app,_,win,cx| app.open_permission_manager(win,cx)))).into_any_element()
+        rows.child(
+            Button::new("tools-permissions")
+                .small()
+                .outline()
+                .icon(IconName::Shield)
+                .label(format!(
+                    "Agent permissions · {}",
+                    self.permission_policy(Some(self.active_tab_id))
+                        .mode
+                        .label()
+                ))
+                .on_click(cx.listener(|app, _, win, cx| app.open_permission_manager(win, cx))),
+        )
+        .into_any_element()
     }
 }

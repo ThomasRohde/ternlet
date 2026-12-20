@@ -75,7 +75,8 @@ fn combined_effect(effect: Effect, read: Decision) -> Effect {
 }
 
 pub(in crate::browser) fn clipboard_snapshot(cx: &mut Context<BrowserApp>) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| clipboard_text(item.entries()))
+    cx.read_from_clipboard()
+        .and_then(|item| clipboard_text(item.entries()))
 }
 
 fn clipboard_text(entries: &[ClipboardEntry]) -> Option<String> {
@@ -299,8 +300,11 @@ impl BrowserApp {
         if name == "clipboard" {
             let (reply, consent) = oneshot::channel();
             let id = Uuid::new_v4();
-            let request = crate::permissions::Request::new(Some(self.caller(owner)), Area::Clipboard,
-                Effect::Mandatory("Each clipboard read requires consent"));
+            let request = crate::permissions::Request::new(
+                Some(self.caller(owner)),
+                Area::Clipboard,
+                Effect::Mandatory("Each clipboard read requires consent"),
+            );
             let decision = self.permission_policy(Some(owner)).decide(request);
             self.record_operation(Some(owner), Area::Clipboard, decision, Some(id), None);
             if decision.blocked() {
@@ -310,7 +314,10 @@ impl BrowserApp {
             self.agents[owner].permissions.push(sessions::Permission {
                 id,
                 title: "Read clipboard text once?".into(),
-                reply: sessions::Reply::Clipboard { reply, captured: None },
+                reply: sessions::Reply::Clipboard {
+                    reply,
+                    captured: None,
+                },
                 answer: None,
                 area: Area::Clipboard,
                 decision,
@@ -325,15 +332,21 @@ impl BrowserApp {
                     answer = consent => answer.ok(),
                 };
                 let _ = this.update_in(cx, |app, win, cx| {
-                    if !tx.is_closed() && app.local_current(owner, stamp)
-                        && app.local_tools(owner).local.iter().any(|t| t.name == "ternlet_local_clipboard")
+                    if !tx.is_closed()
+                        && app.local_current(owner, stamp)
+                        && app
+                            .local_tools(owner)
+                            .local
+                            .iter()
+                            .any(|t| t.name == "ternlet_local_clipboard")
                         && let Some(result) = result
                     {
                         let _ = tx.send(result.map(|text| (text, None)));
                     }
                     app.drive_agents(win, cx);
                 });
-            }).detach();
+            })
+            .detach();
             return;
         }
         if name.starts_with("document") {

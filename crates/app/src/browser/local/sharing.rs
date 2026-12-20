@@ -493,7 +493,9 @@ impl BrowserApp {
                 return;
             }
             let consent = self.ask_once(
-                owner, Area::Document, Effect::Mandatory("Local application calls require confirmation"),
+                owner,
+                Area::Document,
+                Effect::Mandatory("Local application calls require confirmation"),
                 local_call_review(reg, &share.path, &args),
                 window,
                 cx,

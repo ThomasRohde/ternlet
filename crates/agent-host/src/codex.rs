@@ -457,7 +457,13 @@ mod tests {
                 assert_eq!(request.title, "Run");
                 assert!(request.details().contains("example"));
                 if let Some(allow) = decision {
-                    reply.send(if allow { request.allow_once() } else { request.reject_once() }).unwrap();
+                    reply
+                        .send(if allow {
+                            request.allow_once()
+                        } else {
+                            request.reject_once()
+                        })
+                        .unwrap();
                 }
             });
             assert_eq!(

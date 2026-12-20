@@ -116,7 +116,7 @@ pub(super) enum Reply {
 impl Reply {
     pub fn is_closed(&self) -> bool {
         match self {
-            Self::Provider {reply,..} => reply.is_closed(),
+            Self::Provider { reply, .. } => reply.is_closed(),
             Self::Local(reply) => reply.is_closed(),
             Self::Clipboard { reply, .. } => reply.is_closed(),
         }
@@ -124,7 +124,7 @@ impl Reply {
 
     pub fn send(self, answer: Answer) {
         match self {
-            Self::Provider {request,reply} => {
+            Self::Provider { request, reply } => {
                 let response = match answer {
                     Answer::Deny => request.reject_once(),
                     Answer::Once => request.allow_once(),
@@ -132,7 +132,9 @@ impl Reply {
                 };
                 let _ = reply.send(response);
             }
-            Self::Local(reply) => { let _ = reply.send(matches!(answer, Answer::Once)); }
+            Self::Local(reply) => {
+                let _ = reply.send(matches!(answer, Answer::Once));
+            }
             Self::Clipboard { reply, captured } => {
                 let result = if matches!(answer, Answer::Once) {
                     captured.ok_or_else(|| "Clipboard must contain only plain text, up to 32 KB. Ask the user to paste the item.".to_string())
@@ -583,14 +585,20 @@ mod tests {
     fn clipboard_consent_captures_one_value_at_click_and_never_reads_on_denial() {
         let question = || {
             let (reply, rx) = oneshot::channel();
-            (Permission {
-                id: Uuid::new_v4(),
-                area: Area::Clipboard,
-                title: "Clipboard".into(),
-                decision: Decision::Confirm("Clipboard"),
-                reply: Reply::Clipboard { reply, captured: None },
-                answer: None,
-            }, rx)
+            (
+                Permission {
+                    id: Uuid::new_v4(),
+                    area: Area::Clipboard,
+                    title: "Clipboard".into(),
+                    decision: Decision::Confirm("Clipboard"),
+                    reply: Reply::Clipboard {
+                        reply,
+                        captured: None,
+                    },
+                    answer: None,
+                },
+                rx,
+            )
         };
         let (mut pending, mut agent) = question();
         let mut clipboard = "Initial".to_owned();
@@ -613,7 +621,10 @@ mod tests {
         let (mut cancelled, mut agent) = question();
         assert!(cancelled.answer_once(Answer::Once, || Some("retired".into())));
         drop(cancelled);
-        assert!(matches!(agent.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+        assert!(matches!(
+            agent.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
     }
 
     #[::core::prelude::v1::test]

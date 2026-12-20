@@ -134,11 +134,11 @@ pub(super) async fn page_info(shared: &turn::Call<'_>, args: Value) -> Result<St
                 && ((wait.wait_for_ready && snap.discovery.loading)
                     || tool.is_some_and(|name| {
                         !snap.active_tools.iter().any(|t| {
-                            !private_tools::reserved(&t.name) &&
-                            active_tool_alias(snap, &t.name, namespaced)
-                                .as_deref()
-                                .unwrap_or(&t.name)
-                                == name
+                            !private_tools::reserved(&t.name)
+                                && active_tool_alias(snap, &t.name, namespaced)
+                                    .as_deref()
+                                    .unwrap_or(&t.name)
+                                    == name
                         })
                     }));
             if !pending || Instant::now() >= deadline {

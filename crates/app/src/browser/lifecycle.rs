@@ -34,9 +34,13 @@ impl BrowserApp {
         // A restored transcript, an agent switch or a new document can
         // never revive a temporary tool rule from the previous context.
         self.centre.leases.retain(|l| {
-            l.lifetime == crate::permissions::Lifetime::Session || (
-                self.agents.sessions.get(&l.owner.owner).is_some_and(|s| s.consent.id == l.owner.conversation)
-                && self.tabs.iter().any(|t| Some(t.binding_epoch) == l.binding))
+            l.lifetime == crate::permissions::Lifetime::Session
+                || (self
+                    .agents
+                    .sessions
+                    .get(&l.owner.owner)
+                    .is_some_and(|s| s.consent.id == l.owner.conversation)
+                    && self.tabs.iter().any(|t| Some(t.binding_epoch) == l.binding))
         });
         let limit = self.settings.parallel_agents.limit();
         let mut active = self.agents.active();
@@ -134,8 +138,7 @@ impl BrowserApp {
             .iter()
             .filter_map(|r| {
                 let choice = r.decision?;
-                (self.agents.owner(r.turn?) == Some(owner))
-                    .then(|| (r.call_id.clone(), choice))
+                (self.agents.owner(r.turn?) == Some(owner)).then(|| (r.call_id.clone(), choice))
             })
             .collect();
         for (key, choice) in requests {

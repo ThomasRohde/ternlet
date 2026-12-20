@@ -324,7 +324,9 @@ impl std::ops::Deref for Call<'_> {
 
 impl Call<'_> {
     pub(super) fn bind_read(&self, validity: watch::Receiver<()>) -> Result<(), String> {
-        self.read.set(validity).map_err(|_| "Read already reviewed")?;
+        self.read
+            .set(validity)
+            .map_err(|_| "Read already reviewed")?;
         self.ensure_current()
     }
 
@@ -333,7 +335,9 @@ impl Call<'_> {
     }
 
     fn read_expired(&self) -> bool {
-        self.read.get().is_some_and(|pin| pin.has_changed().is_err())
+        self.read
+            .get()
+            .is_some_and(|pin| pin.has_changed().is_err())
     }
 
     fn current(&self, gate: &Gate) -> bool {
@@ -351,10 +355,11 @@ impl Call<'_> {
     }
 
     pub(super) fn ensure_current(&self) -> Result<(), String> {
-        if self.read_expired() || self
-            .agent
-            .as_ref()
-            .is_some_and(|gate| !self.current(&gate.borrow()))
+        if self.read_expired()
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(|gate| !self.current(&gate.borrow()))
         {
             return Err(CHANGED.into());
         }
