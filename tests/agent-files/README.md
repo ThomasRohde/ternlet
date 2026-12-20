@@ -43,6 +43,9 @@ Run one at a time on an unlocked, quiet desktop at **150% scaling**, with an Eng
 ```powershell
 python -B tests/agent-files/journey.py snapshots01 history
 python -B tests/agent-files/journey.py failure01 retry
+python -B tests/agent-files/journey.py restart01 restore
+python -B tests/agent-files/journey.py report01 artifact
+python -B tests/agent-files/journey.py trusted01 webmcp
 python -B tests/agent-files/journey.py unavailable01 no_vision
 python -B tests/agent-files/journey.py grants01 workspace
 python -B tests/agent-files/journey.py transfer01 drop
@@ -52,6 +55,9 @@ python -B tests/agent-files/journey.py transfer01 drop
 | --- | --- |
 | `history` | File picker and @tab, exact markers from two sources, tool screenshot bytes, attachment section request, DOCX and PPTX draft, changed source, restart and attachment-only send |
 | `retry` | Paste files, PNG and ordinary text, HTTP 400, restore the prompt in a narrow dark panel, retry with one image of the same digest and the document |
+| `restore` | Fail an attachment-only request, replace the source, restart, restore the original snapshot and send it successfully |
+| `artifact` | Create HTML, open the result card, enable reload, share the preview with the original chat, verify image delivery, edit and check tab title, focus, file retention and share expiration |
+| `webmcp` | Use Ctrl+O, check default isolation, trust the local counter, deny and allow calls, cancel running calls via explicit revocation and fragment navigation and verify the abort signal and subsequent isolation |
 | `no_vision` | Paste a Windows bitmap on a model with vision disabled, preserve the draft and make zero requests |
 | `workspace` | Native folder picker, read-only file and blocked write, decline and approve a diff, cancel an outstanding change by revoking access, check disk and restart |
 | `drop` | Real CF_HDROP through OLE on the composer, tab strip and address bar. Check the accepted effect, chat snapshots and resulting tab URLs. Inspect the staged address in the captured frame. |
@@ -83,7 +89,7 @@ The driver can also use `--dark`, `--no-vision`, `--dock 320`, `--offline` or `-
 | I | Live Direct API and native WebView2 | Generated dispatch.html, opened its card, enabled reload, shared the rendered preview and observed the edited heading. Reopening selected the existing tab. |
 | J–K | Windows OLE file offers | HTML opened on the strip and attached in the composer. Excel attached in the composer and was rejected by the strip. A PDF path staged without navigation. |
 | L | Local browser probe, private and public MCP tests, JS fixtures | The external client could neither enumerate the local document nor use embedded file tools. Page names cannot impersonate the private prefix. |
-| M | Native local WebMCP counter with a scripted provider | No tool by default. After explicit trust and per-call approval the count rose from 168 to 169. Revocation removed the registration. JS tests cover replacement of a registered tool. |
+| M | Native local WebMCP counter with a scripted provider | No tool by default. After explicit trust the first call was denied. An approved call raised the count from 168 to 169. Revocation cancelled an in-flight call at 169 and removed the registration from the next request. JS tests cover replacement of a registered tool. |
 | N | Native image paste and mock with vision off | The panel gave recovery instructions and kept both the image and prompt. No request reached the provider. |
 | O | Browser journeys, workspace tests, parallel agent and Canvas suites | Checked existing local navigation, privacy, reload, ordinary paste, tab targeting, independent agent tasks and Canvas. |
 

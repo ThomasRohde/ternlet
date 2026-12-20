@@ -42,10 +42,17 @@ class Journey:
         try:
             self.data = self.root / native.read(self.root / "mock.json")["folder"]
             self.index = 0
+            self.ui.activate()
+            # Windows can maximize the frame on activation. Restore only our
+            # own verified frame before relying on any calibrated coordinates.
+            if gui.GetWindowPlacement(self.ui.hwnd)[1] == wc.SW_SHOWMAXIMIZED:
+                self.ui.verify(self.ui.hwnd)
+                gui.ShowWindow(self.ui.hwnd, wc.SW_RESTORE)
+                time.sleep(.4)
+                self.ui.resize_to(1360, 848)
             info = self.ui.info()
             if info["client"] != (0, 0, *self.ui.xy(1360, 848)) or info["dpi"] != 144:
                 raise RuntimeError("Calibrate these coordinates on a disposable 150% desktop first")
-            self.ui.activate()
             yield
         except Exception:
             self.ui.snap("failure")
@@ -134,6 +141,25 @@ class Journey:
             assert hashes(first) == hashes(second) and first["files"] == second["files"] == 1
             self.sent("Retry received.")
 
+    def restore(self):
+        # A file-only HTTP failure must still be restorable after restarting.
+        with self.open("--site"):
+            self.plan(dict(error=400, contains=["WAVE-53"]))
+            self.do("click 935 749", "click 997 514", "pick brief.docx",
+                    "wait .9", "click 1080 688", "key return")
+            assert self.request(True, status=400)["files"] == 1
+            native.wait(lambda: any(c.get("failed") for c in self.chats()))
+            self.do("snap failed")
+        (self.root / "demo/brief.docx").write_bytes(b"Changed synthetic source")
+        with self.open("--resume"):
+            self.do("wait .6", "snap reopened")
+            self.plan(dict(text="Original attachment restored.", contains=["WAVE-53"]))
+            self.do("click 1040 323", "wait 1", "snap restored")
+            native.wait(lambda: any(len(chat["files"]["draft"]) == 1 for chat in self.chats()), 6)
+            self.do("click 1080 688", "key return")
+            assert self.request(True)["files"] == 1
+            self.sent("Original attachment restored.")
+
     def no_vision(self):
         with self.open("--no-vision"):
             self.do("click 1080 688", "paste dib sample.png", "text Preserve this draft",
@@ -208,6 +234,124 @@ class Journey:
             self.sent("Checked again.")
             assert path.read_bytes() == after
 
+    def artifact(self):
+        source = ("<!doctype html><meta charset=utf-8><title>Dispatch 164</title>"
+                  "<h1>Signed deliveries</h1><p>Harbour</p>"
+                  "<details><summary>Total 2,788 DKK</summary>164 × 17 DKK per delivery</details>")
+        def session():
+            return native.read(self.profile / "session.json")
+        def preview(title):
+            return len(session()["tabs"]) == 3 and session()["tabs"][2]["title"] == title
+        with self.open("--site"):
+            self.plan(dict(tool="ternlet_local_files_change", args=dict(action="create",
+                           workspace="artifacts", path="dispatch.html", content=source)),
+                      dict(text="Ready.", contains=["dispatch.html"]))
+            self.send("Create the dashboard.")
+            self.request()
+            self.request(True)
+            self.sent("Ready.")
+            files = list((self.profile / "artifacts").glob("*/dispatch.html"))
+            assert len(files) == 1 and files[0].read_text(encoding="utf-8") == source
+            assert len(session()["tabs"]) == 2  # A card cannot open its own file.
+            self.do("snap card", "click 962 387")
+            native.wait(lambda: preview("Dispatch 164"))
+            self.do("wait .6", "click 114 56", "snap reload", "click 277 369",
+                    "wait .5", "click 1082 657", "wait 1")
+            assert session()["activeIndex"] == 0
+            self.plan(dict(tool="ternlet_local_document", args=dict(screenshot=True),
+                           contains=["dispatch.html", "file:///"]),
+                      dict(tool="ternlet_local_files_change", args=dict(
+                          action="edit", workspace="artifacts", path="dispatch.html",
+                          before="<title>Dispatch 164</title>", after="<title>Signed 164</title>"),
+                          contains=["Rendered preview"]),
+                      dict(text="Edited.", contains=["dispatch.html", "Change declined"]))
+            self.send("Check the preview and change its title.")
+            assert "ternlet_local_document" in self.request(True, False)["tools"]
+            self.request(True, images=1)
+            self.request(True, False, images=1)
+            self.sent("Edited.")
+            native.wait(lambda: preview("Signed 164"))
+            assert session()["activeIndex"] == 0  # Reload never steals focus.
+            expected = source.replace("Dispatch 164", "Signed 164")
+            assert files[0].read_text(encoding="utf-8") == expected
+            self.do("wait .6", "snap edited", "click 966 472", "wait .7", "snap reused")
+            assert session()["activeIndex"] == 2 and preview("Signed 164")
+            self.do("click 964 660", "wait .5")
+            self.plan(dict(text="Access checked."))
+            self.send("Check current access.")
+            assert "ternlet_local_document" not in self.request()["tools"]
+            self.sent("Access checked.")
+        assert files[0].read_text(encoding="utf-8") == expected
+
+    def webmcp(self):
+        # A second execution waits for cancellation. The HTML fixture changes
+        # only this disposable tab's title to signal its state to the driver.
+        path = self.root / "demo/counter.html"
+        script = path.read_text(encoding="utf-8")
+        assert script.count("async execute() {") == 1
+        path.write_text(script.replace("async execute() {", """async execute(_, {signal}) {
+      if (Number(counter.value) === 169) {
+        document.title = 'Waiting for stop';
+        const fragment = window.wasStopped;
+        if (fragment) setTimeout(() => { location.hash = 'details'; }, 800);
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 12500);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            window.wasStopped = true;
+            document.title = (fragment ? 'Stopped at anchor ' : 'Cancelled at ') + counter.value;
+            reject(new Error('Stopped'));
+          }, {once: true});
+        });
+      }"""), encoding="utf-8")
+        def title():
+            return native.read(self.profile / "session.json")["tabs"][0]["title"]
+        private = ["counter.html", "Confirmed deliveries", "LARCH-87", "file:///", "harbour_add"]
+        def check_hidden(answer):
+            self.plan(dict(text=answer, contains=private))
+            self.send("What is currently shared?")
+            result = self.request(*([False] * len(private)))
+            assert not any(t.startswith(("ternlet_local_document", "browser_", "tab"))
+                           for t in result["tools"])
+            self.sent(answer)
+        tool = "ternlet_local_document_tool_0"
+        with self.open("--site"):
+            self.do("ctrl o", "pick counter.html")
+            native.wait(lambda: title() == "Confirmed deliveries")
+            check_hidden("No document shared.")
+            self.do("click 959 749", "snap unshared", "click 1100 515", "wait .9")
+            call = dict(tool=tool, args={}, contains=["counter.html", "file:///", "LARCH-87"])
+            self.plan(call, dict(text="Denied.", contains=["Local call declined."]))
+            self.send("Try running the local tool.")
+            assert tool in self.request(True, False, False)["tools"]
+            self.do("wait .6", "snap review", "click 938 332")
+            self.request(True)
+            self.sent("Denied.")
+            self.plan(call, dict(text="Added one.", contains=["Confirmed deliveries 169"]))
+            self.send("Apply it now.")
+            self.request(True, False, False)
+            self.do("wait .6", "click 1010 332")
+            self.request(True)
+            self.sent("Added one.")
+            self.plan(call)
+            self.send("Try a delayed call.")
+            self.request(True, False, False)
+            self.do("wait .6", "click 1010 332")
+            native.wait(lambda: title() == "Waiting for stop", 6)
+            self.do("click 1020 658", "snap revoke", "click 1133 475")
+            native.wait(lambda: title() == "Cancelled at 169", 6)
+            self.do("click 1324 393", "wait .6", "snap cancelled")
+            check_hidden("Access ended.")
+            assert title() == "Cancelled at 169"
+            self.do("click 959 749", "click 1100 515", "wait .9")
+            self.plan(call)
+            self.send("Try the last call.")
+            self.request(True, False, False)
+            self.do("wait .7", "click 1010 332")
+            native.wait(lambda: title() == "Stopped at anchor 169", 6)
+            self.do("snap fragment")
+            check_hidden("Stopped after navigation.")
+
     def drop(self):
         with self.open("--dark", "--dock", "320"):
             def offer(x, y, filename, accept=True, attempts=3):
@@ -272,7 +416,8 @@ if __name__ == "__main__":
         raise RuntimeError("Assertions must be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    parser.add_argument("scenario", choices=["history", "retry", "no_vision", "drop", "workspace"])
+    parser.add_argument("scenario", choices=["history", "retry", "restore", "no_vision", "drop", "workspace",
+                                             "artifact", "webmcp"])
     args = parser.parse_args()
     journey = Journey(args.name)
     getattr(journey, args.scenario)()
