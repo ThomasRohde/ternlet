@@ -19,7 +19,7 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.22.0 · [Open local files and reload on save](docs/browser/README.md#open-a-local-file)**
+**New in v1.22.0 · [Open local files and reload on save](docs/browser/README.md#open-a-local-file) · [Attach files, paste images and build live previews with an agent](docs/agent-files.md)**
 
 **[Design Light and Dark Canvas palettes](docs/canvas/README.md#light-dark-and-auto)** · [Agent tools](docs/canvas/webmcp.md)
 
@@ -191,7 +191,7 @@ The first time you open a profile after upgrading, Ternlet automatically splits 
 5. After a reload, pass `{"waitForReady":true}`. To wait for a particular registration, use `{"waitForTool":"rg_get_context","timeoutMs":5000}`. The wait lasts up to 15 seconds and returns the current inventory with `waitTimedOut`. Refresh the client's tool list when access changes.
 6. Send arrays and objects as JSON values. An array argument such as `{"parts":[{"id":"ball"}]}` must retain its JSON type.
 
-`browser_capture_screenshot` returns the local PNG path and byte count for websites. MCP clients also receive the PNG as an inline image unless they pass `{"includeImage":false}`. The text-only Direct LLM API loop receives file information only.
+`browser_capture_screenshot` can send an inline PNG to MCP clients unless they pass `{"includeImage":false}`. In agent chat, a Direct API model with image input enabled can inspect the screenshot. Text-only models receive the available text information. See [provider support](docs/agent-provider-support.md).
 
 On built-in Canvas, use [`canvas_capture`](docs/canvas/webmcp.md) for a PNG of saved content in the editor or Present. Pass an element ID to check a single block. Live browser data stays private. Use `canvas_inspect` with `{"literal":true,"query":"**"}` to find markers in authored fields. Before proposing edits, check `canvas_edit` in validate mode for rendered text and Markdown warnings.
 

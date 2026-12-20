@@ -12,10 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Open local HTML pages, PDFs, text files and images with Ctrl+O, the browser menu, the command palette, a Windows path, a file URL, a tab strip drop, Explorer or the command line.
 - Right-click a file tab to copy its path or URL, reveal it in Explorer or reload it automatically on save. The command line also accepts `--watch`.
+- Attach files, paste screenshots or drop files from Explorer into agent chat. Compare a PDF, Word document, workbook or slide deck with an open web tab. Compatible models can inspect images directly.
+- Give a chat access to a folder with **Read only**, **Ask before changes** or **Allow changes**. Review proposed edits and revoke access in the chat.
+- Ask an agent to create a file in its conversation folder. Open a generated HTML page, enable reload on save and return to the original chat to refine it. [Try the dashboard walkthrough](docs/agent-files.md#make-a-dashboard-and-watch-it-change).
 
 ### Changed
 
-- Recognized local paths stay out of web search, including unsupported or missing files. Local tabs are unavailable to MCP, embedded agents and Canvas tab feeds. Local documents run without Ternlet’s WebMCP bridge.
+- Recognized local paths stay out of web search, including unsupported or missing files. Opening a local file keeps it out of automatic agent context, external MCP and Canvas tab feeds.
+- You can explicitly share a file’s contents, its rendered page or its local WebMCP tools with one chat. Each local tool call requires approval. Reloading or closing the document ends the live share.
 
 ## [1.21.0] - 2026-12-20
 
