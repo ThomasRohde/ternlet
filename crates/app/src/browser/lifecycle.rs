@@ -189,8 +189,8 @@ impl BrowserApp {
             .permissions
             .iter_mut()
             .find(|p| p.id == key && p.answer.is_none())
+            && request.answer_once(answer, || local::clipboard_snapshot(cx))
         {
-            request.answer = Some(answer);
             self.drive_agents(window, cx);
             self.sync_taskbar_attention(false);
             cx.notify();

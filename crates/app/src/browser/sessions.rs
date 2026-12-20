@@ -77,6 +77,23 @@ pub(super) struct Permission {
     pub answer: Option<Answer>,
 }
 
+impl Permission {
+    /// Capture the approved value in the click handler. A scheduler permit
+    /// can arrive much later, after the user has copied something else.
+    pub fn answer_once(&mut self, answer: Answer, read: impl FnOnce() -> Option<String>) -> bool {
+        if self.answer.is_some() || self.reply.is_closed() {
+            return false;
+        }
+        if let Reply::Clipboard { captured, .. } = &mut self.reply
+            && matches!(answer, Answer::Once)
+        {
+            *captured = read();
+        }
+        self.answer = Some(answer);
+        true
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Answer {
     Deny,
@@ -90,6 +107,10 @@ pub(super) enum Reply {
         reply: oneshot::Sender<agent_host::PermissionReply>,
     },
     Local(oneshot::Sender<bool>),
+    Clipboard {
+        reply: oneshot::Sender<Result<String, String>>,
+        captured: Option<String>,
+    },
 }
 
 impl Reply {
@@ -97,6 +118,7 @@ impl Reply {
         match self {
             Self::Provider {reply,..} => reply.is_closed(),
             Self::Local(reply) => reply.is_closed(),
+            Self::Clipboard { reply, .. } => reply.is_closed(),
         }
     }
 
@@ -111,6 +133,14 @@ impl Reply {
                 let _ = reply.send(response);
             }
             Self::Local(reply) => { let _ = reply.send(matches!(answer, Answer::Once)); }
+            Self::Clipboard { reply, captured } => {
+                let result = if matches!(answer, Answer::Once) {
+                    captured.ok_or_else(|| "Clipboard must contain only plain text, up to 32 KB. Ask the user to paste the item.".to_string())
+                } else {
+                    Err("Clipboard access denied.".into())
+                };
+                let _ = reply.send(result);
+            }
         }
     }
 }
@@ -548,6 +578,44 @@ pub(super) fn match_running_card(entries: &[ChatEntry], name: &str) -> Option<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn clipboard_consent_captures_one_value_at_click_and_never_reads_on_denial() {
+        let question = || {
+            let (reply, rx) = oneshot::channel();
+            (Permission {
+                id: Uuid::new_v4(),
+                area: Area::Clipboard,
+                title: "Clipboard".into(),
+                decision: Decision::Confirm("Clipboard"),
+                reply: Reply::Clipboard { reply, captured: None },
+                answer: None,
+            }, rx)
+        };
+        let (mut pending, mut agent) = question();
+        let mut clipboard = "Initial".to_owned();
+        assert!(pending.answer_once(Answer::Once, || Some(clipboard.clone())));
+        clipboard.push_str("-private");
+        assert!(!pending.answer_once(Answer::Once, || panic!("duplicate read")));
+        assert!(agent.try_recv().is_err());
+        pending.reply.send(pending.answer.unwrap());
+        let approved = agent.try_recv().unwrap().unwrap();
+        assert_ne!(approved, clipboard);
+        assert_eq!(approved, "Initial");
+
+        let (mut denied, mut agent) = question();
+        assert!(denied.answer_once(Answer::Deny, || panic!("denied read")));
+        denied.reply.send(denied.answer.unwrap());
+        assert!(agent.try_recv().unwrap().is_err());
+        let (mut abandoned, agent) = question();
+        drop(agent);
+        assert!(!abandoned.answer_once(Answer::Once, || panic!("abandoned read")));
+        let (mut cancelled, mut agent) = question();
+        assert!(cancelled.answer_once(Answer::Once, || Some("retired".into())));
+        drop(cancelled);
+        assert!(matches!(agent.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+    }
+
     #[::core::prelude::v1::test]
     fn cards_use_exact_qualified_names_in_the_current_turn_only() {
         let card = |id, name: &str| ChatEntry::ToolCall {

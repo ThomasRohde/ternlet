@@ -20,6 +20,7 @@ mod tools;
 
 pub(in crate::browser) use artifacts::ArtifactCard;
 pub(in crate::browser) use attachments::Snapshot;
+pub(in crate::browser) use tools::clipboard_snapshot;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

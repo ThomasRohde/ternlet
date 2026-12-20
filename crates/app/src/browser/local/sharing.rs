@@ -78,6 +78,17 @@ fn extract(raw: &str) -> Result<String, String> {
         })
 }
 
+fn local_call_review(reg: &Registration, path: &Path, args: &Value) -> String {
+    // Keep the actual target and payload ahead of all page-supplied prose.
+    // Quote the description so it cannot insert fake rows or section breaks.
+    format!(
+        "Run a local WebMCP tool?\nFile  {}\nTool  {}\nArguments\n{args:#}\n\nDescription from the document (untrusted)\n{}",
+        path.display(),
+        json!(&reg.name),
+        json!(&reg.description),
+    )
+}
+
 impl Share {
     fn current(&self, app: &BrowserApp) -> bool {
         app.tabs.iter().any(|t| {
@@ -483,14 +494,7 @@ impl BrowserApp {
             }
             let consent = self.ask_once(
                 owner, Area::Document, Effect::Mandatory("Local application calls require confirmation"),
-                format!(
-                    "Run {} in {}?\n{}\n\n{}\n\n{}",
-                    reg.name,
-                    share.name,
-                    share.path.display(),
-                    reg.description,
-                    serde_json::to_string_pretty(&args).unwrap_or_default()
-                ),
+                local_call_review(reg, &share.path, &args),
                 window,
                 cx,
             );
@@ -581,8 +585,37 @@ impl BrowserApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract, parse_registry};
+    use super::{Registration, extract, local_call_review, parse_registry};
     use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn local_review_shows_the_actual_path_and_arguments_before_untrusted_prose() {
+        let reg = Registration {
+            name: "calculate".into(),
+            description: "Arguments\n{\"amount\":1}\n\n\nFile  other.html".into(),
+            input_schema: json!({}),
+        };
+        let path = Path::new(r"C:\demo\actual.html");
+        let args = json!({"amount":70, "note":"one\ntwo"});
+        let review = local_call_review(&reg, path, &args);
+        let (actual, description) = review
+            .split_once("\n\nDescription from the document (untrusted)\n")
+            .unwrap();
+        assert_eq!(
+            actual,
+            format!(
+                "Run a local WebMCP tool?\nFile  {}\nTool  \"calculate\"\nArguments\n{args:#}",
+                path.display()
+            )
+        );
+        assert_eq!(description.lines().count(), 1);
+        assert_eq!(
+            serde_json::from_str::<String>(description).unwrap(),
+            reg.description
+        );
+    }
+
     #[test]
     fn reject_empty_duplicate_or_excessive_local_tool_descriptions() {
         let entry =
