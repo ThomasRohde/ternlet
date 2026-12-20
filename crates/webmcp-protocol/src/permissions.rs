@@ -45,9 +45,12 @@ fn canonical_path(raw: &str, url: &Url) -> Option<String> {
         return None;
     }
 
-    // Decode unreserved characters only. Keep other escapes in uppercase,
-    // and reject ambiguous path separators, nested escapes and invalid UTF-8.
-    let path = url.path().trim_end_matches('/');
+    canonical_escapes(url.path().trim_end_matches('/'))
+}
+
+// Decode unreserved characters only. Keep other escapes in uppercase,
+// and reject ambiguous path separators, nested escapes and invalid UTF-8.
+fn canonical_escapes(path: &str) -> Option<String> {
     let mut normalized = String::with_capacity(path.len());
     let mut decoded = Vec::with_capacity(path.len());
     let mut bytes = path.bytes();
@@ -77,11 +80,16 @@ fn canonical_path(raw: &str, url: &Url) -> Option<String> {
 /// Validate a user-selected origin or application path. A path is
 /// case-sensitive and includes its descendants. No query or fragment keys.
 pub fn normalize_scope(scope: &str) -> Option<String> {
+    let (origin, path) = scope_parts(scope)?;
+    Some(origin + &path)
+}
+
+fn scope_parts(scope: &str) -> Option<(String, String)> {
     if scope.contains(['?', '#']) {
         return None;
     }
     let url = web_url(scope)?;
-    Some(url.origin().ascii_serialization() + &canonical_path(scope, &url)?)
+    Some((url.origin().ascii_serialization(), canonical_path(scope, &url)?))
 }
 
 /// Compare an explicit permission key with a live controller URL. Query and
@@ -101,6 +109,37 @@ pub fn scope_matches(scope: &str, url: &str) -> bool {
         || target
             .strip_prefix(&key)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Match a block against a controller URL. Only a known different origin or
+/// segment can exclude the URL. An ambiguous suffix must not invalidate an
+/// already matched block. Never use this more conservative test for grants.
+pub fn denial_matches(scope: &str, url: &str) -> bool {
+    let Some((origin, path)) = scope_parts(scope) else {
+        return false;
+    };
+    // URL credentials preclude grants but do not change the blocked origin.
+    let Ok(target) = Url::parse(url) else {
+        return false;
+    };
+    if !matches!(target.scheme(), "http" | "https")
+        || target.origin().ascii_serialization() != origin
+    {
+        return false;
+    }
+    let mut parts = target.path().trim_end_matches('/').split('/').skip(1);
+    for required in path.split('/').skip(1) {
+        let Some(segment) = parts.next() else {
+            return false;
+        };
+        let Some(segment) = canonical_escapes(segment).filter(|s| !s.is_empty()) else {
+            return true;
+        };
+        if segment != required {
+            return false;
+        }
+    }
+    true
 }
 
 /// Default application key. Never silently offer whole-origin trust at the

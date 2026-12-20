@@ -462,7 +462,15 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  async function executeDeclarativeForm(entry, args) {
+  function checkInvocationUrl(expectedUrl) {
+    // History navigation can keep both the document and its registrations.
+    // Do not echo either address in a tool result or trace.
+    if (!expectedUrl || window.location.href !== expectedUrl) {
+      throw new Error("Page address changed before execution. Review the current page and try again.");
+    }
+  }
+
+  async function executeDeclarativeForm(entry, args, expectedUrl) {
     const { form, descriptor } = entry;
     const filled = {};
 
@@ -472,6 +480,8 @@
           .filter((el) => el.name === key && eligibleControl(el));
         if (matches.length === 0) continue;
         for (const el of matches) {
+          // Previous input handlers may have changed the route synchronously.
+          checkInvocationUrl(expectedUrl);
           setControlValue(el, val);
         }
         filled[key] = val;
@@ -506,6 +516,7 @@
       enumerable: true,
     });
 
+    checkInvocationUrl(expectedUrl);
     const notPrevented = form.dispatchEvent(submitEvent);
 
     if (responsePromise) {
@@ -514,6 +525,7 @@
 
     if (notPrevented) {
       // Fall back to standard form submit if no listener prevented default or called respondWith
+      checkInvocationUrl(expectedUrl);
       try {
         form.submit();
       } catch {
@@ -571,7 +583,7 @@
 
   // --- Tool Invocation Dispatcher ---
 
-  async function handleInvokeTool(callId, toolName, args, registrationId) {
+  async function handleInvokeTool(callId, toolName, args, registrationId, expectedUrl) {
     const start = performance.now();
     emitTrace("invocationStart", `Calling '${toolName}'`, { callId, toolName });
 
@@ -583,6 +595,7 @@
     });
 
     try {
+      checkInvocationUrl(expectedUrl);
       // Registration can change even between host dispatch and delivery to
       // this listener, before the mutation observer's next scheduled scan.
       const imp = activeImperativeTool(toolName);
@@ -602,6 +615,7 @@
         }
       }
       signal.throwIfAborted();
+      checkInvocationUrl(expectedUrl);
       if (imp) {
         const client = {
           signal,
@@ -650,7 +664,7 @@
       }
 
       if (decl) {
-        const raw = await Promise.race([executeDeclarativeForm(decl, args || {}), cancelled]);
+        const raw = await Promise.race([executeDeclarativeForm(decl, args || {}, expectedUrl), cancelled]);
         signal.throwIfAborted();
         const { content, rawResult } = normalizeResult(raw);
         const durationMs = Math.round(performance.now() - start);
@@ -794,7 +808,7 @@
 
       switch (msg.type) {
         case "invokeTool":
-          handleInvokeTool(msg.callId, msg.toolName, msg.arguments, msg.registrationId);
+          handleInvokeTool(msg.callId, msg.toolName, msg.arguments, msg.registrationId, msg.expectedUrl);
           break;
         case "cancelInvocation": {
           const ctrl = state.inFlightCalls.get(msg.callId);

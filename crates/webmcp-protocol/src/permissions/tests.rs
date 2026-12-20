@@ -113,6 +113,46 @@ fn origins_are_canonical_and_manual_path_scopes_are_segment_sensitive() {
 }
 
 #[test]
+fn blocks_survive_ambiguous_suffixes_without_extending_grants() {
+    let origin = "https://thomasrohde.github.io";
+    for path in [
+        "/kinetic-studio/report;v=1",
+        "/kinetic-studio//report",
+        "/%6binetic-studio/50%25",
+        "/kinetic-studio/bad%xx",
+        "/kinetic-studio/%2Fpath",
+        "/kinetic-studio%2fother",
+        "/kinetic-studio;v=1",
+        "//kinetic-studio",
+    ] {
+        let url = format!("{origin}{path}");
+        assert!(denial_matches(KINETIC, &url), "{url}");
+        assert!(denial_matches(origin, &url), "{url}");
+        assert!(!scope_matches(KINETIC, &url), "{url}");
+    }
+    let directory = format!("{KINETIC}/reports");
+    for target in [
+        "https://THOMASROHDE.github.io:443/kinetic-studio/reports?x=3#page",
+        "https://user@thomasrohde.github.io/kinetic-studio/reports/",
+        "https://thomasrohde.github.io/kinetic-studio/%72eports//item",
+    ] {
+        assert!(denial_matches(&directory, target), "{target}");
+    }
+    for other in [
+        CANVAS,
+        KINETIC,
+        "https://thomasrohde.github.io/ternlet//other",
+        "https://thomasrohde.github.io/kinetic-studio/Reports//other",
+        "https://thomasrohde.github.io/kinetic-studio/reports-copy/bad%xx",
+        "https://thomasrohde.github.io:9443/kinetic-studio/reports//other",
+        "https://thomasrohde.github.io.example.com/kinetic-studio/reports/",
+        "http://thomasrohde.github.io/kinetic-studio/reports/",
+    ] {
+        assert!(!denial_matches(&directory, other), "{other}");
+    }
+}
+
+#[test]
 fn invalid_scopes_never_fall_back_to_broader_grants() {
     for raw in [
         "file:///C:/workspace/report.html",

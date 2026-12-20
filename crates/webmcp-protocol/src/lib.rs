@@ -300,6 +300,8 @@ pub enum HostToBridgeMessage {
         call_id: String,
         tool_name: String,
         registration_id: String,
+        /// Exact controller address, including same-document route changes.
+        expected_url: String,
         arguments: Value,
     },
     /// Abort an in-flight tool execution via its `AbortSignal`.
@@ -532,6 +534,7 @@ mod tests {
         let msg = HostToBridgeMessage::InvokeTool {
             call_id: "call-123".into(),
             registration_id: "0123456789abcdef0123456789abcdef:1".into(),
+            expected_url: "https://shop.example/cart?item=2#checkout".into(),
             tool_name: "add_to_cart".into(),
             arguments: serde_json::json!({ "sku": "SKU-42", "qty": 2 }),
         };
@@ -539,6 +542,10 @@ mod tests {
         assert!(json.contains("\"callId\""), "expected camelCase callId in {json}");
         assert!(json.contains("\"toolName\""), "expected camelCase toolName in {json}");
         assert!(json.contains("\"registrationId\""));
+        let mut unbound = serde_json::from_str::<Value>(&json).unwrap();
+        assert_eq!(unbound["expectedUrl"], "https://shop.example/cart?item=2#checkout");
+        unbound.as_object_mut().unwrap().remove("expectedUrl");
+        assert!(serde_json::from_value::<HostToBridgeMessage>(unbound).is_err());
         let parsed: HostToBridgeMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, msg);
 

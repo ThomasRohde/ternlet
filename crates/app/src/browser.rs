@@ -5145,8 +5145,8 @@ impl BrowserApp {
 
         let args_json = serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".to_string());
         let expr = format!(
-            "(async (__args) => {{\n  try {{\n    const __fn = async (args) => {{\n{}\n    }};\n    const __res = await __fn(__args);\n    return JSON.stringify({{ ok: true, result: __res === undefined ? null : __res }});\n  }} catch (err) {{\n    return JSON.stringify({{ ok: false, error: err && err.message ? String(err.message) : String(err) }});\n  }}\n}})({})",
-            spec.code, args_json
+            "(async (__args) => {{\n  try {{\n    if (location.href !== {}) throw new Error('The target page changed before execution.');\n    const __fn = async (args) => {{\n{}\n    }};\n    const __res = await __fn(__args);\n    return JSON.stringify({{ ok: true, result: __res === undefined ? null : __res }});\n  }} catch (err) {{\n    return JSON.stringify({{ ok: false, error: err && err.message ? String(err.message) : String(err) }});\n  }}\n}})({})",
+            serde_json::json!(tab.url), spec.code, args_json
         );
         let params = serde_json::json!({
             "expression": expr,
@@ -5623,13 +5623,17 @@ impl BrowserApp {
         response_tx: Option<oneshot::Sender<Result<ToolInvocationResult, String>>>,
         cx: &mut Context<Self>,
     ) {
-        let Some(tool) = self.tabs.iter()
-            .find(|t| t.id == tab_id)
-            .and_then(|t| t.tools.iter().find(|tool| tool.name == tool_name))
-            .cloned()
+        let Some((tool, expected_url)) = self.tabs.iter().find(|t| t.id == tab_id)
+            .and_then(|t| {
+                let mut matches = t.tools.iter().filter(|tool| tool.name == tool_name);
+                let tool = matches.next()?;
+                matches.next().is_none().then(|| (tool.clone(), t.url.clone()))
+            })
         else {
             if let Some(tx) = response_tx {
-                let _ = tx.send(Err(format!("Tool '{tool_name}' is no longer available.")));
+                let _ = tx.send(Err(format!("Tool '{tool_name}' is unavailable or ambiguous.")));
+            } else {
+                self.runner_error = Some(format!("Tool '{tool_name}' is unavailable or ambiguous."));
             }
             return;
         };
@@ -5657,6 +5661,7 @@ impl BrowserApp {
         }
 
         let msg = HostToBridgeMessage::InvokeTool {
+            expected_url,
             registration_id: tool.registration_id.clone(),
             call_id: call_id.clone(),
             tool_name: tool_name.clone(),
@@ -6279,6 +6284,16 @@ impl BrowserApp {
                 } else {
                     false
                 };
+                // pushState and replaceState can switch applications without
+                // NavigationStarting, including within a narrower directory rule.
+                if changed && self.tabs.iter().any(|t| {
+                    t.id == tab_id && !t.loading
+                        && t.url.split(['?', '#']).next() != url.split(['?', '#']).next()
+                }) {
+                    self.fail_in_flight_calls_for_tab(
+                        tab_id, "The target path changed during the operation", false, cx,
+                    );
+                }
                 if let Some(tab) = self.tab_mut(tab_id) {
                     if changed { tab.binding_epoch = Uuid::new_v4(); }
                     tab.set_destination(&url);

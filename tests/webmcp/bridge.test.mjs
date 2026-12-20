@@ -22,22 +22,24 @@ function bridge(forms = []) {
     observe(_, value) { options = value; }
   }
   const navigator = {};
+  const location = { origin: "https://fixture.test", href: "https://fixture.test/" };
   const webview = {
     postMessage: (event) => messages.push(structuredClone(event)),
     addEventListener(_, callback) { send = (data) => callback({ data }); },
   };
   runInNewContext(source, {
     navigator, document, MutationObserver, queueMicrotask, performance, AbortController, DOMException,
-    crypto: webcrypto,
-    window: { chrome: { webview }, location: { origin: "https://fixture.test", href: "https://fixture.test/" } },
+    crypto: webcrypto, Event,
+    window: { chrome: { webview }, location },
   });
   return {
-    api: document.modelContext, navigator, send, messages,
+    api: document.modelContext, navigator, send, messages, location,
     mutate: (attribute) => { if (options.attributeFilter.includes(attribute)) changed(); },
     tools: () => structuredClone(document.modelContext.getRegisteredTools()),
     invoke: (toolName, args = {}, registrationId = document.modelContext.getRegisteredTools()
       .find((t) => t.name === toolName)?.registrationId) =>
-      send({ type: "invokeTool", callId: "call", toolName, arguments: args, registrationId }),
+      send({ type: "invokeTool", callId: "call", toolName, arguments: args, registrationId,
+        expectedUrl: location.href }),
     cancel: () => send({ type: "cancelInvocation", callId: "call" }),
     results: () => messages.filter((event) => event.type === "invocationResult"),
   };
@@ -151,7 +153,8 @@ test("the live registration is stable on refresh but never reused across documen
   await tick();
   assert.equal(page.results().at(-1).ok, false);
   assert.notEqual(snapshot().tools[0].registrationId, original);
-  page.send({ type: "invokeTool", callId: "unbound", toolName: "inspect", arguments: {} });
+  page.send({ type: "invokeTool", callId: "unbound", toolName: "inspect", arguments: {},
+    expectedUrl: page.location.href });
   await tick();
   assert.equal(page.results().at(-1).ok, false);
   assert.equal(calls, 0);
@@ -220,6 +223,61 @@ test("cancelling while waiting for initialization never invokes the tool", async
   await tick();
   assert.equal(calls, 0);
   assert.equal(fixture.results().length, 1);
+});
+
+test("delivery requires the exact controller address even when registration is unchanged", async () => {
+  const page = bridge();
+  let calls = 0;
+  page.api.registerTool({ name: "inspect", execute() { calls++; } });
+  const { registrationId } = page.tools()[0];
+  page.location.href = "https://fixture.test/app?item=2#details";
+  for (const expectedUrl of [undefined, "", "https://fixture.test/other",
+    "https://fixture.test/app?item=1#details", "https://fixture.test/app?item=2#summary"]) {
+    page.send({ type: "invokeTool", callId: "stale", toolName: "inspect", arguments: {},
+      registrationId, expectedUrl });
+    await tick();
+    assert.match(page.results().at(-1).error, /address changed/);
+    assert.equal(calls, 0);
+  }
+  page.invoke("inspect");
+  await tick();
+  assert.equal(page.results().at(-1).ok, true);
+  assert.equal(calls, 1);
+});
+
+test("same-document navigation during initialization retires both form and script calls", async () => {
+  for (const name of ["inspect", "search"]) {
+    const page = bridge([form([control("password", "password")])]);
+    page.location.href = "https://fixture.test/studio/";
+    let release, calls = 0;
+    page.api.waitForToolsUntil(new Promise((resolve) => { release = resolve; }));
+    page.api.registerTool({ name: "inspect", execute() { calls++; } });
+    const original = page.tools();
+    page.invoke(name);
+    page.location.href = "https://fixture.test/other/";
+    release();
+    await tick();
+    assert.deepEqual(page.tools(), original);
+    assert.equal(calls, 0);
+    assert.equal(page.results().length, 1);
+    assert.match(page.results()[0].error, /address changed/);
+    assert.ok(!JSON.stringify(page.results()).includes("fixture.test"));
+  }
+});
+
+test("a form handler changing routes cannot trigger a fallback submission on another page", async () => {
+  const target = form([]);
+  const page = bridge([target]);
+  let submissions = 0;
+  target.dispatchEvent = () => {
+    page.location.href = "https://fixture.test/other/";
+    return true;
+  };
+  target.submit = () => { submissions++; };
+  page.invoke("search");
+  await tick();
+  assert.equal(submissions, 0);
+  assert.match(page.results()[0].error, /address changed/);
 });
 
 test("a delayed call cannot run a replacement tool with the same name", async () => {
