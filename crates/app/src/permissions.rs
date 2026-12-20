@@ -64,7 +64,7 @@ impl Default for Categories {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Profile {
     pub mode: Mode,
@@ -213,7 +213,7 @@ impl Rule {
 }
 
 /// Live leases deliberately have no Serialize implementation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lease {
     pub rule: Rule,
     pub owner: Caller,

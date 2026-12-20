@@ -140,7 +140,7 @@ impl BrowserApp {
         );
     }
 
-    fn application_blocked(&self, tab: &TabState) -> bool {
+    pub(super) fn application_blocked(&self, tab: &TabState) -> bool {
         self.review(
             Some(self.active_tab_id),
             tab.id,
@@ -152,7 +152,7 @@ impl BrowserApp {
         .blocked()
     }
 
-    fn preview_tool(&self, tab: &TabState, tool: &ToolDescriptor) -> Review {
+    pub(super) fn preview_tool(&self, tab: &TabState, tool: &ToolDescriptor) -> Review {
         self.review(
             Some(self.active_tab_id),
             tab.id,
@@ -233,33 +233,7 @@ impl BrowserApp {
         let p = self.permission_policy(Some(who.owner));
         let mode = p.mode;
         let inherited = self.agent().consent.mode.is_none();
-        let tab = self
-            .active_tab()
-            .filter(|t| t.agent_visible() && !t.loading);
-        let app = tab.and_then(|t| {
-            t.permission_site().key().map(|key| {
-                (
-                    key,
-                    t.binding_epoch,
-                    self.app_status(t),
-                    !self.application_blocked(t) && !t.tools.is_empty(),
-                )
-            })
-        });
-        let trusted = tab.is_some_and(|t| {
-            self.agent()
-                .local
-                .groups(&self.settings, who.actor.kind)
-                .websites
-                && !t.needs_site_access()
-                && p.rules(who, Some(t.binding_epoch)).any(|(r, _)| {
-                    r.access == Access::Trust
-                        && r.targets(who.actor, t.permission_site(), None)
-                        && t.tools
-                            .iter()
-                            .any(|d| r.covers(d) && self.preview_tool(t, d).decision.automatic())
-                })
-        });
+        let badge::Badge { app, trusted } = self.composer_badge(who, &p);
         let label = mode.label();
         let tooltip = app.as_ref().map_or_else(
             || format!("Agent permissions · {label}"),
@@ -270,7 +244,7 @@ impl BrowserApp {
             .ghost()
             .dropdown_caret(true)
             .when_some(self.centre.trigger.as_ref(), |b, f| b.track_focus(f))
-            .icon(if trusted && mode == Mode::Trusted {
+            .icon(if trusted {
                 IconName::CircleCheck
             } else {
                 IconName::Shield

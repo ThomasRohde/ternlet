@@ -1,6 +1,7 @@
 //! Native authorization coordinator. The turn gate, scheduler, and resource
 //! implementations own capabilities. Nothing in this module creates one.
 use super::*;
+mod badge;
 mod cards;
 mod manager;
 use crate::permissions::{
@@ -12,6 +13,7 @@ use webmcp_protocol::permissions::{application_scope, origin_scope};
 
 #[derive(Default)]
 pub(super) struct Centre {
+    pub badge: badge::Cache,
     pub leases: Vec<Lease>,
     pub expanded: HashSet<String>,
     pub preview_pages: HashMap<String, usize>,
