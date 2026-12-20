@@ -2,6 +2,7 @@
 //! across unrelated composer, chrome and agent activity redraws. The scroller
 //! still owns row measurements, selection, tail following and scroll position.
 use super::*;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::text::TextViewState;
 use std::cell::RefCell;
 
@@ -11,6 +12,13 @@ struct LiveReply {
     chat: Uuid,
     id: usize,
     state: WeakEntity<TextViewState>,
+}
+
+// Keep short answers inline. A single block-rich answer can be many
+// thousands of lines taller than the viewport. Let the native Markdown
+// list virtualize its blocks without splitting the source or its selection.
+fn long_document(source: &str) -> bool {
+    source.len() >= 16 * 1024 && source.lines().nth(255).is_some()
 }
 
 pub(super) struct TranscriptView {
@@ -62,7 +70,9 @@ impl TranscriptView {
             let presentation = cx.observe(&browser, |view, app, cx| {
                 let app = app.read(cx);
                 if app.active_tab_id == view.owner
-                    && view.drawn.is_some_and(|last| last != Presentation::current(app))
+                    && view
+                        .drawn
+                        .is_some_and(|last| last != Presentation::current(app))
                 {
                     view.invalidate(cx);
                 }
@@ -78,9 +88,12 @@ impl TranscriptView {
     }
 
     pub(super) fn live_reply(&self, chat: Uuid, id: usize) -> Option<Entity<TextViewState>> {
-        self.live.borrow().as_ref()
+        self.live
+            .borrow()
+            .as_ref()
             .filter(|reply| reply.chat == chat && reply.id == id)?
-            .state.upgrade()
+            .state
+            .upgrade()
     }
 
     fn invalidate(&mut self, cx: &mut Context<Self>) {
@@ -88,6 +101,75 @@ impl TranscriptView {
             cx.notify();
         }
     }
+}
+
+// Preserve one transcript scroll position. While pinned to the bottom, only
+// lay out visible Markdown blocks. Reserve the measured preceding height for
+// the transcript scrollbar. On leaving the tail use the regular inline view
+// at the same document offset (including across tabs and restoration).
+fn tail(
+    view: TextView,
+    state: &Entity<TextViewState>,
+    scroller: WeakEntity<MessageScrollerState>,
+    ix: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // A long source can consist almost entirely of link definitions or
+    // whitespace. Only constrain the view after measuring real overflow.
+    let height = window.content_mask().bounds.size.height + px(32.);
+    let measured = window.use_keyed_state(("reply-height", state.entity_id()), cx, |_, _| px(0.));
+    if *measured.read(cx) <= height {
+        return div()
+            .child(view)
+            .on_prepaint(move |bounds, window, _| {
+                if bounds.size.height > height {
+                    window.on_next_frame(move |_, cx| {
+                        measured.update(cx, |last, cx| {
+                            *last = bounds.size.height;
+                            cx.notify();
+                        });
+                    });
+                }
+            })
+            .into_any_element();
+    }
+    let list = state.read(cx).list_state().clone();
+    window.use_keyed_state(("reply-tail", state.entity_id()), cx, |_, _| {
+        list.set_follow_mode(FollowMode::Tail);
+    });
+    let above = list.max_offset_for_scrollbar().y;
+    div()
+        .pt(above)
+        .child(view.scrollable(true).w_full().h(height))
+        .on_prepaint(move |_, _, cx| {
+            if !list.is_following_tail() {
+                let up = above + list.scroll_px_offset_for_scrollbar().y;
+                let scroller = scroller.clone();
+                // The enclosing list is borrowed during row layout.
+                cx.defer(move |cx| {
+                    let _ = scroller.update(cx, |outer, cx| {
+                        let mut top = outer.logical_scroll_top();
+                        if outer.is_following_tail() && top.item_ix == ix && up > px(0.) {
+                            top.offset_in_item = (top.offset_in_item - up).max(px(0.));
+                            outer.scroll_to_offset(top, cx);
+                        }
+                    });
+                });
+            }
+        })
+        .into_any_element()
+}
+
+fn current_error(app: &BrowserApp, owner: TabId, chat: Uuid, ix: usize) -> bool {
+    app.active_tab_id == owner
+        && app.agent().consent.id == chat
+        && !app.agent().busy()
+        && ix + 1 == app.agent().entries.len()
+        && matches!(
+            app.agent().entries.last(),
+            Some(ChatEntry::Notice { is_error: true, .. })
+        )
 }
 
 impl Render for TranscriptView {
@@ -103,6 +185,9 @@ impl Render for TranscriptView {
         self.drawn = Some(Presentation::current(app));
         let sidebar_bg = cx.theme().sidebar;
         let scroller = app.agent().scroller.clone();
+        let following = scroller.read(cx).is_following_tail();
+        let anchor = scroller.read(cx).logical_scroll_top();
+        let scroll = scroller.downgrade();
         let messages = MessageScroller::new(
                     SharedString::from(format!("agent-chat-scroller-{}", owner.0)),
                     scroller,
@@ -161,7 +246,8 @@ impl Render for TranscriptView {
                                 let message = SharedString::from(text.clone());
                                 let created_at = created_at.clone();
                                 let retry = prompt_text.is_some();
-                                let live = is_busy && ix + 1 == app.agent().entries.len();
+                                let latest = ix + 1 == app.agent().entries.len();
+                                let live = is_busy && latest;
                                 let pending = live && app.agent().stream_update.is_some();
                                 let state = window.use_keyed_state(
                                     SharedString::from(format!("md-{chat}-{id}")), cx,
@@ -178,6 +264,22 @@ impl Render for TranscriptView {
                                 if !pending {
                                     state.update(cx, |state, cx| state.set_text(&message, cx));
                                 }
+                                let view = TextView::new(&state)
+                                    .on_link_click(ui_link_handler(app_entity.downgrade()))
+                                    .selectable(true)
+                                    .text_sm();
+                                // The native TextView exposes the entire parsed document to
+                                // AccessKit in both inline and scrollable layouts.
+                                let body = if latest && following && long_document(&message) {
+                                    tail(view, &state, scroll.clone(), ix, window, cx)
+                                } else if !following && anchor.item_ix == ix && state.read(cx).is_parsing() {
+                                    // A large reply parses off-thread on remount. Keep the
+                                    // reading anchor valid until the first layout arrives.
+                                    view.min_h(anchor.offset_in_item + window.content_mask().bounds.size.height)
+                                        .into_any_element()
+                                } else {
+                                    view.into_any_element()
+                                };
                                 let entity_copy = app_entity.clone();
                                 let entity_retry = app_entity.clone();
                                 let is_copied = copied_id == Some(id);
@@ -208,12 +310,7 @@ impl Render for TranscriptView {
                                                 MessageContent::new().bubble(
                                                     Bubble::new()
                                                         .with_variant(BubbleVariant::Ghost)
-                                                        .child(
-                                                            TextView::new(&state)
-                                                            .on_link_click(ui_link_handler(app_entity.downgrade()))
-                                                            .selectable(true)
-                                                            .text_sm(),
-                                                        ),
+                                                        .child(body),
                                                 ),
                                             )
                                             .footer(
@@ -235,13 +332,15 @@ impl Render for TranscriptView {
                                                             "Copy"
                                                         })
                                                         .on_click(move |_, _, cx| {
-                                                            cx.write_to_clipboard(
-                                                                ClipboardItem::new_string(
-                                                                    message.to_string(),
-                                                                ),
-                                                            );
                                                             entity_copy.update(cx, |this, cx| {
-                                                                this.agents[this.active_tab_id].copied = Some(id);
+                                                                if this.active_tab_id != owner || this.agent().consent.id != chat {
+                                                                    return;
+                                                                }
+                                                                let Some(ChatEntry::Assistant { id: current, text, .. }) =
+                                                                    this.agent().entries.get(ix) else { return };
+                                                                if *current != id { return; }
+                                                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                                                this.agents[owner].copied = Some(id);
                                                                 cx.notify();
                                                             });
                                                         }),
@@ -319,26 +418,30 @@ impl Render for TranscriptView {
                                     card.child(div().flex().gap_2()
                                         .child(Button::new("codex-reconnect").xsmall().label("Reconnect")
                                             .on_click(move |_, window, cx| {
-                                                reconnect.update(cx, |this, cx| this.connect_agent(window, cx));
+                                                reconnect.update(cx, |this, cx| {
+                                                    if current_error(this, owner, chat, ix) {
+                                                        this.connect_agent(window, cx);
+                                                    }
+                                                });
                                             }))
-                                        .when_some(app.agent().last_prompt.clone(), |row, prompt| {
-                                            row.child(Button::new("codex-restore").xsmall().label("Restore prompt")
+                                        .child(Button::new("codex-restore").xsmall().label("Restore prompt")
                                                 .on_click(move |_, window, cx| {
                                                     restore.update(cx, |this, cx| {
+                                                        if !current_error(this, owner, chat, ix) { return; }
+                                                        let Some(prompt) = this.agent().last_prompt.clone() else { return };
                                                         if this.agent().composer.read(cx).value().is_empty() {
                                                             if let Some(entry)=this.agent().local.files.last_submission
                                                                 && this.agent().local.files.messages.contains_key(&entry)
                                                                 && !this.restore_files(this.active_tab_id,entry,cx){return;}
                                                             this.agent().composer.update(cx, |input, cx| {
-                                                                input.set_value(prompt.clone(), window, cx);
+                                                                input.set_value(prompt, window, cx);
                                                             });
                                                             this.focus_agent_chat(window, cx);
                                                         } else {
                                                             this.set_status_toast("Your current draft is still in the composer", false, cx);
                                                         }
                                                     });
-                                                }))
-                                        }))
+                                                })))
                                 })
                                 .into_any_element(),
                         }
@@ -346,6 +449,12 @@ impl Render for TranscriptView {
                 )
                 .with_bottom_fade(sidebar_bg)
                 .flex_1();
-        div().flex().flex_col().size_full().child(messages).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .child(messages)
+            .into_any_element()
     }
 }
