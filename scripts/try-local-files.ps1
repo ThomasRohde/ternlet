@@ -17,6 +17,12 @@ $page = Join-Path $dir $name
 if (getComputedStyle(document.body).color === 'rgb(1, 2, 3)' &&
     !('__TERNLET_INITIAL_CONFIG__' in window) && location.protocol === 'file:') {
     document.title = 'Local preview ' + document.body.dataset.version;
+    document.modelContext?.registerTool({
+        name: 'local_preview_probe',
+        description: 'Private local preview probe',
+        inputSchema: { type: 'object', properties: {} },
+        execute: () => ({content: [{type: 'text', text: 'Private local probe'}]})
+    });
 } else {
     document.title = 'Unexpected local environment';
 }
@@ -71,7 +77,15 @@ function Test-LocalIsolation {
         }
         $read = Invoke-PreviewRpc 3 'tools/call' @{name='browser_read_page';arguments=@{}}
         if (($read | ConvertTo-Json -Depth 8) -notmatch 'not available to MCP') { throw 'Local inspection was not refused.' }
-        Write-Output 'Verified that MCP cannot list or inspect the local document.'
+        $inventory = Invoke-PreviewRpc 4 'tools/list' @{}
+        if (($inventory | ConvertTo-Json -Depth 8) -match 'ternlet_local_|local_preview_probe') {
+            throw 'An embedded tool was advertised publicly.'
+        }
+        $private = Invoke-PreviewRpc 5 'tools/call' @{name='ternlet_local_files_list';arguments=@{}}
+        if (!$private.isError -or ($private | ConvertTo-Json -Depth 8) -match 'artifacts|folder-') {
+            throw 'Public MCP called a private workspace tool.'
+        }
+        Write-Output 'Verified that public MCP cannot list or inspect a local document, discover local registrations or call private file tools.'
     } finally { $tcp.Dispose() }
 }
 Write-PreviewPage 1

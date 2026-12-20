@@ -221,7 +221,8 @@ def verify_agent(ui, directory, site):
     log = directory / "agent.log"
     conversation = ui.session()["tabs"][1]["conversationId"]
     ui.click(856, 621)
-    ui.click(915, 307)  # Attach the Nordhavn tab
+    ui.click(915, 414)  # Attach open tab (@tab)
+    ui.click(1042, 465)  # Choose the Nordhavn tab in the composer
     ui.click(949, 569)
     ui.text("Check the harbour")
     ui.click(1243, 621)
