@@ -110,6 +110,12 @@ fn actor() {
                 }
                 assert_eq!(request["params"]["sessionId"], role);
                 assert_eq!(request["params"]["prompt"][0]["text"], role);
+                if role == "private-tool" {
+                    emit(json!({"jsonrpc":"2.0","id":id,"error":{
+                        "code":-32603,"message":"clipboard data from private fixture"
+                    }}));
+                    continue;
+                }
                 if role == "vision" {
                     let parts = &request["params"]["prompt"];
                     assert_eq!(parts[2]["type"], "image");
@@ -225,6 +231,32 @@ async fn negotiated_image_input_belongs_to_one_adapter_connection() {
             exited(process).await;
         }
     }).await.expect("ACP image capability fixture stalled");
+}
+
+#[tokio::test]
+async fn sensitive_acp_prompt_protects_tool_only_diagnostics() {
+    use agent_host::AgentMessage;
+    timeout(Duration::from_secs(10), async {
+        let (hub, _commands) = start_mcp_hub().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let channel = hub.agent_channel().unwrap();
+        channel.publish(BrowserSnapshot::default());
+        let (handle, mut events, process) =
+            adapter(&channel.hub(), &listener, "private-tool").await;
+        assert!(matches!(
+            event(&mut events).await,
+            AgentEvent::SessionReady { .. }
+        ));
+        let mut message = AgentMessage::from("private-tool".to_owned());
+        message.sensitive = true;
+        handle.send_bound_message(message, channel.hub()).unwrap();
+        assert!(matches!(events.recv().await, Some(AgentEvent::Error(error))
+            if !error.contains("clipboard") && !error.contains("private fixture")));
+        handle.shutdown();
+        exited(process).await;
+    })
+    .await
+    .expect("ACP diagnostics fixture stalled");
 }
 
 #[tokio::test]

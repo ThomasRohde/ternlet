@@ -26,6 +26,7 @@ pub(in crate::browser) use attachments::Snapshot;
 pub(in crate::browser) struct StoredFiles {
     pub draft: Vec<Snapshot>,
     pub messages: BTreeMap<usize, Vec<Snapshot>>,
+    pub last_submission: Option<usize>,
     pub temporary: bool,
     // A caution flag, never a grant. Replies may quote earlier local material.
     pub sensitive: bool,
@@ -56,6 +57,9 @@ pub(super) enum View {
 pub(in crate::browser) struct LocalSession {
     // Replacing a conversation also invalidates async picker/worker callbacks.
     pub key: Uuid,
+    // Managed outputs and preview links are also bound to the recipient.
+    // Picker and import callbacks belong to the draft for its whole lifetime.
+    pub output_key: Uuid,
     pub files: StoredFiles,
     pub view: View,
     pub processing: Vec<(Uuid, String)>,
@@ -71,7 +75,6 @@ pub(in crate::browser) struct LocalSession {
     pub pending_text: Option<String>,
     pub sensitive: bool,
     pub attachments_sent: HashSet<Uuid>,
-    pub last_submission: Option<usize>,
     pub pending_folder: Option<PathBuf>,
 }
 
@@ -84,6 +87,8 @@ pub(in crate::browser) struct Caller {
 pub(super) struct Turn {
     pub groups: ToolGroups,
     pub valid: Arc<AtomicBool>,
+    /// Dropping the sole sender wakes outstanding local application calls.
+    pub lifetime: tokio::sync::watch::Sender<()>,
     pub snapshots: Vec<Snapshot>,
     pub workspace_ids: Vec<String>,
     pub share: Option<sharing::Share>,
@@ -105,6 +110,7 @@ impl LocalSession {
     pub fn restore(files: StoredFiles) -> Self {
         Self {
             key: Uuid::new_v4(),
+            output_key: Uuid::new_v4(),
             recipient: None,
             share_request: None,
             sensitive: files.sensitive || !files.messages.is_empty(),
@@ -120,7 +126,6 @@ impl LocalSession {
             turn: None,
             pending_text: None,
             attachments_sent: HashSet::new(),
-            last_submission: None,
             pending_folder: None,
         }
     }
@@ -152,6 +157,21 @@ impl LocalSession {
         self.attachments_sent.clear();
     }
 
+    fn bind(&mut self, recipient: String) -> bool {
+        let changed = self.recipient.as_ref().is_some_and(|p| p != &recipient);
+        if changed {
+            self.revoke();
+            self.output_key = Uuid::new_v4();
+            self.options = None;
+            self.problem = Some(
+                "Provider changed. Live access ended. Check Tools and your draft before sending."
+                    .into(),
+            );
+        }
+        self.recipient = Some(recipient);
+        changed
+    }
+
     pub fn groups(&self, settings: &AppSettings, kind: AgentKind) -> ToolGroups {
         self.options
             .or_else(|| settings.agent_tools.get(&kind).copied())
@@ -159,6 +179,9 @@ impl LocalSession {
     }
 
     pub fn recover(&mut self, entry: usize) {
+        if self.files.last_submission == Some(entry) {
+            self.files.last_submission = None;
+        }
         if let Some(files) = self.files.messages.remove(&entry) {
             self.files.draft = files;
         }
@@ -166,7 +189,11 @@ impl LocalSession {
 }
 
 impl BrowserApp {
-    pub(in crate::browser) fn bind_local_recipient(&mut self, owner: TabId, cx: &Context<Self>) {
+    pub(in crate::browser) fn bind_local_recipient(
+        &mut self,
+        owner: TabId,
+        cx: &Context<Self>,
+    ) -> bool {
         let kind = self.agents[owner].kind;
         let key = match kind {
             AgentKind::DirectApi => {
@@ -183,14 +210,7 @@ impl BrowserApp {
             }
             _ => kind.short_label().to_owned(),
         };
-        let local = &mut self.agents[owner].local;
-        if local.recipient.as_ref().is_some_and(|p| p != &key) {
-            local.revoke();
-            local.key = Uuid::new_v4();
-            local.processing.clear();
-            local.options = None;
-        }
-        local.recipient = Some(key);
+        self.agents[owner].local.bind(key)
     }
 
     fn file_profile(&self) -> PathBuf {

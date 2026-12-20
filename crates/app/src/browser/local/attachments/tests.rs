@@ -40,6 +40,21 @@ fn copies_are_immutable_bounded_and_only_metadata_is_persisted() {
 }
 
 #[test]
+fn rejected_or_cancelled_imports_remove_only_their_own_new_copy() {
+    let profile = tempfile::tempdir().unwrap();
+    let (fresh, guard) =
+        Import::Bytes("draft.txt".into(), b"private".to_vec()).stage(profile.path(), true);
+    let snap = fresh.unwrap();
+    let path = store_path(profile.path(), snap.id);
+    assert!(path.exists());
+    let (loaded, existing) = Import::Restore(snap).stage(profile.path(), true);
+    drop(existing);
+    assert!(loaded.is_ok() && path.exists());
+    drop(guard);
+    assert!(!path.exists());
+}
+
+#[test]
 fn retry_and_history_leave_credentials_and_permissions_out_of_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = LocalSession::restore(StoredFiles::default());
@@ -47,6 +62,7 @@ fn retry_and_history_leave_credentials_and_permissions_out_of_the_snapshot() {
         .load(dir.path(), false)
         .unwrap();
     session.files.messages.insert(23, vec![snapshot.clone()]);
+    session.files.last_submission = Some(23);
     session.files.temporary = true;
     session
         .folders
@@ -54,6 +70,7 @@ fn retry_and_history_leave_credentials_and_permissions_out_of_the_snapshot() {
     session.recipient = Some("provider-specific".into());
     session.sensitive = true;
     session.recover(23);
+    assert!(session.files.last_submission.is_none());
     assert_eq!(session.files.draft[0].id, snapshot.id);
     assert!(session.files.draft[0].data.is_some());
     let restored = LocalSession::restore(session.stored());
@@ -67,6 +84,49 @@ fn retry_and_history_leave_credentials_and_permissions_out_of_the_snapshot() {
     session.revoke();
     assert!(!grant.is_active());
     assert!(!dir.path().join("attachments").exists());
+}
+
+#[test]
+fn endpoint_changes_retire_shared_access_without_losing_a_draft_import() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut local = LocalSession::restore(StoredFiles::default());
+    assert!(!local.bind("provider-a".into()));
+    let grant = Workspace::grant(profile.path(), Access::ReadOnly).unwrap();
+    local.folders.push(grant.clone());
+    let token = uuid::Uuid::new_v4();
+    local.processing.push((token, "draft.md".into()));
+    let before = (local.key, local.output_key);
+    assert!(local.bind("provider-b".into()));
+    assert!(!grant.is_active());
+    assert_eq!(local.key, before.0);
+    assert_ne!(local.output_key, before.1);
+    assert_eq!(local.processing[0].0, token);
+    let groups = super::ToolGroups {
+        browser: false,
+        ..Default::default()
+    };
+    local.options = Some(groups);
+    assert!(!local.bind("provider-b".into()));
+    assert!(!local.options.unwrap().browser);
+}
+
+#[test]
+fn repeated_receipts_count_distinct_allocations_and_keep_shared_data() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut session = LocalSession::restore(StoredFiles::default());
+    let first = Import::Bytes("draft.txt".into(), b"draft".to_vec())
+        .load(profile.path(), true)
+        .unwrap();
+    let mut stub = first.clone();
+    stub.data = None;
+    let reloaded = Import::Restore(stub).load(profile.path(), true).unwrap();
+    session.files.messages.insert(1, vec![first]);
+    session.files.messages.insert(2, vec![reloaded.clone()]);
+    session.files.messages.insert(3, vec![reloaded]);
+    session.trim_files_to(5);
+    assert!(session.files.messages[&1][0].data.is_none());
+    assert!(session.files.messages[&2][0].data.is_some());
+    assert!(session.files.messages[&3][0].data.is_some());
 }
 
 #[test]
@@ -101,6 +161,7 @@ fn large_documents_use_section_reads_and_unsupported_vision_fails_before_submit(
     assert_eq!(value["nextOffset"], 17000);
     let mut message = AgentMessage {
         parts: vec![],
+        sensitive: true,
         vision: None,
         tools: None,
     };

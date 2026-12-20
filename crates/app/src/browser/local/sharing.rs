@@ -153,6 +153,14 @@ impl BrowserApp {
         if self.preview_owner() != Some(owner) || self.agents[owner].busy() {
             return;
         }
+        if self.bind_local_recipient(owner, cx) {
+            self.set_status_toast(
+                "The original provider changed. Share from the receiving chat instead.",
+                true,
+                cx,
+            );
+            return;
+        }
         let tab = self.active_tab_id;
         self.switch_tab(owner, window, cx);
         self.share_open(tab, Mode::Rendered, window, cx);
@@ -453,6 +461,14 @@ impl BrowserApp {
         else {
             return;
         };
+        let mut lifetime = self.agents[owner]
+            .local
+            .turn
+            .as_ref()
+            .unwrap()
+            .lifetime
+            .subscribe();
+        let invocation = Uuid::new_v4().to_string();
         let tool = if share.mode == Mode::WebMcp {
             let Some(reg) = name
                 .strip_prefix("document_tool_")
@@ -520,16 +536,31 @@ impl BrowserApp {
                     return Some(rx);
                 }
                 let code=if let Some(name)=tool_name{
-                    format!("window.__ternletLocalDocument.call({}, {}, JSON.parse({}))",json!(share.registry),json!(name),json!(args.to_string()))
+                    format!("window.__ternletLocalDocument.call({}, {}, JSON.parse({}), {})",json!(share.registry),json!(name),json!(args.to_string()),json!(invocation))
                 } else {"(document.body?.innerText || '').slice(0,32000)".to_string()};
                 Some(app.share_eval(share.tab,format!("location.href==={} && ({code})",json!(share.url)),cx))
             }) else {return;};
             let timer=cx.background_executor().timer(std::time::Duration::from_secs(22));
             let raw=tokio::select!{
-                _=tx.closed()=>return,
+                biased;
+                _=tx.closed()=>None,
+                _=lifetime.changed()=>None,
                 _=timer=>None,
                 result=rx=>result.ok().and_then(Result::ok),
             };
+            if raw.is_none() && share.mode == Mode::WebMcp {
+                let _ = this.update(cx, |app, cx| {
+                    // A fragment change, pending navigation or download may
+                    // leave the original document running at another URL.
+                    // Cancellation needs only the opaque invocation ID.
+                    if app.tabs.iter().any(|t| t.id == share.tab && !t.is_inprivate && t.webview_created) {
+                        let code = format!("location.protocol==='file:' && window.__ternletLocalDocument?.cancel({})",
+                            json!(invocation));
+                        drop(app.share_eval(share.tab, code, cx));
+                    }
+                });
+            }
+            if tx.is_closed() { return; }
             let result=match raw {
                 Some(raw) if screenshot=>serde_json::from_str::<Value>(&raw).ok().and_then(|v|STANDARD.decode(v["data"].as_str()?).ok())
                     .filter(|b|b.len()<=8*1024*1024 && b.starts_with(b"\x89PNG\r\n\x1a\n"))

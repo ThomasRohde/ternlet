@@ -315,6 +315,23 @@ fn provider_errors_cannot_echo_attachment_data() {
     assert!(safe.contains("timed out") && !safe.contains("secret"));
 }
 
+#[test]
+fn sensitive_diagnostics_preserve_status_and_guidance_without_response_text() {
+    for (status, expected) in [
+        (307, "Redirects"),
+        (401, "sign-in"),
+        (413, "smaller"),
+        (429, "usage limit"),
+        (503, "temporarily unavailable"),
+    ] {
+        let error = format!("Claude API HTTP {status} private reason: confidential contents");
+        let safe = AgentMessage::diagnostic(error.clone(), true);
+        assert!(safe.starts_with(&format!("HTTP {status}.")) && safe.contains(expected));
+        assert!(!safe.contains("private") && !safe.contains("confidential"));
+        assert_eq!(AgentMessage::diagnostic(error.clone(), false), error);
+    }
+}
+
 async fn exchange(server: &TcpListener, reply: Value) -> Value {
     let response = json!({"choices":[{"message":reply}]}).to_string();
     exchange_body(server, "application/json", response).await
@@ -369,6 +386,7 @@ async fn claude_round_trip() {
     let channel = hub.agent_channel().unwrap();
     let name = "ternlet_local_inspect";
     channel.configure_tools(AgentTools {
+        sensitive: true,
         browser: false,
         websites: false,
         local: vec![EffectiveToolSpec {
@@ -455,6 +473,7 @@ async fn chat_round_trip() {
     let channel = hub.agent_channel().unwrap();
     let name = "ternlet_local_inspect";
     channel.configure_tools(AgentTools {
+        sensitive: true,
         browser: false,
         websites: false,
         local: vec![EffectiveToolSpec {
@@ -546,6 +565,7 @@ async fn live_vision() -> Result<()> {
     let (hub, _cmds) = start_mcp_hub().await?;
     let channel = hub.agent_channel()?;
     channel.configure_tools(AgentTools {
+        sensitive: true,
         browser: false,
         websites: false,
         local: vec![],
@@ -690,7 +710,7 @@ async fn run_probe(
             PromptPart::Image{name:"capture.png".into(),mime:"image/png".into(),bytes:sample_image()},
             PromptPart::UserText("Without using tools, name each colored shape and its color from left to right. Answer only in four English words.".into()),
         ],
-        vision:(provider=="direct").then_some(true),tools:Some(false),
+        sensitive:true,vision:(provider=="direct").then_some(true),tools:Some(false),
     },channel.hub())?;
     let mut answer = String::new();
     while let Some(event) = events.recv().await {

@@ -245,13 +245,16 @@ impl BrowserApp {
         let current = self
             .active_tab()
             .filter(|t| !t.is_inprivate && !t.loading)?;
-        let path = webview_host::local_file::path(&current.url)?;
-        self.agents.sessions.iter().find_map(|(&id,session)| {
-            if id==current.id || !self.tabs.iter().any(|t|t.id==id && !t.is_inprivate){return None;}
-            session.entries.iter().rev().any(|entry|matches!(entry,
-                ChatEntry::Artifact{card,..} if card.live.as_ref().is_some_and(|item|item.path==path)
-            )).then_some(id)
-        })
+        let (owner, key) = current.preview_chat?;
+        (owner != current.id
+            && local_file::is_file(&current.url)
+            && self.tabs.iter().any(|t| t.id == owner && !t.is_inprivate)
+            && self
+                .agents
+                .sessions
+                .get(&owner)
+                .is_some_and(|s| s.local.output_key == key))
+        .then_some(owner)
     }
 
     pub(super) fn record_artifact(&mut self, owner: TabId, item: Artifact, cx: &mut Context<Self>) {
@@ -261,11 +264,11 @@ impl BrowserApp {
         if let Some((ix,ChatEntry::Artifact{card,..}))=s.entries.iter_mut().enumerate().rev()
             .take_while(|(_,e)| !matches!(e,ChatEntry::User{..}))
             .find(|(_,e)|matches!(e,ChatEntry::Artifact{card,..} if card.live.as_ref().is_some_and(|a| a.path==item.path))) {
-            *card=ArtifactCard::new(item,s.local.key);
+            *card=ArtifactCard::new(item,s.local.output_key);
             s.scroller.update(cx,|sc,cx|sc.remeasure_items(ix..ix+1,cx));
             self.schedule_chat_save(cx);
         } else {
-            let card=ArtifactCard::new(item,s.local.key);
+            let card=ArtifactCard::new(item,s.local.output_key);
             let id=self.next_chat_id;
             self.next_chat_id+=1;
             self.push_chat_entry(owner,ChatEntry::Artifact{id,card},cx);
@@ -308,6 +311,7 @@ impl BrowserApp {
             CardAction::Open => match webview_host::local_file::from_path(&item.path) {
                 Err(message) => self.local_issue(owner, message, cx),
                 Ok(url) => {
+                    let key = self.agent().local.output_key;
                     let existing = self
                         .tabs
                         .iter()
@@ -316,7 +320,12 @@ impl BrowserApp {
                     if let Some(id) = existing {
                         self.switch_tab(id, window, cx);
                     } else {
-                        self.open_new_tab(url, window, cx);
+                        self.open_new_tab(url.clone(), window, cx);
+                    }
+                    // Attribute this exact preview to the user-selected card,
+                    // even if another chat has an older receipt for its path.
+                    if let Some(tab) = self.tab_mut(self.active_tab_id).filter(|t| t.url == url) {
+                        tab.preview_chat = Some((owner, key));
                     }
                     self.set_status_toast(
                         "Preview open. Use Local file to turn on automatic reload.",

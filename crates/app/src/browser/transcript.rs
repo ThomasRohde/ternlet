@@ -111,6 +111,14 @@ impl SavedConversation {
     }
 
     pub fn restore_state(&mut self) -> Activity {
+        // Only the exact submitted row can supply attachments. A queued
+        // prompt returned to the editor no longer has a matching user row.
+        self.files.last_submission = self.files.last_submission.filter(|entry| {
+            self.entries.iter().any(|e| {
+                matches!(e, ChatEntry::User {id, text}
+                if id == entry && Some(text) == self.last_prompt.as_ref())
+            })
+        });
         let pending = interrupt_pending_cards(&mut self.entries);
         if pending || self.interrupted {
             self.history_start = self.entries.len();
@@ -444,17 +452,42 @@ impl PersistedChats {
 /// Serialise the debounced background writer with Clear and the final quit
 /// flush. A late older snapshot must never overwrite a newer successful one.
 #[derive(Default, Clone)]
-pub(super) struct Writer(Arc<Mutex<(u64, HashSet<Uuid>)>>);
+pub(super) struct Writer {
+    saved: Arc<Mutex<(u64, HashSet<Uuid>)>>,
+    // Include accepted snapshots removed before their first debounced save.
+    // An older write already in flight must not collect a new draft.
+    added: Arc<Mutex<HashMap<Uuid, u64>>>,
+}
 
 impl Writer {
     pub fn new(chats: &PersistedChats) -> Self {
-        Self(Arc::new(Mutex::new((0, chats.file_ids()))))
+        Self {
+            saved: Arc::new(Mutex::new((0, chats.file_ids()))),
+            ..Default::default()
+        }
+    }
+
+    pub fn register_copy(&self, id: Uuid, after_revision: u64) {
+        self.added
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, after_revision);
     }
     pub fn write(&self, path: &Path, revision: u64, chats: PersistedChats) -> io::Result<()> {
-        let mut latest = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut latest = self.saved.lock().unwrap_or_else(|e| e.into_inner());
         if revision > latest.0 {
             chats.save(path)?;
             let keep = chats.file_ids();
+            self.added
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|id, after| {
+                    if revision <= *after {
+                        return true;
+                    }
+                    latest.1.insert(*id);
+                    false
+                });
             if (latest.0 == 0 || !latest.1.is_subset(&keep))
                 && let Some(profile) = path.parent()
             {

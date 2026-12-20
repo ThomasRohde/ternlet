@@ -322,6 +322,7 @@ impl BrowserApp {
         self.retire_operations(owner, "Browser task ended", cx);
         let session = &mut self.agents[owner];
         session.local.turn = None;
+        session.local.trim_loaded_files();
         session.channel = None;
         if session
             .handle

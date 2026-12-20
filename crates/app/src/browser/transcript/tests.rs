@@ -39,6 +39,47 @@ fn legacy_active_messages_and_archives_are_backed_up_not_attached() {
 }
 
 #[::core::prelude::v1::test]
+fn restoring_a_prompt_uses_its_exact_submitted_entry_even_without_text() {
+    let mut chat = SavedConversation::empty(&AppSettings::default());
+    chat.entries = vec![user(1, "First"), user(2, "")];
+    chat.last_prompt = Some(String::new());
+    chat.files.last_submission = Some(2);
+    let serialized = serde_json::to_vec(&chat).unwrap();
+    let mut saved: SavedConversation = serde_json::from_slice(&serialized).unwrap();
+    saved.restore_state();
+    assert_eq!(saved.files.last_submission, Some(2));
+    saved.entries.pop();
+    saved.restore_state();
+    assert!(saved.files.last_submission.is_none());
+    saved.files.last_submission = Some(1);
+    saved.restore_state();
+    assert!(saved.files.last_submission.is_none());
+}
+
+#[::core::prelude::v1::test]
+fn copy_removed_before_first_save_is_collected_only_after_a_current_write() {
+    let profile = tempfile::tempdir().unwrap();
+    let dir = profile.path().join("attachments");
+    let path = profile.path().join("chats.json");
+    let id = Uuid::new_v4();
+    let file = dir.join(format!("{id}.snapshot"));
+    fs::create_dir(dir).unwrap();
+    fs::write(&file, b"removed draft").unwrap();
+    let writer = Writer::default();
+    writer.register_copy(id, 3);
+    writer.write(&path, 3, PersistedChats::default()).unwrap();
+    assert!(file.exists());
+    assert!(
+        writer
+            .write(profile.path(), 4, PersistedChats::default())
+            .is_err()
+    );
+    assert!(file.exists());
+    writer.write(&path, 5, PersistedChats::default()).unwrap();
+    assert!(!file.exists());
+}
+
+#[::core::prelude::v1::test]
 fn valid_records_survive_damaged_neighbors_and_an_older_write_loses() {
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let path = root.join("chats.json");

@@ -295,6 +295,8 @@ impl Change {
         // Serialize revocation, permission changes and the actual publication.
         // Never hold this lock while awaiting approval, reading or staging.
         let mut state = ws.check(self.epoch)?;
+        // The user can also stop a turn while it waits for another writer.
+        check_turn()?;
         let mut output = Output::json(json!({"ok":true,"workspace":ws.id(),"path":self.relative}));
         let mut generated = None;
         match self.plan {

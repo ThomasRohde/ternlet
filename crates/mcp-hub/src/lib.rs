@@ -1161,6 +1161,7 @@ async fn route_tool(
     {
         return Err("Browser tools are off for this chat.".into());
     }
+    shared.check_page_script_args(name, &args)?;
     let builtin = match name {
         "ternlet_describe" => {
             let (response_tx, response_rx) = oneshot::channel();

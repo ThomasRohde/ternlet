@@ -89,7 +89,7 @@ impl BrowserApp {
         if s.kind == AgentKind::DirectApi && groups.model_tools == Some(false) {
             groups.documents = false;
         }
-        local.last_submission = Some(entry);
+        local.files.last_submission = Some(entry);
         if use_draft && !local.files.draft.is_empty() {
             local
                 .files
@@ -127,6 +127,7 @@ impl BrowserApp {
         local.view = View::Composer;
         local.turn = Some(Turn {
             groups,
+            lifetime: tokio::sync::watch::channel(()).0,
             valid: Arc::new(AtomicBool::new(true)),
             snapshots,
             workspace_ids,
@@ -155,6 +156,7 @@ impl BrowserApp {
         };
         let mut message = AgentMessage {
             parts: vec![],
+            sensitive: local.sensitive || (use_tools && (groups.clipboard || groups.artifacts)),
             vision: direct.then_some(groups.vision).flatten(),
             tools: direct.then_some(groups.model_tools).flatten(),
         };
@@ -220,6 +222,13 @@ impl LocalSession {
         if let Some(files) = self.files.messages.get(&entry) {
             self.attachments_sent.extend(files.iter().map(|f| f.id));
         }
+    }
+
+    pub fn trim_loaded_files(&mut self) {
+        self.trim_files_to(128 * 1024 * 1024);
+    }
+
+    pub(super) fn trim_files_to(&mut self, budget: usize) {
         // Older copies can be loaded explicitly from the transcript. Do not
         // hold an unlimited history of parsed documents or decoded images.
         let mut bytes = 0usize;
@@ -227,7 +236,9 @@ impl LocalSession {
         for files in self.files.messages.values_mut().rev() {
             for file in files.iter_mut() {
                 let Some(content) = &file.data else { continue };
-                if counted.insert(file.id) {
+                // Reloading a saved receipt can allocate multiple parsed
+                // documents for the same ID. Only true Arc clones are free.
+                if counted.insert(Arc::as_ptr(content)) {
                     bytes += content
                         .document
                         .sections
@@ -240,7 +251,7 @@ impl LocalSession {
                             .as_ref()
                             .map_or(0, |i| i.bytes.len() * 2);
                 }
-                if bytes > 128 * 1024 * 1024 {
+                if bytes > budget {
                     file.data = None;
                 }
             }

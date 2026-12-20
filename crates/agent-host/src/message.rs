@@ -55,6 +55,9 @@ impl DirectApiConfig {
 #[derive(Clone, Default)]
 pub struct AgentMessage {
     pub parts: Vec<PromptPart>,
+    /// Protect diagnostics for a fresh provider receiving replayed chat or
+    /// private tool access. This local flag is never sent over the wire.
+    pub sensitive: bool,
     /// Overrides are only used by in-process Direct API models.
     pub vision: Option<bool>,
     pub tools: Option<bool>,
@@ -186,12 +189,19 @@ impl AgentMessage {
     }
 
     pub(super) fn has_local_data(&self) -> bool {
-        self.parts.iter().any(|part| match part {
-            PromptPart::BrowserContext(context) => context.contains("ternlet_local_"),
-            PromptPart::Instructions(text) => text.contains("ternlet_local_files_list"),
-            PromptPart::UserText(_) => false,
-            _ => true,
-        })
+        // Even a caller that omits the explicit signal cannot opt out for
+        // typed attachments. Avoid coupling privacy to prompt wording.
+        self.sensitive
+            || self.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    PromptPart::Document { .. }
+                        | PromptPart::LocalDocument { .. }
+                        | PromptPart::Image { .. }
+                        | PromptPart::FileReference { .. }
+                        | PromptPart::GeneratedArtifact { .. }
+                )
+            })
     }
 
     /// Keep diagnostic bodies that may echo filenames, bytes or extracted text out of
@@ -200,19 +210,50 @@ impl AgentMessage {
         if !sensitive {
             return error;
         }
+        // Only retain the numeric status from provider_http_error. The body
+        // and even the reason phrase may include data from the request.
+        let status = error
+            .strip_prefix("Direct API HTTP ")
+            .or_else(|| error.strip_prefix("Claude API HTTP "))
+            .and_then(|tail| tail.split_ascii_whitespace().next())
+            .and_then(|code| code.parse::<u16>().ok())
+            .filter(|code| (300..=599).contains(code));
         let error = error.to_ascii_lowercase();
         let mentions = |words: &[&str]| words.iter().any(|word| error.contains(word));
-        if error.contains("declined this request") {
+        let hint = if matches!(status, Some(300..=399)) {
+            "Use the final API URL in Settings. Redirects are disabled."
+        } else if matches!(status, Some(500..=599)) {
+            "The provider is temporarily unavailable. Try again later."
+        } else if error.contains("declined this request") {
             "The provider declined this request. Review the prompt and attachments before retrying."
-        } else if mentions(&["401", "403", "login", "not signed in", "unauthenticated", "authentication"]) {
+        } else if mentions(&[
+            "401",
+            "403",
+            "login",
+            "not signed in",
+            "unauthenticated",
+            "authentication",
+        ]) {
             "Check your provider sign-in and model access before retrying."
         } else if mentions(&["429", "quota", "rate limit", "usage limit"]) {
             "The provider reached a usage limit. Try again later."
         } else if mentions(&["timeout", "timed out", "deadline exceeded"]) {
             "The provider timed out. Check the connection or try another model."
-        } else if mentions(&["network", "connection", "failed to fetch", "fetch failed", "econnreset"]) {
+        } else if mentions(&[
+            "network",
+            "connection",
+            "failed to fetch",
+            "fetch failed",
+            "econnreset",
+        ]) {
             "The provider could not be reached. Check the connection before retrying."
-        } else if mentions(&["413", "too large", "context length", "context window", "too many tokens"]) {
+        } else if mentions(&[
+            "413",
+            "too large",
+            "context length",
+            "context window",
+            "too many tokens",
+        ]) {
             "The request exceeds a provider limit. Try fewer attachments or a smaller selection."
         } else if error.contains("image") || error.contains("vision") {
             "The provider rejected image input. Choose a vision model or try a smaller image."
@@ -222,7 +263,11 @@ impl AgentMessage {
             "The selected model could not complete this request. Choose another model and retry."
         } else {
             "The provider could not complete this request. Check the connection, model and attachment support before retrying."
-        }.to_owned()
+        };
+        match status {
+            Some(code) => format!("HTTP {code}. {hint}"),
+            None => hint.to_owned(),
+        }
     }
 
     pub(super) fn images(&self) -> impl Iterator<Item = (&str, &[u8])> {

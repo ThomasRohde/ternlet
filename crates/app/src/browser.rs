@@ -224,6 +224,9 @@ struct TabState {
     evidence: chrome::Evidence,
     binding_epoch: Uuid,
     document_epoch: Uuid,
+    // The address can change while WebView2 is still rendering the old file.
+    departing_local: bool,
+    preview_chat: Option<(TabId, Uuid)>,
     title: String,
     url: String,
     origin: String,
@@ -283,6 +286,8 @@ impl TabState {
             native_tools: Vec::new(),
             binding_epoch: Uuid::new_v4(),
             document_epoch: Uuid::new_v4(),
+            departing_local: false,
+            preview_chat: None,
             has_site_tools_control: false,
             rescan_pending: false,
             tools: Vec::new(),
@@ -300,12 +305,21 @@ impl TabState {
     }
 
     fn agent_visible(&self) -> bool {
-        !self.is_inprivate && !local_file::is_file(&self.url)
+        !self.is_inprivate && !self.departing_local && !local_file::is_file(&self.url)
+    }
+
+    fn finish_navigation(&mut self, success: bool) {
+        self.loading = false;
+        if success {
+            self.departing_local = false;
+        }
     }
 
     fn set_destination(&mut self, url: &str) {
         if self.url != url {
+            self.preview_chat = None;
             if local_file::is_file(&self.url) {
+                self.departing_local = true;
                 self.file_watch = None;
                 self.title = String::new();
             }
@@ -1120,7 +1134,10 @@ fn record_tab_trace(
     event: TraceEvent,
 ) {
     // A noisy background tab must not evict another tab’s diagnostics.
-    if tab_is_inprivate(tabs, event.tab_id) == Some(false) {
+    if tabs
+        .iter()
+        .any(|t| t.id == event.tab_id && t.agent_visible())
+    {
         let traces = traces.entry(event.tab_id).or_default();
         traces.insert(0, event);
         traces.truncate(250);
@@ -3844,7 +3861,7 @@ impl BrowserApp {
     }
 
     fn build_current_report(&self) -> WebMcpReport {
-        let tab = self.active_tab();
+        let tab = self.active_tab().filter(|t| t.agent_visible());
         let native_flag = self
             .webview_host
             .as_ref()
@@ -3862,8 +3879,12 @@ impl BrowserApp {
     }
 
     fn export_report(&mut self, as_json: bool, cx: &mut Context<Self>) {
-        if tab_is_inprivate(&self.tabs, self.active_tab_id) != Some(false) {
-            self.set_status_toast("Reports are unavailable in InPrivate tabs.", true, cx);
+        if !self.active_tab().is_some_and(TabState::agent_visible) {
+            self.set_status_toast(
+                "Reports are unavailable for local and InPrivate tabs.",
+                true,
+                cx,
+            );
             return;
         }
         let report = self.build_current_report();
@@ -6270,7 +6291,7 @@ impl BrowserApp {
                 if let Some(tab) = self.tab_mut(tab_id) {
                     if tab.evidence.document != document { return; }
                     tab.evidence.connection = connection;
-                    tab.loading = false;
+                    tab.finish_navigation(success);
                     if success {
                         completed_url_title =
                             Some((tab.url.clone(), tab.title.clone(), tab.is_inprivate));
@@ -7211,7 +7232,11 @@ impl BrowserApp {
                 if !self.pending_bridge_calls.get(&call_id).is_some_and(|p| p.matches(tab_id, &tool_name)) {
                     return;
                 }
-                let prompt = message.unwrap_or_else(|| {
+                let sensitive = self
+                    .pending_bridge_calls
+                    .get(&call_id)
+                    .is_some_and(|p| p.sensitive);
+                let prompt = message.filter(|_| !sensitive).unwrap_or_else(|| {
                     format!("Tool '{tool_name}' is waiting for your confirmation inside the page.")
                 });
                 let Some(tab) = self.tab_mut(tab_id) else {
@@ -7255,7 +7280,12 @@ impl BrowserApp {
                 summary,
                 detail,
             } => {
-                self.push_trace(tab_id, kind, summary, detail);
+                // The native dispatcher already recorded invocation start,
+                // with sensitive arguments redacted. Do not duplicate the
+                // raw argument block posted by the document.
+                if !matches!(kind, TraceKind::InvocationStart) {
+                    self.push_trace(tab_id, kind, summary, detail);
+                }
             }
             // The WebView2 host turns these into `HostEvent::InternalRequest` (with the
             // trusted source URL), so one should never arrive here.
@@ -10158,7 +10188,7 @@ impl BrowserApp {
                                                 .on_click(move |_, window, cx| {
                                                     restore.update(cx, |this, cx| {
                                                         if this.agent().composer.read(cx).value().is_empty() {
-                                                            if let Some(entry)=this.agent().local.last_submission
+                                                            if let Some(entry)=this.agent().local.files.last_submission
                                                                 && this.agent().local.files.messages.contains_key(&entry)
                                                                 && !this.restore_files(this.active_tab_id,entry,cx){return;}
                                                             this.agent().composer.update(cx, |input, cx| {
@@ -15487,9 +15517,12 @@ mod tests {
         tabs.pop();
         assert_eq!(tab_is_inprivate(&tabs, TabId(2)), None);
         trace(&tabs, TabId(2), "https://private.test/late");
+        tabs[0].set_destination("file:///C:/sensitive/report.html");
+        trace(&tabs, TabId(1), &tabs[0].url);
         let exported = serde_json::to_string(&traces).unwrap();
         assert!(exported.contains("regular.test"));
         assert!(!exported.contains("private.test"));
+        assert!(!exported.contains("report.html"));
     }
 
     #[::core::prelude::v1::test]
@@ -15626,6 +15659,27 @@ mod tests {
             UiLinkTarget::Ignore
         );
         assert_eq!(classify_ui_link("relative/path"), UiLinkTarget::Ignore);
+    }
+
+    #[::core::prelude::v1::test]
+    fn pending_or_failed_navigation_cannot_expose_an_old_file_to_mcp() {
+        let mut tab = TabState::new(TabId(5), "file:///C:/test/sample.html".into());
+        tab.preview_chat = Some((TabId(1), Uuid::new_v4()));
+        tab.set_destination("file:///C:/test/sample.html");
+        assert!(tab.preview_chat.is_some());
+        assert!(!tab.agent_visible());
+        tab.set_destination("https://example.test/slow");
+        assert!(tab.preview_chat.is_none());
+        assert!(!tab.agent_visible() && !tab.can_attach());
+        tab.loading = true;
+        tab.set_destination("https://example.test/redirect");
+        assert!(!tab.agent_visible());
+        tab.finish_navigation(false);
+        assert!(!tab.agent_visible());
+        tab.loading = true;
+        tab.set_destination("https://example.test/success");
+        tab.finish_navigation(true);
+        assert!(tab.agent_visible() && tab.can_attach());
     }
 
     #[::core::prelude::v1::test]

@@ -8,6 +8,8 @@ pub type RichReply = (String, Option<(String, Vec<u8>)>);
 pub struct AgentTools {
     pub browser: bool,
     pub websites: bool,
+    /// Local information may already be present in this conversation.
+    pub sensitive: bool,
     pub local: Vec<EffectiveToolSpec>,
 }
 
@@ -16,8 +18,21 @@ impl Default for AgentTools {
         Self {
             browser: true,
             websites: true,
+            sensitive: false,
             local: Vec::new(),
         }
+    }
+}
+
+// Runtime.evaluate runs in the page's main world. Even correctly JSON-escaped
+// values can be observed by page code. Keep sensitive reads on static scripts.
+// tabId and includeImage are used only by the host.
+fn page_script_fields(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "browser_extract_links" => &["filter", "limit"],
+        "browser_inspect_dom" => &["selector", "maxNodes"],
+        "browser_read_page" => &["maxChars"],
+        _ => &[],
     }
 }
 
@@ -50,6 +65,23 @@ impl AgentChannel {
 }
 
 impl SharedHubState {
+    pub(super) fn check_page_script_args(&self, tool: &str, args: &Value) -> Result<(), String> {
+        let fields = page_script_fields(tool);
+        if self.agent.is_some()
+            && !fields.is_empty()
+            && self.tool_policy.read().expect("agent tools").sensitive
+            && fields.iter().any(|&field| {
+                args.get(field)
+                    .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+            })
+        {
+            return Err(format!(
+                "This chat may contain local data. The page could observe these arguments. Retry {tool} with only an optional tabId and filter the result in the chat."
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn browser_enabled(&self) -> bool {
         self.tool_policy.read().expect("agent tools").browser
     }
@@ -75,6 +107,20 @@ impl SharedHubState {
                 policy.websites
             }
         });
+        if policy.sensitive {
+            for tool in &mut tools {
+                let fields = page_script_fields(&tool.name);
+                if !fields.is_empty()
+                    && let Some(props) = Arc::make_mut(&mut tool.input_schema)
+                        .get_mut("properties")
+                        .and_then(Value::as_object_mut)
+                {
+                    for &field in fields {
+                        props.remove(field);
+                    }
+                }
+            }
+        }
         if let Some(shot) = tools
             .iter_mut()
             .find(|t| t.name == "browser_capture_screenshot")

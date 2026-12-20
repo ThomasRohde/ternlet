@@ -285,6 +285,9 @@ impl BrowserApp {
     }
 
     pub(in crate::browser) fn toggle_local_view(&mut self, next: View, cx: &mut Context<Self>) {
+        if matches!(next, View::Tools | View::Workspace) && !self.agent().busy() {
+            self.bind_local_recipient(self.active_tab_id, cx);
+        }
         let local = &mut self.agents[self.active_tab_id].local;
         local.view = if local.view == next {
             View::Composer

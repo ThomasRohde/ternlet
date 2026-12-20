@@ -478,12 +478,7 @@ impl BrowserApp {
         };
         let targets = s.last_targets.clone();
         self.visit_agent(id, window, cx);
-        let entry = self.agent().local.last_submission.or_else(|| {
-            self.agent().entries.iter().rev().find_map(|e| match e {
-                ChatEntry::User { id, .. } => Some(*id),
-                _ => None,
-            })
-        });
+        let entry = self.agent().local.files.last_submission;
         self.retry_prompt(prompt, targets, entry, window, cx);
     }
 }

@@ -220,7 +220,12 @@ impl BrowserApp {
             .unwrap_or_else(|| input.read(cx).value().to_string())
             .trim()
             .to_owned();
-        self.bind_local_recipient(owner, cx);
+        if self.bind_local_recipient(owner, cx) {
+            // A recipient edit elsewhere in the window must not silently
+            // change effective tool preferences on this submission.
+            cx.notify();
+            return;
+        }
         let use_draft = text.is_none();
         if !self.check_submission(use_draft, cx)
             || (prompt.is_empty() && (!use_draft || self.agent().local.files.draft.is_empty()))
@@ -248,7 +253,17 @@ impl BrowserApp {
                     String::new()
                 });
         }
-        let scope = targets.active.as_ref().map(|t| t.scope.clone());
+        let scope = targets
+            .active
+            .as_ref()
+            .map(|t| t.scope.clone())
+            .or_else(|| {
+                // Give a hidden document a stable scope for the lifetime of this
+                // page only. The scope contains no title, path or URL.
+                self.active_tab()
+                    .filter(|t| !t.agent_visible())
+                    .map(|t| format!("private-document:{}", t.document_epoch))
+            });
         let generation = match kind {
             AgentKind::DirectApi => direct
                 .as_ref()
@@ -750,7 +765,7 @@ impl BrowserApp {
                         cx,
                     );
                 } else {
-                    if let Some(entry) = s.local.last_submission {
+                    if let Some(entry) = s.local.files.last_submission {
                         s.local.sent(entry);
                     }
                     self.finish_turn(owner, Activity::Completed, cx);

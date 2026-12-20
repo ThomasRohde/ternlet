@@ -10,10 +10,16 @@
   const version = () => nonce + "." + generation;
   const clone = structuredClone;
   const stringify = JSON.stringify;
+  const pending = new Map();
+  const changed = () => {
+    generation++;
+    // Abort handlers can register tools or start fresh calls synchronously.
+    for (const stop of Array.from(pending.values())) stop("Local tools changed");
+  };
   const remove = (name, entry) => {
     if (entry && entries.get(name) === entry) {
       entries.delete(name);
-      generation++;
+      changed();
     }
   };
   const registry = Object.freeze({
@@ -31,7 +37,7 @@
       };
       signal?.addEventListener("abort", () => remove(name, entry), { once: true });
       entries.set(name, entry);
-      generation++;
+      changed();
     },
     unregisterTool(name) {
       remove(name, entries.get(name));
@@ -41,22 +47,39 @@
     inspect() {
       return { version: version(), tools: Array.from(entries.values(), e => clone(e.spec)) };
     },
-    async call(expected, name, args) {
+    cancel(invocationId) {
+      return pending.get(invocationId)?.("Tool cancelled") ?? false;
+    },
+    async call(expected, name, args, invocationId) {
       const entry = entries.get(name);
       if (!entry || expected !== version()) throw new Error("Local tools changed");
+      if (typeof invocationId !== "string" || !invocationId || pending.has(invocationId)) {
+        throw new Error("Invalid or duplicate local invocation ID");
+      }
       const abort = new AbortController();
-      let timer;
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          abort.abort();
-          reject(new Error("Tool timed out"));
-        }, 15000);
-      });
+      let timer, stopped;
       try {
-        const result = await Promise.race([entry.run(args, { signal: abort.signal }), timeout]);
-        return stringify(result ?? null).slice(0, 32000);
+        const result = await new Promise((resolve, reject) => {
+          const stop = reason => {
+            if (stopped) return false;
+            stopped = new Error(reason);
+            reject(stopped);
+            abort.abort();
+            return true;
+          };
+          pending.set(invocationId, stop);
+          timer = setTimeout(() => stop("Tool timed out"), 15000);
+          // Keep the outer promise cancellable even when a tool ignores its signal.
+          Promise.resolve(entry.run(args, { signal: abort.signal })).then(resolve, reject);
+        });
+        if (stopped) throw stopped;
+        const output = stringify(result ?? null).slice(0, 32000);
+        // Page-defined getters and toJSON can also revoke the registration.
+        if (stopped) throw stopped;
+        return output;
       } finally {
         clearTimeout(timer);
+        pending.delete(invocationId);
       }
     },
   });

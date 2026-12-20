@@ -5,7 +5,15 @@ use workspace_files::{Output, Prepared};
 pub(super) type Response = oneshot::Sender<Result<RichReply, String>>;
 const PREFIX: &str = "ternlet_local_";
 
-fn inventory(turn: &Turn) -> AgentTools {
+fn clipboard_text(entries: &[ClipboardEntry]) -> Option<String> {
+    // Explorer and image applications can supply a sensitive text fallback.
+    match entries {
+        [ClipboardEntry::String(text)] if text.text.len() <= 32_000 => Some(text.text.clone()),
+        _ => None,
+    }
+}
+
+fn inventory(turn: &Turn, sensitive: bool) -> AgentTools {
     let groups = turn.groups;
     let mut local = vec![];
     if groups.artifacts || !turn.workspace_ids.is_empty() {
@@ -51,6 +59,7 @@ fn inventory(turn: &Turn) -> AgentTools {
         local.extend(share.tools());
     }
     AgentTools {
+        sensitive,
         browser: groups.browser,
         websites: groups.websites,
         local,
@@ -59,11 +68,11 @@ fn inventory(turn: &Turn) -> AgentTools {
 
 impl BrowserApp {
     pub(in crate::browser) fn local_tools(&self, owner: TabId) -> AgentTools {
-        self.agents[owner]
-            .local
+        let local = &self.agents[owner].local;
+        local
             .turn
             .as_ref()
-            .map(inventory)
+            .map(|turn| inventory(turn, local.sensitive))
             .unwrap_or_default()
     }
 
@@ -117,6 +126,14 @@ impl BrowserApp {
             ));
             return;
         }
+        // Restrict outgoing site arguments before returning any local result,
+        // even if this turn started with only the default managed workspace.
+        if !self.agents[owner].local.sensitive {
+            self.agents[owner].local.sensitive = true;
+            if let Some(channel) = &self.agents[owner].channel {
+                channel.configure_tools(self.local_tools(owner));
+            }
+        }
         let name = name.strip_prefix(PREFIX).unwrap_or("").to_string();
         let local = &mut self.agents[owner].local;
         let turn = local.turn.as_ref().unwrap();
@@ -132,11 +149,8 @@ impl BrowserApp {
                 let allowed=tokio::select!{biased; _=tx.closed()=>false, answer=consent=>answer.unwrap_or(false)};
                 let _=this.update_in(cx,|app,win,cx| {
                     let result=if allowed && !tx.is_closed() && app.local_current(owner,stamp) {
-                        app.agents[owner].local.sensitive=true;
-                        cx.read_from_clipboard().and_then(|item|item.entries().iter().find_map(|e|match e {
-                            ClipboardEntry::String(s)=>Some(s.text.clone()),
-                            _=>None,
-                        })).filter(|s|s.len()<=32_000).map(|s|(s,None)).ok_or_else(||"Clipboard must contain up to 32 KB of text. Ask the user to paste it.".to_string())
+                        cx.read_from_clipboard().and_then(|item| clipboard_text(item.entries()))
+                            .map(|s|(s,None)).ok_or_else(||"Clipboard must contain only plain text, up to 32 KB. Ask the user to paste the item.".to_string())
                     } else {Err("Clipboard access denied.".into())};
                     let _=tx.send(result);
                     app.drive_agents(win,cx);
@@ -160,7 +174,7 @@ impl BrowserApp {
                 let path = self
                     .chats_path
                     .with_file_name("artifacts")
-                    .join(local.key.to_string());
+                    .join(local.output_key.to_string());
                 match Workspace::managed(&path) {
                     Ok(workspace) => local.managed = Some(workspace),
                     Err(message) => {
@@ -171,7 +185,6 @@ impl BrowserApp {
             }
             grants.extend(local.managed.iter().cloned());
         }
-        local.sensitive = true;
         let runtime = self.runtime.clone();
         cx.spawn_in(window,async move |this,cx| {
             let prepared=runtime.spawn_blocking(move || workspace_files::prepare(&grants,&name,&args)).await;
@@ -217,11 +230,22 @@ impl BrowserApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolGroups, Turn, inventory};
+    use super::{ClipboardItem, ImageFormat, ToolGroups, Turn, clipboard_text, inventory};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+
+    #[test]
+    fn clipboard_consent_does_not_send_a_file_or_image_fallback() {
+        let text = ClipboardItem::new_string("marker".into());
+        assert_eq!(clipboard_text(text.entries()).as_deref(), Some("marker"));
+        let image = gpui_kit::Image::from_bytes(ImageFormat::Png, vec![10, 20, 30]);
+        let mut mixed = text.entries().to_vec();
+        mixed.extend_from_slice(ClipboardItem::new_image(&image).entries());
+        assert!(clipboard_text(&mixed).is_none());
+        assert!(clipboard_text(ClipboardItem::new_string("x".repeat(32_001)).entries()).is_none());
+    }
 
     #[test]
     fn groups_expose_only_available_capabilities_and_retire_with_the_turn() {
@@ -229,12 +253,13 @@ mod tests {
         let mut turn = Turn {
             groups: ToolGroups::default(),
             valid: valid.clone(),
+            lifetime: tokio::sync::watch::channel(()).0,
             workspace_ids: vec![],
             snapshots: vec![],
             share: None,
         };
         let names = |turn: &Turn| {
-            inventory(turn)
+            inventory(turn, false)
                 .local
                 .into_iter()
                 .map(|spec| spec.name)
@@ -256,7 +281,9 @@ mod tests {
         turn.workspace_ids.clear();
         turn.groups.clipboard = true;
         assert_eq!(names(&turn), ["ternlet_local_clipboard"]);
+        let lifetime = turn.lifetime.subscribe();
         drop(turn);
+        assert!(lifetime.has_changed().is_err());
         assert!(!valid.load(Ordering::Acquire));
     }
 }

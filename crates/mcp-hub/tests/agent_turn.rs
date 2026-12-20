@@ -28,6 +28,7 @@ async fn local_tools_bind_to_one_live_channel_and_transfer_images() {
     bound.configure_tools(mcp_hub::AgentTools {
         browser: false,
         websites: false,
+        sensitive: true,
         local: vec![mcp_hub::EffectiveToolSpec {
             name: name.into(),
             description: "Read".into(),
@@ -135,6 +136,79 @@ async fn call(
             McpCommand::PruneAbandonedApprovals => continue,
             _ => panic!("unbound {name}"),
         }
+    }
+}
+
+#[tokio::test]
+async fn sensitive_chats_keep_model_input_out_of_page_scripts() {
+    let (public, mut rx) = start_mcp_hub().await.unwrap();
+    let channel = public.agent_channel().unwrap();
+    channel.publish(snapshot(1, &[2]));
+    let hub = channel.hub();
+    let fields = |client: &McpHubHandle, name: &str| {
+        client
+            .list_effective_tools()
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .parameters["properties"]
+            .clone()
+    };
+    // A clipboard read may change policy after a client cached its schema.
+    assert!(
+        fields(&hub, "browser_extract_links")
+            .get("filter")
+            .is_some()
+    );
+    channel.configure_tools(mcp_hub::AgentTools {
+        sensitive: true,
+        websites: false,
+        ..Default::default()
+    });
+    for (name, field, value) in [
+        ("browser_extract_links", "filter", json!("private invoice")),
+        ("browser_extract_links", "limit", json!(53)),
+        ("browser_inspect_dom", "selector", json!("#private")),
+        ("browser_inspect_dom", "maxNodes", json!(123)),
+        ("browser_read_page", "maxChars", json!(1234)),
+    ] {
+        assert!(fields(&public, name).get(field).is_some());
+        assert!(fields(&hub, name).get(field).is_none());
+        let err = timeout(
+            Duration::from_secs(2),
+            hub.execute_tool_direct(name, json!({(field): value})),
+        )
+        .await
+        .expect("sensitive input must be rejected before UI dispatch")
+        .unwrap_err();
+        assert!(err.contains("Retry") && !err.contains("private"));
+    }
+    assert!(rx.try_recv().is_err());
+    for (name, args) in [
+        ("browser_read_page", json!({})),
+        ("browser_get_selection", json!({})),
+        ("browser_extract_links", json!({"filter":""})),
+        ("browser_inspect_dom", json!({"selector":null, "tabId":2})),
+        ("browser_capture_screenshot", json!({"includeImage":false})),
+    ] {
+        let (_, cmd, result) = call(&hub, &mut rx, name, args).await;
+        let McpCommand::RunCdp {
+            method,
+            response_tx,
+            ..
+        } = cmd
+        else {
+            panic!()
+        };
+        let reply = if name == "browser_capture_screenshot" {
+            assert_eq!(method, "Page.captureScreenshot");
+            json!({"data":"iVBORw0KGgo="})
+        } else {
+            assert_eq!(method, "Runtime.evaluate");
+            json!({"result":{"value":"page"}})
+        };
+        response_tx.send(Ok(reply.to_string())).unwrap();
+        result.await.unwrap().unwrap();
     }
 }
 

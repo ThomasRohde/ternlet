@@ -842,9 +842,11 @@ pub fn spawn_agent_session_with_preferences(
                                         ));
                                     }
                                     Err(err) => {
-                                        let _ = ev_tx.send(AgentEvent::Warning(format!(
-                                            "Mode switch failed: {err}"
-                                        )));
+                                        let detail = AgentMessage::diagnostic(
+                                            transport_diagnostic(&err.to_string(), &mcp_url),
+                                            *sensitive.borrow(),
+                                        );
+                                        let _ = ev_tx.send(AgentEvent::Warning(format!("Mode switch failed. {detail}")));
                                     }
                                 }
                             }
@@ -872,9 +874,11 @@ pub fn spawn_agent_session_with_preferences(
                                         ));
                                     }
                                     Err(err) => {
-                                        let _ = ev_tx.send(AgentEvent::Warning(format!(
-                                            "Option switch failed: {err}"
-                                        )));
+                                        let detail = AgentMessage::diagnostic(
+                                            transport_diagnostic(&err.to_string(), &mcp_url),
+                                            *sensitive.borrow(),
+                                        );
+                                        let _ = ev_tx.send(AgentEvent::Warning(format!("Option switch failed. {detail}")));
                                     }
                                 }
                             }

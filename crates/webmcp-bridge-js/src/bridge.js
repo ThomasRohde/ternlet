@@ -550,7 +550,7 @@
 
   async function handleInvokeTool(callId, toolName, args) {
     const start = performance.now();
-    emitTrace("invocationStart", `Calling '${toolName}'`, { callId, toolName, arguments: args });
+    emitTrace("invocationStart", `Calling '${toolName}'`, { callId, toolName });
 
     const abortController = new AbortController();
     state.inFlightCalls.set(callId, abortController);

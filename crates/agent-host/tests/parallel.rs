@@ -177,6 +177,43 @@ async fn later_provider_errors_do_not_echo_an_earlier_attachment() {
 }
 
 #[tokio::test]
+async fn fresh_provider_protects_replayed_text_without_an_attachment_block() {
+    use agent_host::{AgentMessage, PromptPart};
+
+    timeout(Duration::from_secs(8), async {
+        let (hub, _commands) = start_mcp_hub().await.unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (handle, mut events) = open(&hub, &server, "reconnected").await;
+        let channel = hub.agent_channel().unwrap();
+        let secret = "replayed private marker";
+        let message = AgentMessage {
+            sensitive: true,
+            parts: vec![
+                PromptPart::BrowserContext(format!("Prior chat\nassistant: {secret}")),
+                PromptPart::UserText("follow up".into()),
+            ],
+            ..Default::default()
+        };
+        handle.send_bound_message(message, channel.hub()).unwrap();
+        let (stream, first) = request(&server).await;
+        assert!(first.to_string().contains(secret));
+        assert!(first.get("sensitive").is_none());
+        assert!(first["messages"][1].get("sensitive").is_none());
+        reply(
+            stream,
+            "400 Bad Request",
+            json!({"error":{"message":secret}}),
+        )
+        .await;
+        assert!(matches!(events.recv().await, Some(AgentEvent::Error(error))
+            if error.contains("400") && !error.contains(secret)));
+        handle.shutdown();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn same_provider_overlap_cancellation_failure_and_reuse_are_isolated() {
     timeout(Duration::from_secs(12), async {
         let (hub, _commands) = start_mcp_hub().await.unwrap();

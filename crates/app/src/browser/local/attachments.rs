@@ -268,6 +268,41 @@ pub(in crate::browser) fn cleanup(profile: &Path, keep: &HashSet<Uuid>, removed:
     }
 }
 
+/// A new file belongs to this task until the UI accepts it. This guard
+/// covers rejection, cancelled imports and a conversation disappearing
+/// while the worker is still running. Existing snapshot IDs are never owned.
+struct UnclaimedCopy {
+    dir: PathBuf,
+    id: Option<Uuid>,
+}
+
+impl Drop for UnclaimedCopy {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            let _ = workspace_files::remove_snapshot(&self.dir, id);
+        }
+    }
+}
+
+impl Import {
+    fn stage(self, profile: &Path, retain: bool) -> (Result<Snapshot, String>, UnclaimedCopy) {
+        let fresh = !matches!(self, Self::Restore(_));
+        let result = self.load(profile, retain);
+        let id = result
+            .as_ref()
+            .ok()
+            .filter(|s| fresh && s.retained)
+            .map(|s| s.id);
+        (
+            result,
+            UnclaimedCopy {
+                dir: profile.join("attachments"),
+                id,
+            },
+        )
+    }
+}
+
 impl BrowserApp {
     pub(super) fn import(&mut self, files: Vec<Import>, cx: &mut Context<Self>) {
         let owner = self.active_tab_id;
@@ -289,16 +324,28 @@ impl BrowserApp {
         for file in files {
             let token = Uuid::new_v4();
             local.processing.push((token, file.name()));
-            queue.push((token, file));
+            let reload = match &file {
+                Import::Restore(f) if local.files.draft.iter().any(|d| d.id == f.id) => Some(f.id),
+                _ => None,
+            };
+            queue.push((token, file, reload));
         }
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            for (token, file) in queue {
+            for (token, file, reload) in queue {
                 let profile = profile.clone();
-                let result = runtime
-                    .spawn_blocking(move || file.load(&profile, retain))
+                let (result, mut copy) = runtime
+                    .spawn_blocking(move || file.stage(&profile, retain))
                     .await
-                    .unwrap_or_else(|_| Err("Document processing stopped.".into()));
+                    .unwrap_or_else(|_| {
+                        (
+                            Err("Document processing stopped.".into()),
+                            UnclaimedCopy {
+                                dir: PathBuf::new(),
+                                id: None,
+                            },
+                        )
+                    });
                 if !this
                     .update(cx, |app, cx| {
                         if !app.current_chat(owner, key) {
@@ -310,8 +357,14 @@ impl BrowserApp {
                             return true;
                         };
                         let (_, name) = local.processing.remove(ix);
+                        if reload.is_some_and(|id| !local.files.draft.iter().any(|s| s.id == id)) {
+                            // The user removed this chip while it was loading.
+                            cx.notify();
+                            return true;
+                        }
                         match result {
-                            Ok(data) => {
+                            Ok(mut data) => {
+                                data.retained &= !local.files.temporary;
                                 let draft = &mut local.files.draft;
                                 if let Some(prev) = draft.iter_mut().find(|f| f.id == data.id) {
                                     *prev = data;
@@ -321,6 +374,11 @@ impl BrowserApp {
                                     local.failed_import =
                                         Some("The combined attachment limit is 48 MiB.".into());
                                 } else {
+                                    if data.retained
+                                        && let Some(id) = copy.id.take()
+                                    {
+                                        app.chat_writer.register_copy(id, app.chat_revision);
+                                    }
                                     draft.push(data);
                                 }
                             }
