@@ -3582,19 +3582,20 @@ impl BrowserApp {
         self.save_runner_draft(window, cx);
         self.active_tab_id = tab_id;
         self.bind_panel(window, cx);
-        if let Some(tab) = self.active_tab().cloned() {
+        if let Some(tab) = self.active_tab() {
             if !tab.is_new_tab() {
                 if let Some(host) = &self.webview_host {
                     host.set_active_tab(tab_id);
                 }
             }
-            self.reset_address_for_active_tab(window, cx);
-            if let Some(tool) = tab
+            let selected = tab
                 .selected_tool
                 .as_ref()
                 .and_then(|name| tab.tools.iter().find(|t| &t.name == name))
-            {
-                self.restore_tool_arguments(tab_id, tool, window, cx);
+                .cloned();
+            self.reset_address_for_active_tab(window, cx);
+            if let Some(tool) = selected {
+                self.restore_tool_arguments(tab_id, &tool, window, cx);
             } else {
                 self.form_fields.clear();
                 self.runner_error = None;
@@ -10247,14 +10248,14 @@ impl BrowserApp {
             && (self.settings.dock.drawer_height < 250.0
                 || self.last_window_viewport_size.height <= px(720.0));
         let tab = self.active_tab();
-        let tools = tab.map(|t| t.tools.clone()).unwrap_or_default();
+        let tools = tab.map(|t| t.tools.as_slice()).unwrap_or_default();
         let native_tools_count = tab.map_or(0, |t| t.native_tools.len());
         let is_inprivate_tab = tab.is_some_and(|t| t.is_inprivate);
         let is_new_tab = tab.is_none_or(|t| t.is_new_tab());
         let tab_origin = tab.map(|t| self.tab_site_scope(t)).unwrap_or_default();
         let custom_pack = tab
             .filter(|t| !t.is_inprivate && !t.url.is_empty())
-            .and_then(|t| self.custom_tools.match_url(&t.url).cloned());
+            .and_then(|t| self.custom_tools.match_url(&t.url));
         let custom_active = tools.iter().any(|tool| tool.source.is_custom());
         let show_native_revert_banner = custom_active
             && native_tools_count > 0
@@ -10273,7 +10274,7 @@ impl BrowserApp {
         let pending_hitl = tab.and_then(|t| t.pending_hitl.clone());
         // A result for the open tool is shown under its Run button. Only a result for
         // another tool (for example one the agent called) keeps a card of its own.
-        let detached_result = tab.and_then(|t| t.last_result.clone()).filter(|res| {
+        let detached_result = tab.and_then(|t| t.last_result.as_ref()).filter(|res| {
             self.tool_runner_collapsed
                 || selected_name.as_deref() != Some(res.tool_name.as_str())
                 || !tools.iter().any(|t| t.name == res.tool_name)
@@ -10285,10 +10286,8 @@ impl BrowserApp {
             .is_some_and(|first| tools.iter().any(|t| t.source != first.source));
 
         let report_summary = if !tools.is_empty() && !custom_active {
-            let r = self.build_current_report();
-            let pass = r.findings.iter().filter(|f| f.severity == "PASS").count();
-            let warn = r.findings.iter().filter(|f| f.severity == "WARN").count();
-            Some((pass, warn))
+            let visible = tab.is_some_and(TabState::agent_visible);
+            Some(WebMcpReport::summary(if visible { tools } else { &[] }))
         } else {
             None
         };
@@ -10665,7 +10664,7 @@ impl BrowserApp {
                         .rounded_lg()
                         .border_1()
                         .border_color(theme.border)
-                        .child(self.render_tool_result(&res, true, cx)),
+                        .child(self.render_tool_result(res, true, cx)),
                 )
             })
             .when(!is_inprivate_tab && !is_new_tab && !tab_origin.is_empty(), |this| {
@@ -10859,31 +10858,31 @@ impl BrowserApp {
         let tab = self.active_tab();
         let is_running = tab.is_some_and(|t| t.in_flight_call_id.is_some());
         let result = tab
-            .and_then(|t| t.last_result.clone())
+            .and_then(|t| t.last_result.as_ref())
             .filter(|res| res.tool_name == tool.name && self.runner_error.is_none());
         let has_form_fields = !self.form_fields.is_empty();
         let show_form = self.runner_mode == RunnerMode::Form && has_form_fields;
         let is_declarative = tool.source == ToolSource::DeclarativeForm;
         let is_custom_tool = tool.source.is_custom();
-        let custom_code_md = if is_custom_tool {
+        let custom_code = if is_custom_tool {
             self.custom_tools
                 .get(origin)
                 .and_then(|p| p.tools.iter().find(|spec| spec.name == tool.name))
-                .map(|spec| format!("```js\n{}\n```", spec.code))
+                .map(|spec| &spec.code)
         } else {
             None
         };
-        let schema_md = format!(
-            "```json\n{}\n```",
-            serde_json::to_string_pretty(&tool.input_schema).unwrap_or_else(|_| "{}".into())
-        );
+        let schema_md = self.tool_schema_open.then(|| {
+            let json = serde_json::to_string_pretty(&tool.input_schema).unwrap_or_else(|_| "{}".into());
+            format!("```json\n{json}\n```")
+        });
         let schema_open = self.tool_schema_open;
         let code_open = self.tool_code_open;
         let tool_name_for_hi = tool.name.clone();
         let tool_name_for_refine = tool.name.clone();
         let tool_name_for_del = tool.name.clone();
         let origin_for_del = origin.to_string();
-        let tool_for_reset = tool.clone();
+        let tool_for_reset = tool.name.clone();
 
         div()
             .flex()
@@ -10977,14 +10976,14 @@ impl BrowserApp {
                             .content(
                                 TextView::markdown(
                                     SharedString::from(format!("schema-md-{}", tool.name)),
-                                    schema_md,
+                                    schema_md.unwrap_or_default(),
                                 )
                                 .on_link_click(ui_link_handler(cx.entity().downgrade()))
                                 .selectable(true)
                                 .text_xs(),
                             ),
                     )
-                    .when_some(custom_code_md, |d, code_md| {
+                    .when_some(custom_code, |d, code| {
                         d.child(
                             Collapsible::new()
                                 .open(code_open)
@@ -11020,7 +11019,7 @@ impl BrowserApp {
                                                     "custom-code-md-{}",
                                                     tool.name
                                                 )),
-                                                code_md,
+                                                if code_open { format!("```js\n{code}\n```") } else { String::new() },
                                             )
                                             .on_link_click(ui_link_handler(cx.entity().downgrade()))
                                             .selectable(true)
@@ -11104,12 +11103,11 @@ impl BrowserApp {
                                     .icon(IconName::RotateCw)
                                     .tooltip("Reset arguments to the schema sample")
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.set_tool_arguments(
-                                            &tool_for_reset,
-                                            &tool_for_reset.sample_arguments(),
-                                            window,
-                                            cx,
-                                        );
+                                        let Some(tool) = this.active_tab()
+                                            .filter(|t| t.selected_tool.as_ref() == Some(&tool_for_reset))
+                                            .and_then(|t| t.tools.iter().find(|t| t.name == tool_for_reset))
+                                            .cloned() else { return };
+                                        this.set_tool_arguments(&tool, &tool.sample_arguments(), window, cx);
                                         cx.notify();
                                     })),
                             )
@@ -11145,7 +11143,7 @@ impl BrowserApp {
                         .pt_3()
                         .border_t_1()
                         .border_color(theme.border)
-                        .child(self.render_tool_result(&res, false, cx)),
+                        .child(self.render_tool_result(res, false, cx)),
                 )
             })
     }

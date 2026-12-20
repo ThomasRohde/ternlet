@@ -32,7 +32,57 @@ pub struct WebMcpReport {
     pub traces: Vec<TraceEvent>,
 }
 
+// The live inspector needs counts. Only an explicit export should own a
+// snapshot of the descriptors, trace events and their potentially large results.
+fn check_tool(tool: &ToolDescriptor, mut finding: impl FnMut(&'static str, &str)) {
+    if tool.source == ToolSource::ImperativeNavigatorLegacy {
+        finding("WARN", "Registered via deprecated navigator.modelContext; migrate to document.modelContext.registerTool(..., { signal }).");
+    }
+    if tool.description.trim().is_empty() {
+        finding("WARN", "Missing natural-language tool description (agents rely on description for selection).");
+    } else {
+        finding("PASS", "Has non-empty description.");
+    }
+    if tool.input_schema.get("type").and_then(|v| v.as_str()) != Some("object") {
+        finding("WARN", "inputSchema should declare \"type\": \"object\".");
+    }
+    if tool.annotations.read_only_hint.is_none() {
+        finding("WARN", "annotations.readOnlyHint is unset; declare true/false so browsers can apply safe HITL defaults.");
+    }
+    if tool.source == ToolSource::DeclarativeForm
+        && let Some(props) = tool.input_schema.get("properties").and_then(|p| p.as_object())
+    {
+        let missing: Vec<_> = props
+            .iter()
+            .filter(|(_, v)| {
+                v.get("description")
+                    .and_then(|d| d.as_str())
+                    .is_none_or(|s| s.trim().is_empty())
+            })
+            .map(|(k, _)| k.as_str())
+            .collect();
+        if !missing.is_empty() {
+            finding("WARN", &format!(
+                "Declarative form fields missing label/toolparamdescription: {}",
+                missing.join(", ")
+            ));
+        }
+    }
+}
+
 impl WebMcpReport {
+    pub fn summary(tools: &[ToolDescriptor]) -> (usize, usize) {
+        let (mut pass, mut warn) = (0, 0);
+        for tool in tools {
+            check_tool(tool, |severity, _| match severity {
+                "PASS" => pass += 1,
+                "WARN" => warn += 1,
+                _ => {}
+            });
+        }
+        (pass, warn)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn build(
         page_title: String,
@@ -52,81 +102,17 @@ impl WebMcpReport {
         for tool in &tools {
             match tool.source {
                 ToolSource::ImperativeDocument => imperative_document_count += 1,
-                ToolSource::ImperativeNavigatorLegacy => {
-                    imperative_legacy_count += 1;
-                    findings.push(ConformanceFinding {
-                        severity: "WARN".to_string(),
-                        tool_name: tool.name.clone(),
-                        message: "Registered via deprecated navigator.modelContext; migrate to document.modelContext.registerTool(..., { signal }).".to_string(),
-                    });
-                }
+                ToolSource::ImperativeNavigatorLegacy => imperative_legacy_count += 1,
                 ToolSource::DeclarativeForm => declarative_form_count += 1,
                 ToolSource::NativeCdp | ToolSource::CustomCached => {}
             }
-
-            if tool.description.trim().is_empty() {
+            check_tool(tool, |severity, message| {
                 findings.push(ConformanceFinding {
-                    severity: "WARN".to_string(),
+                    severity: severity.to_owned(),
                     tool_name: tool.name.clone(),
-                    message: "Missing natural-language tool description (agents rely on description for selection).".to_string(),
+                    message: message.to_owned(),
                 });
-            } else {
-                findings.push(ConformanceFinding {
-                    severity: "PASS".to_string(),
-                    tool_name: tool.name.clone(),
-                    message: "Has non-empty description.".to_string(),
-                });
-            }
-
-            let is_object_schema = tool
-                .input_schema
-                .get("type")
-                .and_then(|v| v.as_str())
-                == Some("object");
-            if !is_object_schema {
-                findings.push(ConformanceFinding {
-                    severity: "WARN".to_string(),
-                    tool_name: tool.name.clone(),
-                    message: "inputSchema should declare \"type\": \"object\".".to_string(),
-                });
-            }
-
-            if tool.annotations.read_only_hint.is_none() {
-                findings.push(ConformanceFinding {
-                    severity: "WARN".to_string(),
-                    tool_name: tool.name.clone(),
-                    message: "annotations.readOnlyHint is unset; declare true/false so browsers can apply safe HITL defaults.".to_string(),
-                });
-            }
-
-            if tool.source == ToolSource::DeclarativeForm {
-                if let Some(props) = tool
-                    .input_schema
-                    .get("properties")
-                    .and_then(|p| p.as_object())
-                {
-                    let missing_desc: Vec<&str> = props
-                        .iter()
-                        .filter(|(_, v)| {
-                            v.get("description")
-                                .and_then(|d| d.as_str())
-                                .map(|s| s.trim().is_empty())
-                                .unwrap_or(true)
-                        })
-                        .map(|(k, _)| k.as_str())
-                        .collect();
-                    if !missing_desc.is_empty() {
-                        findings.push(ConformanceFinding {
-                            severity: "WARN".to_string(),
-                            tool_name: tool.name.clone(),
-                            message: format!(
-                                "Declarative form fields missing label/toolparamdescription: {}",
-                                missing_desc.join(", ")
-                            ),
-                        });
-                    }
-                }
-            }
+            });
         }
 
         Self {
@@ -307,6 +293,10 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(report.total_tools, 2);
+        let counts = WebMcpReport::summary(&report.tools);
+        assert_eq!(counts, (1, 3));
+        assert_eq!(counts.0 + counts.1, report.findings.len());
+        assert_eq!(WebMcpReport::summary(&[]), (0, 0));
         assert_eq!(report.imperative_document_count, 1);
         assert_eq!(report.imperative_legacy_count, 1);
         let md = report.to_markdown();
