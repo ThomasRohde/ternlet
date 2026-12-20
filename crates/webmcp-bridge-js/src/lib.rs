@@ -3,6 +3,9 @@ use webmcp_protocol::BridgeConfig;
 /// Raw JavaScript runtime injected at document creation in WebView2.
 pub const BRIDGE_JS: &str = include_str!("bridge.js");
 
+/// Page-local registry, queried only via a consented, document-bound CDP call.
+pub const LOCAL_REGISTRY: &str = include_str!("local.js");
+
 /// Bundled HTML playground for testing imperative, declarative, HITL, and legacy WebMCP APIs.
 pub const PLAYGROUND_HTML: &str = include_str!("../../../fixtures/playground/index.html");
 

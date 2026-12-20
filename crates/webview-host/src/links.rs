@@ -21,8 +21,11 @@ const LISTENER: &str = r#"
 "#;
 
 pub(super) fn init_script(config: &BridgeConfig) -> String {
-    let mut script = format!("if (location.protocol !== 'file:') {{\n{}\n}}\n",
-        webmcp_bridge_js::build_init_script(config));
+    let mut script = format!(
+        "if (location.protocol !== 'file:') {{\n{}\n}} else {{\n{}\n}}\n",
+        webmcp_bridge_js::build_init_script(config),
+        webmcp_bridge_js::LOCAL_REGISTRY,
+    );
     script.push_str(LISTENER);
     script
 }
