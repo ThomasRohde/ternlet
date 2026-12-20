@@ -16,6 +16,7 @@ pub(super) struct Centre {
     pub expanded: HashSet<String>,
     pub manager: Option<manager::Panel>,
     pub trigger: Option<FocusHandle>,
+    pub review_entry: Option<FocusHandle>,
 }
 
 #[derive(Default)]
@@ -205,7 +206,7 @@ impl BrowserApp {
         let actor = Actor {
             kind: session.kind,
             generation: if session.task.is_some() {
-                session.provider_generation.or(generation)
+                session.provider_generation
             } else {
                 generation
             },

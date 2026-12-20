@@ -1533,7 +1533,11 @@ impl BrowserApp {
             pending_custom_execs: HashMap::new(),
             expired_custom_execs: HashMap::new(),
             pending_approvals: Vec::new(),
-            centre: consent::Centre {trigger:Some(cx.focus_handle()), ..Default::default()},
+            centre: consent::Centre {
+                trigger: Some(cx.focus_handle()),
+                review_entry: Some(cx.focus_handle()),
+                ..Default::default()
+            },
             favorites_undo: Vec::new(),
             copied_notice: None,
             agents,
@@ -2745,7 +2749,10 @@ impl BrowserApp {
             BrowserShortcut::ZoomIn => self.adjust_zoom(Some(0.1), cx),
             BrowserShortcut::ZoomOut => self.adjust_zoom(Some(-0.1), cx),
             BrowserShortcut::ZoomReset => self.adjust_zoom(None, cx),
-            BrowserShortcut::FocusAgent => self.focus_agent_chat(window, cx),
+            BrowserShortcut::FocusAgent => {
+                self.focus_agent_chat(window, cx);
+                self.focus_pending_review(window, cx);
+            }
             BrowserShortcut::OpenTools => {
                 if let Some(host) = &self.webview_host {
                     host.focus_host_window();
@@ -3079,9 +3086,7 @@ impl BrowserApp {
             };
             let tab_path = storage::path_from_url(&tab.url);
             let matches_path = storage::path_matches_prefix(&tab_path, &norm)
-                || storage::default_app_path_prefix(&tab.url)
-                    .as_deref()
-                    .is_some_and(|p| p.eq_ignore_ascii_case(&norm));
+                || storage::default_app_path_prefix(&tab.url).as_deref() == Some(&norm);
             if !matches_path {
                 return Err(format!(
                     "pathPrefix '{norm}' does not match the active page path '{tab_path}'."

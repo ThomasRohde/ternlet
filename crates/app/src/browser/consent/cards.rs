@@ -233,6 +233,10 @@ impl BrowserApp {
                 |ops| format!("Change  ·  {ops}"),
             ),
             (Area::Browser, Effect::Read) => "Reads browser information".to_owned(),
+            (Area::Website, _) => action_summary(&req.arguments).map_or_else(
+                || review.decision.reason().into(),
+                |ops| format!("{} · {ops}", review.decision.reason()),
+            ),
             _ => review.decision.reason().into(),
         };
         if let Some(changes) = &req.favorites_preview {
@@ -273,7 +277,10 @@ impl BrowserApp {
         let mut choices = Vec::new();
         let reusable = review.reusable()
             && self.permission_policy(review.caller.map(|c| c.owner)).mode != Mode::Ask;
-        if review.caller.is_some() && scope.is_some() && review.area == Area::Website {
+        if review.caller.is_some_and(|c| c.actor.identified())
+            && scope.is_some()
+            && review.area == Area::Website
+        {
             let access = if read { Access::Reads } else { Access::Edits };
             if reusable {
                 choices.push((
@@ -377,6 +384,26 @@ impl BrowserApp {
         }
     }
 
+    /// Only a deliberate visit or keyboard shortcut moves focus. Never let
+    /// an incoming request capture Enter from the composer.
+    pub(in crate::browser) fn focus_pending_review(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting = self
+            .agent()
+            .permissions
+            .iter()
+            .any(|p| p.answer.is_none() && !p.reply.is_closed())
+            || self.pending_for(self.active_tab_id).next().is_some();
+        if waiting && let Some(entry) = &self.centre.review_entry {
+            self.centre.manager = None;
+            entry.focus(win, cx);
+            cx.notify();
+        }
+    }
+
     pub(in crate::browser) fn approval_cards(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let owner = self.active_tab_id;
         let cards = self
@@ -399,14 +426,19 @@ impl BrowserApp {
                 .gap_2()
                 .px_3()
                 .pt_2()
-                .max_h(relative(0.48))
+                .max_h(relative(0.59))
                 .overflow_y_scroll()
-                .children(cards.into_iter().map(|card| self.approval_card(card, cx)))
+                .children(
+                    cards
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, card)| self.approval_card(card, i == 0, cx)),
+                )
                 .into_any_element(),
         )
     }
 
-    fn approval_card(&self, card: Card, cx: &mut Context<Self>) -> AnyElement {
+    fn approval_card(&self, card: Card, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = card.key.id();
         let open = self.centre.expanded.contains(&id) != card.show;
@@ -422,8 +454,10 @@ impl BrowserApp {
         let diff = card.diff;
         let handle = cx.entity().clone();
         let show_details = !card.details.is_empty();
+        let entry = self.centre.review_entry.as_ref().filter(|_| first);
         let mut actions = div().flex().flex_wrap().gap_2().items_center().child(
             Button::new(SharedString::from(format!("deny-{id}")))
+                .when_some(entry.filter(|_| !show_details), |b, f| b.track_focus(f))
                 .small()
                 .outline()
                 .accessibility_label(format!("Deny {}", card.title))
@@ -447,12 +481,14 @@ impl BrowserApp {
                     .ghost()
                     .label(card.more)
                     .dropdown_caret(true)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                        let mut m = menu.min_w(px(210.)).label(if card.provider.is_empty() {
-                            "For this agent"
-                        } else {
-                            "Provider permissions"
-                        });
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        let mut m = menu.min_w(px(210.)).max_w(px(278.)).label(
+                            if card.provider.is_empty() {
+                                "For this agent"
+                            } else {
+                                "Provider permissions"
+                            },
+                        );
                         if let Key::Browser(id) = &key {
                             for &(label, choice) in &card.choices {
                                 if label == "Block tool" {
@@ -487,7 +523,9 @@ impl BrowserApp {
                     }),
             );
         }
-        div().p_3().rounded_lg().border_1().border_color(theme.border).bg(theme.background)
+        div().id(SharedString::from(format!("approval-{id}"))).role(Role::Group)
+            .aria_label(format!("Permission review · {} · {} · {} · {}",card.by,card.title,card.target,card.why))
+            .p_3().rounded_lg().border_1().border_color(theme.border).bg(theme.background)
             .flex().flex_col().flex_shrink_0().gap_2()
             .child(div().flex().gap_2().items_center()
                 .child(Icon::new(IconName::Shield).size(px(15.)).text_color(accent))
@@ -499,6 +537,8 @@ impl BrowserApp {
             .when(show_details,|d| {
                 let key=id.clone();
                 d.child(div().flex().child(Button::new(SharedString::from(format!("expand-{id}"))).xsmall().ghost()
+                    .when_some(entry,|b,f| b.track_focus(f))
+                    .tooltip("Focus the first review with Ctrl+I. Tab moves between actions.")
                     .icon(if open {IconName::ChevronDown}else{IconName::ChevronRight}).label(card.disclosure)
                     .accessibility_label(format!("{} {}",if open {"Hide"}else{"Show"},card.disclosure))
                     .on_click(cx.listener(move |app,_,_,cx|{

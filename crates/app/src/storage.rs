@@ -231,7 +231,7 @@ pub fn normalize_path_prefix(raw: &str) -> Option<String> {
     Some(format!("/{}", segments.join("/")))
 }
 
-/// Segment-boundary, case-insensitive path prefix check.
+/// Case-sensitive path prefix check with a segment boundary.
 /// `"/document"` matches `"/document"`, `"/document/"`, and `"/document/d/123"`,
 /// but NOT `"/documents"` or `"/spreadsheets/d/123"`.
 pub fn path_matches_prefix(url_path: &str, prefix: &str) -> bool {
@@ -239,13 +239,11 @@ pub fn path_matches_prefix(url_path: &str, prefix: &str) -> bool {
         return true;
     };
     let clean_path = url_path.split(['?', '#']).next().unwrap_or("/");
-    let path_lower = clean_path.to_ascii_lowercase();
-    let prefix_lower = norm_prefix.to_ascii_lowercase();
-    if path_lower == prefix_lower {
+    if clean_path == norm_prefix {
         return true;
     }
-    path_lower
-        .strip_prefix(&prefix_lower)
+    clean_path
+        .strip_prefix(&norm_prefix)
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -371,9 +369,7 @@ pub fn url_matches_approval_scope(tab_url: &str, tab_origin: &str, expected_scop
         Some(prefix) => {
             let current_path = path_from_url(tab_url);
             path_matches_prefix(&current_path, &prefix)
-                || default_app_path_prefix(tab_url)
-                    .as_deref()
-                    .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+                || default_app_path_prefix(tab_url).as_deref() == Some(&prefix)
         }
     }
 }
@@ -643,9 +639,7 @@ impl SiteCustomToolPack {
         match self.normalized_prefix() {
             Some(prefix) => {
                 if path_matches_prefix(&url_path, &prefix)
-                    || default_app_path_prefix(url)
-                        .as_deref()
-                        .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+                    || default_app_path_prefix(url).as_deref() == Some(&prefix)
                 {
                     Some(prefix.len())
                 } else {
@@ -1337,6 +1331,8 @@ mod tests {
         assert!(path_matches_prefix("/crm", "/crm"));
         assert!(path_matches_prefix("/crm/deals/42", "/crm"));
         assert!(!path_matches_prefix("/crm-legacy/deals", "/crm"));
+        assert!(!path_matches_prefix("/CRM/deals", "/crm"));
+        assert!(!url_matches_approval_scope("https://team.github.io/App/x", "https://team.github.io", "https://team.github.io/app"));
 
         // Separate cached packs under docs.google.com do not collide
         let mut store = CustomToolStore::default();

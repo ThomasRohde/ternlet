@@ -249,10 +249,13 @@ impl BrowserApp {
             .accessibility_label(format!("Agent permissions, {label}"))
             .label(label)
             .tooltip(tooltip)
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            // Snap the menu against the right window edge. A right-aligned
+            // trigger can otherwise put the first columns under the HWND
+            // of the WebView at the 320 px minimum dock width.
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                 let mut m = menu
                     .min_w(px(258.))
-                    .max_w(px(316.))
+                    .max_w(px(300.))
                     .label("Agent permissions · This chat");
                 for v in Mode::ALL {
                     let e = entity.clone();
@@ -287,9 +290,13 @@ impl BrowserApp {
                     m = m
                         .separator()
                         .label("Current application")
-                        .label(scope.clone())
+                        .label(scope.strip_prefix("https://").unwrap_or(scope).to_string())
                         .label(status.clone());
-                    if *count > 0 && !blocked {
+                    if *count > 0
+                        && !blocked
+                        && who.actor.identified()
+                        && scope.strip_prefix("https://").unwrap_or(scope).len() <= 38
+                    {
                         if mode != Mode::Trusted {
                             m = m.label("Trust sets this chat to Trusted");
                         }
@@ -356,6 +363,9 @@ impl BrowserApp {
             Section::Activity => self.permission_activity(cx),
         };
         div()
+            .id("agent-permission-manager")
+            .role(Role::Group)
+            .aria_label("Agent permissions")
             .flex()
             .flex_col()
             .flex_1()
@@ -402,9 +412,7 @@ impl BrowserApp {
                         .small()
                         .outline()
                         .label("Review waiting requests")
-                        .on_click(
-                            cx.listener(|app, _, win, cx| app.close_permission_manager(win, cx)),
-                        ),
+                        .on_click(cx.listener(|app, _, win, cx| app.focus_pending_review(win, cx))),
                 )
             })
             .child(

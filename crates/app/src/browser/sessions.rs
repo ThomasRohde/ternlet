@@ -495,6 +495,7 @@ impl BrowserApp {
         self.switch_tab(id, window, cx);
         self.agents[id].unread = false;
         self.show_agent_panel();
+        self.focus_pending_review(window, cx);
         self.sync_taskbar_attention(false);
         self.schedule_chat_save(cx);
         cx.notify();

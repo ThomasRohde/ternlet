@@ -307,7 +307,12 @@ impl Site<'_> {
             || [Some(self.current), self.committed]
                 .into_iter()
                 .flatten()
-                .any(|url| scope_matches(&scope.to_ascii_lowercase(), &url.to_ascii_lowercase()))
+                .any(|url| {
+                    let old = scope.to_ascii_lowercase();
+                    scope_matches(&old, &url.to_ascii_lowercase())
+                        || crate::storage::default_site_scope_from_url(url)
+                            .eq_ignore_ascii_case(scope)
+                })
     }
 }
 
