@@ -48,7 +48,6 @@ use gpui_kit::component::message::{
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
-use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -9314,8 +9313,10 @@ impl BrowserApp {
                 row.child(div().px_3().text_xs().text_color(theme.muted_foreground)
                     .child(format!("Tokens · {usage}")))
             })
-            // Subtle pinned streaming indicator while agent is active
+            // Scene animation keeps the status moving without invalidating the
+            // whole browser on every tick while the provider is silent.
             .when(busy, |this| {
+                let working = matches!(activity, Activity::Working | Activity::Connecting);
                 this.child(
                     div()
                         .flex()
@@ -9324,13 +9325,27 @@ impl BrowserApp {
                         .px_3()
                         .py_1()
                         .text_xs()
-                        .child(
+                        .child(if working {
+                            svg()
+                                .path(IconName::LoaderCircle.path())
+                                .size(px(12.0))
+                                .text_color(theme.primary)
+                                .with_timed_transformation(
+                                    TimedTransformation::rotation(
+                                        std::time::Duration::from_secs(1),
+                                        Transformation::default(),
+                                    )
+                                    .with_max_fps(30.0),
+                                )
+                                .into_any_element()
+                        } else {
                             Icon::new(IconName::Sparkles)
                                 .size(px(12.0))
-                                .text_color(theme.primary),
-                        )
-                        .child(if matches!(activity, Activity::Working | Activity::Connecting) {
-                            ShimmerText::new(self.agent().status.clone()).into_any_element()
+                                .text_color(theme.primary)
+                                .into_any_element()
+                        })
+                        .child(if working {
+                            div().child(self.agent().status.clone()).into_any_element()
                         } else {
                             div().text_color(theme.muted_foreground).child(match activity {
                                 Activity::Queued => "Queued · waiting for a slot",
