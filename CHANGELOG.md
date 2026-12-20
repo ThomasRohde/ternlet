@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-20
+
 ### Added
 
 - Choose Ask, Balanced, Trusted or Custom in the agent composer. Set defaults by agent or profile, inspect recent decisions and revoke rules in **Manage permissions…**.

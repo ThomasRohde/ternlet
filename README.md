@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.22.1](https://img.shields.io/badge/Version-1.22.1-22C55E)](#windows-installer--release)
+[![Version 1.23.0](https://img.shields.io/badge/Version-1.23.0-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,7 +19,9 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.22.1 · [Open local files and reload on save](docs/browser/README.md#open-a-local-file) · [Attach files, paste images and build live previews with an agent](docs/agent-files.md)**
+**New in v1.23.0 · [Agent permissions](docs/agent-permissions.md) · [Trust an application for one session](docs/agent-permissions.md#try-a-modelling-session-in-kinetic-studio) · [Provider compatibility](docs/agent-permission-providers.md)**
+
+**[Open local files and reload on save](docs/browser/README.md#open-a-local-file) · [Attach files, paste images and build live previews with an agent](docs/agent-files.md)**
 
 **[Design Light and Dark Canvas palettes](docs/canvas/README.md#light-dark-and-auto)** · [Agent tools](docs/canvas/webmcp.md)
 
