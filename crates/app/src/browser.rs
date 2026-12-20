@@ -3132,8 +3132,11 @@ impl BrowserApp {
                     ))
                 })
         };
-        let exposed =
-            |t: &&TabState| t.agent_visible() && task.is_none_or(|a| !t.loading && a.allows(t));
+        let owner = task.and_then(AgentTask::id);
+        let exposed = |t: &&TabState| {
+            t.agent_visible() && task.is_none_or(|a| !t.loading && a.allows(t))
+                && self.metadata_visible(owner, t)
+        };
         let active = self.tabs.iter().filter(exposed).find(|t| t.id == id);
         let active_origin = active
             .map(|t| {
@@ -4198,7 +4201,7 @@ impl BrowserApp {
                     );
                 }
             }
-            McpCommand::ReviewRead { tab_id, tool_name, response_tx } => {
+            McpCommand::ReviewRead { tab_id, tool_name, arguments, response_tx } => {
                 if response_tx.is_closed() { return; }
                 let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
                 if reviewed || review.decision.automatic() {
@@ -4208,7 +4211,7 @@ impl BrowserApp {
                     let _ = response_tx.send(Ok(()));
                 } else {
                     self.review_browser(turn, review, tab_id, tool_name.clone(),
-                        McpCommand::ReviewRead {tab_id, tool_name, response_tx}, cx);
+                        McpCommand::ReviewRead {tab_id, tool_name, arguments, response_tx}, cx);
                 }
             }
             McpCommand::Describe { args, response_tx } => {
@@ -4354,6 +4357,7 @@ impl BrowserApp {
             McpCommand::RunCdp {
                 tab_id,
                 tool_name,
+                arguments,
                 method,
                 params_json,
                 response_tx,
@@ -4384,7 +4388,12 @@ impl BrowserApp {
                     origin_from_url(&target_tab.url)
                 };
 
-                let review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
+                let mut review = self.review(owner, tab_id, Area::Browser, Effect::Read, None);
+                if review.sensitive && mcp_hub::page_observes_arguments(&tool_name, &arguments) {
+                    review.decision = Decision::Deny(
+                        "The page could observe these arguments. Retry with only an optional tabId.",
+                    );
+                }
                 if review.decision.automatic() {
                     self.record_operation(owner, review.area, review.decision, None, Some(&tool_name));
                     self.dispatch_cdp_call(cx, turn, tab_id, &method, &params_json, response_tx);
@@ -4392,7 +4401,7 @@ impl BrowserApp {
                     self.queue_review(PendingApproval {
                         review, revision: self.tool_versions.revision(), decision: None, turn,
                         call_id: Uuid::new_v4().to_string(), favorites_preview: None, tab_id, tool_name, origin,
-                        arguments: serde_json::json!({ "cdpMethod": method }),
+                        arguments,
                         action: PendingApprovalAction::Cdp { method, params_json, response_tx },
                     }, cx);
                 }

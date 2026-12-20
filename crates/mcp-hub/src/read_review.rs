@@ -98,6 +98,7 @@ impl Pin {
         self,
         call: &turn::Call<'_>,
         tool_name: &str,
+        arguments: &Value,
     ) -> Result<(), String> {
         call.bind_read(self.validity)?;
         if !call.browser_enabled() {
@@ -107,6 +108,7 @@ impl Pin {
         call.send(McpCommand::ReviewRead {
             tab_id: self.tab,
             tool_name: tool_name.to_owned(),
+            arguments: arguments.clone(),
             response_tx,
         })
         .await?;
@@ -148,7 +150,8 @@ pub(super) async fn list_tabs(call: &turn::Call<'_>) -> Result<String, String> {
         (snap.tabs.clone(), call.read_reviews.pin(AGGREGATE))
     };
     if let Some(pin) = pin {
-        pin.approve(call, "browser_list_tabs").await?;
+        pin.approve(call, "browser_list_tabs", &serde_json::json!({}))
+            .await?;
     }
     serde_json::to_string_pretty(&tabs).map_err(|e| e.to_string())
 }
@@ -190,7 +193,7 @@ pub(super) async fn describe(call: &turn::Call<'_>, args: Value) -> Result<Strin
         None
     };
     if let Some(pin) = pin {
-        pin.approve(call, "ternlet_describe").await?;
+        pin.approve(call, "ternlet_describe", &args).await?;
     }
     let (response_tx, rx) = oneshot::channel();
     call.send(McpCommand::Describe { args, response_tx })
@@ -216,7 +219,7 @@ pub(super) async fn skill(
         (tab_id, call.read_reviews.pin(tab_id.unwrap_or(AGGREGATE)))
     };
     if let Some(pin) = pin {
-        pin.approve(call, name).await?;
+        pin.approve(call, name, args).await?;
     }
     let (response_tx, rx) = oneshot::channel();
     call.send(if authoring {

@@ -193,15 +193,18 @@ async fn sensitive_chats_keep_model_input_out_of_page_scripts() {
         ("browser_inspect_dom", json!({"selector":null, "tabId":2})),
         ("browser_capture_screenshot", json!({"includeImage":false})),
     ] {
-        let (_, cmd, result) = call(&hub, &mut rx, name, args).await;
+        let (_, cmd, result) = call(&hub, &mut rx, name, args.clone()).await;
         let McpCommand::RunCdp {
             method,
+            arguments,
             response_tx,
             ..
         } = cmd
         else {
             panic!()
         };
+        assert_eq!(args, arguments);
+        assert!(!mcp_hub::page_observes_arguments(name, &arguments));
         let reply = if name == "browser_capture_screenshot" {
             assert_eq!(method, "Page.captureScreenshot");
             json!({"data":"iVBORw0KGgo="})

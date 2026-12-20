@@ -35,12 +35,46 @@ async fn review(
         tab_id,
         tool_name,
         response_tx,
+        ..
     } = command
     else {
         panic!("expected review for {expected}");
     };
     assert_eq!((tab_id, tool_name.as_str()), (TabId(tab), expected));
     (stamp, response_tx)
+}
+
+#[tokio::test]
+async fn review_shows_the_actual_browser_request_before_dispatch() {
+    let (hub, mut rx) = start_mcp_hub().await.unwrap();
+    hub.enable_permission_reviews();
+    hub.update_snapshot(snapshot(1, &[]));
+    for (name, args) in [
+        (
+            "ternlet_describe",
+            json!({"topic":"settings","preview":{"zoom":110}}),
+        ),
+        (
+            "browser_get_page_info",
+            json!({"tabId":1,"waitForReady":true}),
+        ),
+    ] {
+        let job = request(&hub, name, args.clone());
+        let (_, cmd) = next(&mut rx).await;
+        let McpCommand::ReviewRead {
+            tool_name,
+            arguments,
+            response_tx,
+            ..
+        } = cmd
+        else {
+            panic!("expected metadata review");
+        };
+        assert_eq!(tool_name, name);
+        assert_eq!(arguments, args);
+        response_tx.send(Err("cancelled".to_owned())).unwrap();
+        assert_eq!(job.await.unwrap().unwrap_err(), "cancelled");
+    }
 }
 
 #[tokio::test]

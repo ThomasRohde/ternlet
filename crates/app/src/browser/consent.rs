@@ -255,6 +255,17 @@ impl BrowserApp {
         }
     }
 
+    /// Applying a block to targeted calls must also remove that page from
+    /// aggregate discovery, attached-page context and connected views.
+    pub(super) fn metadata_visible(&self, owner: Option<TabId>, tab: &TabState) -> bool {
+        !self.settings.load_failed
+            && self.permission_policy(owner).metadata_visible(
+                owner.map(|o| self.caller(o)),
+                tab.permission_site(),
+                tab.binding_epoch,
+            )
+    }
+
     pub(super) fn record_decision(&mut self, owner: Option<TabId>, area: Area, decision: Decision) {
         self.record_operation(owner, area, decision, None, None);
     }
@@ -605,6 +616,7 @@ impl BrowserApp {
     ) {
         let arguments = match &cmd {
             McpCommand::Navigate { url, .. } => serde_json::json!({"destination":url}),
+            McpCommand::ReviewRead { arguments, .. } => arguments.clone(),
             _ => serde_json::json!({}),
         };
         let origin = self
@@ -701,6 +713,12 @@ impl BrowserApp {
             }
             _ => self.review(owner, req.tab_id, req.review.area, req.review.effect, None),
         };
+        if review.sensitive
+            && matches!(req.action, PendingApprovalAction::Cdp { .. })
+            && mcp_hub::page_observes_arguments(&req.tool_name, &req.arguments)
+        {
+            return false;
+        }
         !review.decision.blocked()
             && (req.review.sensitive
                 || !review.sensitive

@@ -628,9 +628,9 @@ impl BrowserApp {
         if let Some(tab) = self
             .active_tab()
             .filter(|t| t.agent_visible() && !t.loading)
-            && let Some(scope) = tab.permission_site().key()
             && let Some(selected) = self.selected_scope(tab)
         {
+            let scope = selected.clone();
             let epoch = tab.binding_epoch;
             let status = self.app_status(tab);
             let block = self.application_blocked(tab);
@@ -809,7 +809,7 @@ impl BrowserApp {
                             .label(if allowed {"Revoke Canvas site approval"}else{"Allow connected Canvas edits here"})
                             .on_click(cx.listener(move|app,_,_,cx|{
                                 let Some(t)=app.active_tab().filter(|t| t.id==owner && t.binding_epoch==epoch && t.agent_visible()&&!t.loading
-                                    && t.permission_site().key().as_ref()==Some(&scope)) else {return;};
+                                    && app.selected_scope(t).as_ref()==Some(&scope)) else {return;};
                                 if allowed {app.settings.permissions.canvas_sites.remove(&scope);}
                                 else {
                                     let definitions=t.tools.iter().filter(|d|!d.source.is_custom()&&!d.is_read_only())
@@ -913,6 +913,7 @@ impl BrowserApp {
         } else {
             self.permission_save_warning(true, cx);
         }
+        self.sync_mcp_hub();
         self.drive_agents(window, cx);
         self.sync_taskbar_attention(false);
         cx.notify();
@@ -953,7 +954,7 @@ impl BrowserApp {
                     )),
             );
         if log.recent.is_empty() {
-            rows = rows.child("No permission decisions in this conversation yet.");
+            rows = rows.child("No permission decisions for this task yet.");
         }
         for item in &log.recent {
             let label = &item.label;
@@ -1271,6 +1272,7 @@ impl BrowserApp {
                                                     }
                                                     app.permission_save_warning(false, cx);
                                                 }
+                                                app.sync_mcp_hub();
                                                 cx.notify();
                                             })),
                                     ),

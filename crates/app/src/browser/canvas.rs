@@ -211,6 +211,7 @@ impl BrowserApp {
             .tabs
             .iter()
             .filter(|t| t.agent_visible() && task.is_none_or(|a| !t.loading && a.allows(t)))
+            .filter(|t| self.metadata_visible(owner, t))
             .filter(|t| q.tab_id.is_none_or(|id| id == t.id.0))
             .collect();
         if q.tab_id.is_some() && tabs.is_empty() {

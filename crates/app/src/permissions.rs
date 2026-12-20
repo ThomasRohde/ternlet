@@ -290,16 +290,10 @@ impl Site<'_> {
     }
 
     pub fn blocked_by(self, scope: &str) -> bool {
-        // Keep origin denials on malformed paths even when no positive
-        // rule could be applied. New path decisions are case-sensitive.
         [Some(self.current), self.committed]
             .into_iter()
             .flatten()
-            .any(|url| {
-                scope_matches(scope, url)
-                    || origin_scope(url)
-                        .is_some_and(|origin| normalize_scope(scope).as_ref() == Some(&origin))
-            })
+            .any(|url| denial_matches(scope, url))
     }
 
     pub fn legacy_blocked_by(self, scope: &str) -> bool {
@@ -442,6 +436,13 @@ impl Policy<'_> {
             )
     }
 
+    pub fn metadata_visible(&self, caller: Option<Caller>, site: Site<'_>, binding: Uuid) -> bool {
+        let mut request = Request::new(caller, Area::Browser, Effect::Read);
+        request.site = Some(site);
+        request.binding = Some(binding);
+        !self.decide(request).blocked()
+    }
+
     pub fn decide(&self, request: Request<'_>) -> Decision {
         use Decision::*;
         if let Some(decision @ (Deny(_) | Unavailable(_))) = request.restriction {
@@ -464,13 +465,17 @@ impl Policy<'_> {
             }
             if request.area == Area::Canvas
                 && request.caller.is_none()
-                && let (Some(key), Some(tool)) = (site.key(), request.registration)
+                && let Some(tool) = request.registration
                 && self
                     .profile
                     .canvas_sites
-                    .get(&key)
-                    .and_then(|d| d.get(&tool.name))
-                    .is_some_and(|id| !id.is_empty() && *id == signature(tool))
+                    .iter()
+                    .any(|(scope, definitions)| {
+                        site.includes(scope)
+                            && definitions
+                                .get(&tool.name)
+                                .is_some_and(|id| !id.is_empty() && *id == signature(tool))
+                    })
             {
                 grant = Some("Approved Canvas website binding");
             }

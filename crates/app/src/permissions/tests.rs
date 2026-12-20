@@ -628,3 +628,68 @@ fn one_tool_lease_cannot_cover_a_sibling_or_a_second_target() {
         assert!(!policy.decide(changed).automatic());
     }
 }
+
+#[test]
+fn aggregate_metadata_hides_blocked_applications_but_keeps_permitted_siblings() {
+    let who = caller();
+    let mut profile = Profile::default();
+    let denied = BTreeSet::new();
+    let other = Site {
+        current: "https://team.github.io/studio-copy/",
+        committed: Some("https://team.github.io/studio-copy/"),
+    };
+    let visible = |p: &Profile, user: Option<Caller>, target: Site<'_>| {
+        Policy {
+            mode: Mode::Ask,
+            profile: p,
+            leases: &[],
+            denied: &denied,
+        }
+        .metadata_visible(user, target, Uuid::new_v4())
+    };
+    let mut block = rule(Access::Block);
+    block.tool = Some("apply".into());
+    profile.rules.push(block);
+    assert!(visible(&profile, Some(who), site()));
+    profile.rules.push(rule(Access::Block));
+    assert!(!visible(&profile, Some(who), site()));
+    assert!(visible(&profile, None, site()));
+    assert!(visible(&profile, Some(who), other));
+    profile.blocked_sites.insert(APP.into());
+    assert!(!visible(&profile, None, site()));
+    assert!(visible(&profile, None, other));
+}
+
+#[test]
+fn canvas_directory_approval_never_expands_to_the_entire_application() {
+    let t = tool(false);
+    let mut profile = Profile::default();
+    let path = "https://team.github.io/studio/models";
+    let nested = "https://team.github.io/studio/models/today";
+    let sibling = "https://team.github.io/studio/models-copy/";
+    profile.canvas_sites.insert(
+        path.into(),
+        BTreeMap::from([(t.name.clone(), signature(&t))]),
+    );
+    let denied = BTreeSet::new();
+    let permits = |current: &str, committed: &str| {
+        let mut r = Request::new(None, Area::Canvas, Effect::Edit);
+        r.site = Some(Site {
+            current,
+            committed: Some(committed),
+        });
+        r.registration = Some(&t);
+        Policy {
+            mode: Mode::Balanced,
+            profile: &profile,
+            leases: &[],
+            denied: &denied,
+        }
+        .decide(r)
+        .automatic()
+    };
+    assert!(permits(nested, nested));
+    assert!(!permits(sibling, sibling));
+    assert!(!permits(nested, URL));
+    assert!(!permits(URL, nested));
+}

@@ -153,7 +153,7 @@ pub(super) async fn page_info(shared: &turn::Call<'_>, args: Value) -> Result<St
         };
         if let Some((data, pin)) = data {
             if let Some(pin) = pin {
-                pin.approve(shared, "browser_get_page_info").await?;
+                pin.approve(shared, "browser_get_page_info", &args).await?;
             }
             return serde_json::to_string_pretty(&data).map_err(|e| e.to_string());
         }

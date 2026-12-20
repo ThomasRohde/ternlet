@@ -4,7 +4,7 @@
 mod discovery;
 mod output;
 mod private_tools;
-pub use private_tools::{AgentTools, RichReply};
+pub use private_tools::{AgentTools, RichReply, page_observes_arguments};
 mod read_review;
 mod turn;
 pub use turn::{AgentChannel, TurnStamp};
@@ -143,6 +143,7 @@ pub enum McpCommand {
     /// Tab zero is an aggregate browser read, never the active tab.
     ReviewRead {
         tab_id: TabId,
+        arguments: Value,
         tool_name: String,
         response_tx: oneshot::Sender<Result<(), String>>,
     },
@@ -182,6 +183,7 @@ pub enum McpCommand {
     },
     RunCdp {
         tab_id: TabId,
+        arguments: Value,
         tool_name: String,
         method: String,
         params_json: String,
@@ -1279,12 +1281,12 @@ async fn route_tool(
   return out;
 }})()"#
             );
-            run_cdp_eval_string(shared, tab_id, "browser_read_page", expr).await
+            run_cdp_eval_string(shared, tab_id, args, "browser_read_page", expr).await
         }
         "browser_get_selection" => {
             let tab_id = resolve_target_tab_id(shared, &args)?;
             let expr = "(window.getSelection ? window.getSelection().toString() : '')".to_string();
-            run_cdp_eval_string(shared, tab_id, "browser_get_selection", expr).await
+            run_cdp_eval_string(shared, tab_id, args, "browser_get_selection", expr).await
         }
         "browser_extract_links" => {
             let tab_id = resolve_target_tab_id(shared, &args)?;
@@ -1315,7 +1317,7 @@ async fn route_tool(
   return JSON.stringify(links, null, 2);
 }})()"#
             );
-            run_cdp_eval_string(shared, tab_id, "browser_extract_links", expr).await
+            run_cdp_eval_string(shared, tab_id, args, "browser_extract_links", expr).await
         }
         "browser_capture_screenshot" => {
             let tab_id = resolve_target_tab_id(shared, &args)?;
@@ -1329,6 +1331,7 @@ async fn route_tool(
                 shared,
                 tab_id,
                 "browser_capture_screenshot",
+                args,
                 "Page.captureScreenshot",
                 params,
             )
@@ -1454,7 +1457,7 @@ async fn route_tool(
   }}, null, 2);
 }})()"#
             );
-            run_cdp_eval_string(shared, tab_id, "browser_inspect_dom", expr).await
+            run_cdp_eval_string(shared, tab_id, args, "browser_inspect_dom", expr).await
         }
         "browser_save_custom_tools" => {
             let tab_id = resolve_target_tab_id(shared, &args)?;
@@ -2093,6 +2096,7 @@ async fn run_cdp_method(
     shared: &turn::Call<'_>,
     tab_id: TabId,
     tool_name: &str,
+    arguments: Value,
     method: &str,
     params_json: String,
 ) -> Result<String, String> {
@@ -2100,6 +2104,7 @@ async fn run_cdp_method(
     shared
         .send(McpCommand::RunCdp {
             tab_id,
+            arguments,
             tool_name: tool_name.to_string(),
             method: method.to_string(),
             params_json,
@@ -2117,6 +2122,7 @@ async fn run_cdp_method(
 async fn run_cdp_eval_string(
     shared: &turn::Call<'_>,
     tab_id: TabId,
+    arguments: Value,
     tool_name: &str,
     expression: String,
 ) -> Result<String, String> {
@@ -2125,7 +2131,7 @@ async fn run_cdp_eval_string(
         "returnByValue": true
     })
     .to_string();
-    let raw = run_cdp_method(shared, tab_id, tool_name, "Runtime.evaluate", params).await?;
+    let raw = run_cdp_method(shared, tab_id, tool_name, arguments, "Runtime.evaluate", params).await?;
     let val: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     if let Some(exc) = val.get("exceptionDetails") {
         return Err(format!("Page script error: {exc}"));

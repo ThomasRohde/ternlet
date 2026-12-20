@@ -123,6 +123,15 @@ fn action_summary(args: &serde_json::Value) -> Option<String> {
     )
 }
 
+fn disclosure_warning(effect: Effect, proposal: &str) -> String {
+    let warning = "Check the exact data below. This conversation has handled local information.";
+    if effect == Effect::Read {
+        warning.into()
+    } else {
+        format!("{} · {proposal}\n{warning}", effect.label())
+    }
+}
+
 fn technical(req: &PendingApproval) -> String {
     match &req.action {
         PendingApprovalAction::SaveCustomTools {
@@ -208,7 +217,7 @@ impl BrowserApp {
                 card.once = request.can_allow_once();
                 card.provider = request.choices();
             }
-            Reply::Local(_) => {
+            Reply::Local(_) | Reply::Clipboard { .. } => {
                 match p.area {
                     Area::Clipboard => {
                         card.target = "Clipboard".into();
@@ -251,6 +260,19 @@ impl BrowserApp {
             format!("{} · Tab {}", label, tab.id.0)
         } else if review.area == Area::Privileged {
             "Global instructions".into()
+        } else if req.tool_name == "ternlet_describe" {
+            match req.arguments["topic"].as_str() {
+                Some("settings") => "Browser settings",
+                Some("agents") => "Agent configuration",
+                Some("tasks") => "Agent tasks",
+                Some("tools") => "Shared browser tools",
+                Some("canvas") => "Canvas environment",
+                Some("workspace") => "Shared tabs",
+                _ => "Browser overview",
+            }
+            .into()
+        } else if req.tool_name == "browser_get_authoring_skill" {
+            "Global authoring instructions".into()
         } else {
             "Shared tabs".into()
         };
@@ -274,6 +296,8 @@ impl BrowserApp {
                 |ops| format!("Change  ·  {ops}"),
             ),
             (Area::Browser, Effect::Read) => "Reads browser information".to_owned(),
+            (Area::Website, _) if disclosure => action_summary(&req.arguments)
+                .unwrap_or_else(|| "Review the proposed operation".into()),
             (Area::Website, _) => action_summary(&req.arguments).map_or_else(
                 || review.decision.reason().into(),
                 |ops| format!("{} · {ops}", review.decision.reason()),
@@ -284,8 +308,7 @@ impl BrowserApp {
             why = changes.clone();
         }
         if disclosure {
-            why = "Check the exact data below. This conversation has handled local information."
-                .into();
+            why = disclosure_warning(review.effect, &why);
         }
         let title = match &req.action {
             PendingApprovalAction::Browser(cmd) if matches!(**cmd, McpCommand::Navigate { .. }) => {
@@ -727,7 +750,16 @@ impl BrowserApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{action_summary, plain, preview_page};
+    use super::{Effect, action_summary, disclosure_warning, plain, preview_page};
+    #[test]
+    fn local_disclosure_does_not_replace_destructive_or_favorites_warnings() {
+        for preview in ["1 × add · 1 × remove", "Remove 2 saved Favorites"] {
+            let combined = disclosure_warning(Effect::Destructive, preview);
+            assert!(combined.contains("destructive"));
+            assert!(combined.contains(preview));
+            assert!(combined.contains("local information"));
+        }
+    }
     #[test]
     fn large_unicode_review_is_complete_and_controls_cannot_disguise_a_command() {
         let input = format!("{}{}DELETE", "🚲".repeat(55_000), "+item\n".repeat(600));

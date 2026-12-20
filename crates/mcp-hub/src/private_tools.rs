@@ -36,6 +36,16 @@ fn page_script_fields(tool: &str) -> &'static [&'static str] {
     }
 }
 
+/// Recheck in the UI when a queued call reaches its final execution slot.
+/// A folder, document or clipboard read can make a conversation sensitive
+/// while a parallel page request is waiting.
+pub fn page_observes_arguments(tool: &str, args: &Value) -> bool {
+    page_script_fields(tool).iter().any(|&field| {
+        args.get(field)
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+    })
+}
+
 pub(super) fn reserved(mut name: &str) -> bool {
     // An active tool may itself be named like another tab's alias. Check
     // through every prefix in both list and call paths.
@@ -69,14 +79,9 @@ impl AgentChannel {
 
 impl SharedHubState {
     pub(super) fn check_page_script_args(&self, tool: &str, args: &Value) -> Result<(), String> {
-        let fields = page_script_fields(tool);
         if self.agent.is_some()
-            && !fields.is_empty()
+            && page_observes_arguments(tool, args)
             && self.tool_policy.read().expect("agent tools").sensitive
-            && fields.iter().any(|&field| {
-                args.get(field)
-                    .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
-            })
         {
             return Err(format!(
                 "This chat may contain local data. The page could observe these arguments. Retry {tool} with only an optional tabId and filter the result in the chat."

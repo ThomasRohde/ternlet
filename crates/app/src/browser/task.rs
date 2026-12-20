@@ -286,8 +286,6 @@ impl BrowserApp {
         let Some(task) = &self.agents[owner].task else {
             return String::new();
         };
-        let active = self.tabs.iter().find(|t| Some(t.id) == task.id());
-        let attached: Vec<_> = task.targets.attached.iter().map(|s| s.id).collect();
         let mut prefix = String::new();
         if !task.history.is_empty() {
             prefix.push_str(&format!("[Prior chat for reference only. Recheck current page and permissions.]\n{}[End prior chat]\n",task.history));
@@ -297,6 +295,11 @@ impl BrowserApp {
         if !include_browser {
             return prefix;
         }
+        let visible = |id| self.tabs.iter()
+            .find(|t| t.id == id && self.metadata_visible(Some(owner), t));
+        let active = task.id().and_then(visible);
+        let attached: Vec<_> = task.targets.attached.iter()
+            .filter_map(|s| visible(s.id).map(|t| t.id)).collect();
         prefix.push_str(&Self::agent_page_context(
             active,
             &self.tabs,

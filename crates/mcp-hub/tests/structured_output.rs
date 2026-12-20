@@ -227,6 +227,7 @@ async fn both_stdio_connections_review_metadata_on_their_own_channel() {
             tab_id: TabId(0),
             tool_name,
             response_tx,
+            ..
         } = command
         else {
             panic!("expected aggregate metadata review")

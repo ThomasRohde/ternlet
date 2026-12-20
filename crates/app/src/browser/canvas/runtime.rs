@@ -374,7 +374,8 @@ impl BrowserApp {
             })
         };
         let mut data = json!({"status":"connected","actions":actions});
-        let tabs: Vec<_> = self.tabs.iter().filter(|t| t.agent_visible()).collect();
+        let tabs: Vec<_> = self.tabs.iter()
+            .filter(|t| t.agent_visible() && self.metadata_visible(None, t)).collect();
         if wants("tabs") {
             let shown: Vec<_> = tabs
                 .iter()
