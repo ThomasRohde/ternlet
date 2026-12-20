@@ -199,7 +199,7 @@ class Journey:
             self.send("Propose an edit.")
             self.request()
             self.request()
-            self.do("wait .6", "snap decline", "click 938 398")
+            self.do("wait .6", "snap decline", "click 945 320")
             self.request(True)
             self.sent("Declined.")
             assert path.read_bytes() == before
@@ -207,7 +207,8 @@ class Journey:
             self.send("Try it again.")
             self.request()
             self.request()
-            self.do("wait .6", "snap approve", "click 1010 398")
+            self.do("wait .6", "snap approve", "wheel 1120 418 -3", "snap diff",
+                    "wheel 1120 418 3", "wait .3", "click 1010 320")
             self.request(True, False)
             self.sent("Approved.")
             assert path.read_bytes() == after
@@ -215,7 +216,7 @@ class Journey:
             self.send("Make another change.")
             self.request()
             self.request()
-            self.do("wait .7", "click 1020 658", "snap revoke", "click 1134 568",
+            self.do("wait .7", "click 1020 658", "snap revoke", "click 1134 652",
                     "wait .7", "snap revoked")
             assert path.read_bytes() == after
             # The live notice precedes the debounced session write.
@@ -324,19 +325,19 @@ class Journey:
             self.plan(call, dict(text="Denied.", contains=["Local call declined."]))
             self.send("Try running the local tool.")
             assert tool in self.request(True, False, False)["tools"]
-            self.do("wait .6", "snap review", "click 938 332")
+            self.do("wait .6", "snap review", "click 945 320")
             self.request(True)
             self.sent("Denied.")
             self.plan(call, dict(text="Added one.", contains=["Confirmed deliveries 169"]))
             self.send("Apply it now.")
             self.request(True, False, False)
-            self.do("wait .6", "click 1010 332")
+            self.do("wait .6", "click 1010 320")
             self.request(True)
             self.sent("Added one.")
             self.plan(call)
             self.send("Try a delayed call.")
             self.request(True, False, False)
-            self.do("wait .6", "click 1010 332")
+            self.do("wait .6", "click 1010 320")
             native.wait(lambda: title() == "Waiting for stop", 6)
             self.do("click 1020 658", "snap revoke", "click 1133 475")
             native.wait(lambda: title() == "Cancelled at 169", 6)
@@ -347,7 +348,7 @@ class Journey:
             self.plan(call)
             self.send("Try the last call.")
             self.request(True, False, False)
-            self.do("wait .7", "click 1010 332")
+            self.do("wait .7", "click 1010 320")
             native.wait(lambda: title() == "Stopped at anchor 169", 6)
             self.do("snap fragment")
             check_hidden("Stopped after navigation.")

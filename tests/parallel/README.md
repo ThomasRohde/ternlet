@@ -29,16 +29,27 @@ cargo build --locked --release --bin ternlet
 python -B tests/parallel/journey.py first-run parallel release
 ```
 
-The reference desktop uses 150% scaling (144 DPI) and an initial 2220 × 1380 physical client area. The driver checks this before using coordinates. The compact case resizes that same test window. On another configuration, calibrate the driver on a disposable window first. To record native images, set `TERNLET_TEST_CIRRO` to your installed Cirro executable or launcher. Screenshots are optional. The assertions use the local provider, persisted state and process information.
+The reference desktop uses 150% scaling (144 DPI) and an initial 2220 × 1380 physical client area. The driver checks this before using coordinates. The compact case resizes that same test window. On another configuration, calibrate the driver on a disposable window first. Screenshots are optional. The assertions use the local provider, persisted state and process information.
+
+For native client-area images, install Pillow and opt into PrintWindow. This captures only the verified process window, even when another window covers it. It does not use desktop-wide input, screenshots or the clipboard.
+
+```powershell
+python -m pip install Pillow
+$env:TERNLET_TEST_PRINTWINDOW = '1'
+python -B tests/parallel/journey.py same-tool permissions debug
+```
+
+For Cirro captures instead, leave `TERNLET_TEST_PRINTWINDOW` unset and set `TERNLET_TEST_CIRRO` to the installed Cirro executable or launcher. A capture failure stops the run. Neither capture path is required for the checks. The `duplicate` and `protected` journeys use native tab menus that can bring the test window to the foreground.
 
 The driver copies the selected build under `reports/parallel/<name>/`, sets both application-data directories there, disables updates and starts an empty browser profile. It sends window messages only after checking the binary, process creation time and window owner. WebView debugging uses a loopback port with a checked owner and a short list of permitted fixture actions. The external-client test checks the public listener belongs to the test process. Do not substitute any installed browser, user profile or unrelated listener.
 
 | Scenario | What it checks |
 | --- | --- |
-| `parallel` and `dark` | Three overlapping reads, DOM inspections and captures on three sites, fourth-tab link and draft, a queued fifth task, two simultaneous approvals, independent cancellation, saved and executed tools, restart without replay |
+| `parallel` and `dark` | Three overlapping reads, DOM inspections and captures on three sites, fourth-tab link and draft, a queued fifth task, two simultaneous approvals, independent cancellation, separate approvals for saving and executing custom JavaScript, restart without replay |
+| `permissions` | Two conversations on the same URL request the same tool. Stop one in Agents, deny the remaining proposal and verify neither wrote a tool. |
 | `blocked` | One execution slot, FIFO admission while approval waits, re-entry behind existing work, isolated HTTP 429 and explicit retry |
 | `duplicate` | Native Duplicate Tab and Pin Tab while an approval is pending. The duplicate has a clean draft and no grant. Review follows the original after reordering. |
-| `sharing` | Two identical URLs, conflicting writes to the same named tool, separate drafts and histories after restart |
+| `sharing` | Two identical URLs, automatic rejection of the stale proposal once the first save commits, separate drafts and histories after restart |
 | `navigation` | Cross-site pause, another task admitted, old approval withdrawn on reload, scoped cancellation |
 | `lifecycle` | Queue cancellation, confirmation and rejection of Stop All, active-tab close warning, cleanup and reopen |
 | `protected` | Decline a local page’s beforeunload prompt after accepting the browser’s close warning, then preserve active and queued turns through bulk close and verify both results |

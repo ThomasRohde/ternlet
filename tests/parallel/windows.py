@@ -141,9 +141,12 @@ def start(name, build='debug', scale=None):
         env['__COMPAT_LAYER'] = 'DPIUNAWARE'
     elif scale:
         env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += f' --force-device-scale-factor={float(scale)}'
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = wc.SW_SHOWNOACTIVATE
     with (root / 'app.log').open('wb') as log, (root / 'app.err').open('wb') as err:
         proc = subprocess.Popen([str(exe)], cwd=root, env=env, creationflags=subprocess.CREATE_NO_WINDOW,
-                                stdout=log, stderr=err)
+                                startupinfo=startup, stdout=log, stderr=err)
     write(root / 'instance.json', {'pid': proc.pid, 'started': psutil.Process(proc.pid).create_time()})
     return Window(name).info()
 
@@ -220,14 +223,47 @@ class Window:
         self.post(wc.WM_LBUTTONUP, 0, self.point(end_x, end_y))
         time.sleep(.4)
 
-    def screenshot(self, name):
-        """Optional Cirro capture of the exact native window we started."""
+    def _print_window(self, path):
+        """Capture just the test client area, even behind another window."""
+        from PIL import Image
+        import win32ui
+
+        time.sleep(.45)
         self.verify(self.hwnd)
+        _, _, width, height = gui.GetClientRect(self.hwnd)
+        dc = gui.GetDC(self.hwnd)
+        source = win32ui.CreateDCFromHandle(dc)
+        target = source.CreateCompatibleDC()
+        bitmap = win32ui.CreateBitmap()
+        bitmap.CreateCompatibleBitmap(source, width, height)
+        prev = target.SelectObject(bitmap)
+        try:
+            self.verify(self.hwnd)
+            # PW_CLIENTONLY | PW_RENDERFULLCONTENT. Never sample the desktop.
+            if not ctypes.windll.user32.PrintWindow(self.hwnd, target.GetSafeHdc(), 3):
+                raise OSError('PrintWindow failed')
+            self.verify(self.hwnd)
+            image = Image.frombuffer('RGB', (width, height), bitmap.GetBitmapBits(True), 'raw', 'BGRX', 0, 1)
+            if not image.getbbox():
+                raise OSError('Blank PrintWindow frame')
+            image.save(path)
+        finally:
+            target.SelectObject(prev)
+            gui.DeleteObject(bitmap.GetHandle())
+            target.DeleteDC()
+            source.DeleteDC()
+            gui.ReleaseDC(self.hwnd, dc)
+
+    def screenshot(self, name):
+        """Optional PrintWindow or Cirro capture of the exact window we started."""
+        self.verify(self.hwnd)
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
+            raise ValueError('Unsafe screenshot name')
+        if os.environ.get('TERNLET_TEST_PRINTWINDOW') == '1':
+            return self._print_window(self.root / (name + '.png'))
         binary = os.environ.get('TERNLET_TEST_CIRRO')
         if not binary:
             return
-        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
-            raise ValueError('Unsafe screenshot name')
         def capture(*args):
             result = subprocess.run([binary, *args, '--json'], cwd=self.root, timeout=15, check=True,
                                     creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
@@ -346,7 +382,8 @@ class Window:
             self.verify(popup)
             menu = gui.SendMessage(popup, 0x01E1, 0, 0)  # MN_GETHMENU
             count = gui.GetMenuItemCount(menu)
-            if [gui.GetMenuItemID(menu, i) for i in (0, 1, 3, 4, 5)] != [1, 2, 3, 4, 5]:
+            # Open file (18) precedes the separator and the page actions.
+            if [gui.GetMenuItemID(menu, i) for i in (0, 1, 2, 4, 5, 6)] != [1, 2, 18, 3, 4, 5]:
                 raise RuntimeError('Unexpected tab menu')
             self.key('home')
             for _ in range(count + 1):

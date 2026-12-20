@@ -1,8 +1,8 @@
 """Black-box Parallel Agents journeys on private loopback fixtures, Windows only.
 
 Run with python -B tests/parallel/journey.py <fresh-name> [parallel] [debug|release].
-The window driver sends to a verified test HWND only. Optional screenshots require
-TERNLET_TEST_CIRRO. Every scenario gets its own origin ports and empty profile.
+The window driver sends to a verified test HWND only. Set TERNLET_TEST_PRINTWINDOW=1
+or TERNLET_TEST_CIRRO to capture screenshots. Each run uses a fresh loopback profile.
 """
 import json
 import re
@@ -130,10 +130,30 @@ class Journey:
         cpu = (after.user + after.system - before.user - before.system) * 100 / (time.monotonic() - t)
         self.note(label, oneCorePercent=round(cpu, 1), **self.w.info())
 
+    def allow_once(self):
+        # The unified card puts Deny first. The review details are below the
+        # action row, so expanding the proposed code does not move the button.
+        self.w.click(1716, 480)
+
+    def deny(self):
+        self.w.click(1604, 480)
+
     def review(self, row, shot):
         self.w.click(2074, 261 + 108*row)
         self.capture(shot)
-        self.w.click(1658, 349)
+        self.allow_once()
+
+    def run_saved_tool(self, key, index, **other):
+        # A saved JavaScript tool still requires its own execution approval,
+        # even though its author marked it read-only. Check both ownership and
+        # the previous save's success before responding to this second card.
+        state = self.phase(**{key: 'verifying'}, **other)
+        assert state[key]['checks']['saved']
+        assert self.session()['activeIndex'] == index
+        time.sleep(.35)
+        assert self.control()['sessions'][key]['phase'] == 'verifying'
+        self.capture('run-' + key.lower())
+        self.allow_once()
 
     def packs(self):
         return {p['origin']: p for p in (read(file) for file in
@@ -172,7 +192,10 @@ class Journey:
         self.control('release/A')
         self.phase(A='saving', B='waiting', C='waiting', E='waiting')
         self.control('release/B')
-        self.phase(A='saving', B='saving', C='waiting', E='waiting')
+        pending = self.phase(A='saving', B='saving', C='waiting', E='waiting')
+        assert [pending[k]['tabId'] for k in 'AB'] == [1, 2]
+        assert not self.packs()
+        self.note('two independent tool saves waiting for review', owners=[1, 2])
         time.sleep(.5)
         self.w.type(' near the harbor')
         assert self.session()['activeIndex'] == 3
@@ -184,6 +207,7 @@ class Journey:
         self.w.click(2149, 585)
         self.phase(A='saving', B='saving', C='cancelled', E='waiting')
         self.review(1, '03-review-a')
+        self.run_saved_tool('A', 0, B='saving', C='cancelled', E='waiting')
         self.phase(A='completed', B='saving', C='cancelled', E='waiting')
         assert self.session()['activeIndex'] == 0
         assert set(self.packs()) == {self.fixture['sites'][0][:-1]}
@@ -191,6 +215,7 @@ class Journey:
         self.overview()
         self.capture('04-completed')
         self.review(0, '05-review-b')
+        self.run_saved_tool('B', 1, A='completed', C='cancelled', E='waiting')
         state = self.phase(A='completed', B='completed', C='cancelled', E='waiting')
         for k in 'AB':
             assert all(state[k]['checks'].values()) and state[k]['checks']['tool']
@@ -394,6 +419,7 @@ class Journey:
             self.overview()
             self.capture('02-reordered')
             self.review(0, '03-original-review')
+            self.run_saved_tool('B', 2)
             self.phase(B='completed')
             assert self.session()['activeIndex'] == 2
             assert len(self.control()['runs']) == 1
@@ -405,6 +431,50 @@ class Journey:
             if self.w and self.w.process.is_running():
                 self.w.key('escape')
 
+    def permissions(self):
+        # Two conversations on the very same URL request the same tool name.
+        # Stopping the newest request must leave a live review for the first.
+        self.launch(same=True)
+        tabs = self.session()['tabs']
+        assert tabs[0]['url'] == tabs[4]['url']
+        assert tabs[0]['conversationId'] != tabs[4]['conversationId']
+        self.send(0, 'Save the train lookup from the timetable [A]')
+        self.send(4, 'Save the train lookup from the header [E:same]')
+        self.phase(A='waiting', E='waiting')
+        self.select(3)
+        self.control('release/A')
+        self.phase(A='saving', E='waiting')
+        time.sleep(.5)
+        self.control('release/E')
+        state = self.phase(A='saving', E='saving')
+        assert [state[key]['tabId'] for key in 'AE'] == [1, 5]
+        assert all(state[key]['site'] == 'A' for key in 'AE')
+        assert not self.packs()
+        time.sleep(.5)
+        self.overview()
+        self.capture('01-two-reviews')
+        self.w.click(2149, 261)
+        wait(lambda: self.chat(4).get('cancelled'))
+        assert not self.chat(0).get('cancelled')
+        assert self.session()['activeIndex'] == 3
+        assert not self.packs()
+        self.capture('02-cancelled-one')
+        self.w.click(2074, 261)
+        wait(lambda: self.session()['activeIndex'] == 0)
+        self.capture('03-remaining-review')
+        self.deny()
+        state = self.phase(A='rejected')
+        assert state['A']['reason'] == 'denied'
+        # The fixture has no open HTTP exchange while a tool waits for a
+        # decision. Use the chat state and lack of a subsequent request as
+        # evidence of cancellation, not its last issued call.
+        assert self.chat(4)['cancelled']
+        assert not self.chat(0).get('cancelled')
+        assert state['E']['requests'] == 4 and state['E']['calls'][-1] == 'browser_save_custom_tools'
+        assert not self.packs()
+        self.capture('04-denied')
+        self.note('same URL, independent decisions and no saved tools', cancelledTab=5, deniedTab=1)
+
     def sharing(self):
         self.launch(same=True)
         assert self.session()['tabs'][0]['url'] == self.session()['tabs'][4]['url']
@@ -414,18 +484,21 @@ class Journey:
         self.control('release/all')
         self.phase(A='saving', E='saving')
         time.sleep(.5)
+        assert not self.packs()
+        self.capture('02-conflicting')
         self.select(0)
         self.capture('01-original')
-        self.w.click(1658, 349)
-        self.phase(A='completed', E='saving')
-        self.select(4)
-        self.capture('02-conflicting')
-        self.w.click(1658, 349)
+        self.allow_once()
+        # A committed save invalidates E's pending proposal. There should
+        # be no stale Allow button to click on E, even before A's tool runs.
+        self.run_saved_tool('A', 0, E='rejected')
         state = self.phase(A='completed', E='rejected')
         assert state['E']['reason'] == 'conflict'
+        assert state['A']['checks']['tool'] and not state['E']['checks']['saved']
         packs = self.packs()
         assert len(packs) == 1
         assert 'dataset.record' in next(iter(packs.values()))['tools'][0]['code']
+        self.select(4)
         self.capture('03-conflict-protected')
         self.w.click(1692, 1145)
         self.w.type('Duplicate URL draft E')
@@ -450,17 +523,18 @@ class Journey:
         self.control('release/A')
         self.phase(A='saving', B='waiting')
         self.select(0)
-        self.w.click(1658, 349)
+        self.allow_once()
         self.overview()
         self.capture('01-wait-to-resume')
         assert self.control()['waiting'] == ['B'] and not self.packs()
         assert 'C' not in self.control()['sessions']
         self.control('release/B')
+        self.dismiss()
+        self.run_saved_tool('A', 0, B='completed', C='completed')
         state = self.phase(A='completed', B='completed', C='completed')
         assert state['C']['finishedAt'] <= state['A']['finishedAt']
         assert self.control()['maxWaiting'] == 1
         self.note('one-slot FIFO started B during A review, then C before resuming the approved A', runs=state)
-        self.dismiss()
         self.send(4, 'Simulate a rate limit [E:fail]')
         self.phase(E='failed')
         wait(lambda: self.chat(4).get('failed'))
@@ -568,7 +642,7 @@ class Journey:
             self.w.click(2124, 202)
             wait(lambda: self.session()['activeIndex'] == 0, 3)
             self.capture('02-reject')
-            self.w.click(1805, 349)
+            self.deny()
             denied = receive(3)
             assert denied.get('isError') and 'declined' in str(denied), denied
             assert not self.packs()
@@ -697,10 +771,10 @@ class Journey:
         assert self.session()['activeIndex'] == 5
         self.phase(A='waiting', E='validating')
         self.capture('03-canvas-validation')
-        self.w.click(1658, 349)
+        self.allow_once()
         self.phase(A='waiting', E='proposing')
         self.capture('04-canvas-review')
-        self.w.click(1658, 349)
+        self.allow_once()
         state = self.phase(A='waiting', E='completed')
         assert state['E']['checks'] == dict(privateTasks=True, proposed=True, pending=True)
         self.capture('05-canvas-proposal')
@@ -785,7 +859,8 @@ if __name__ == '__main__':
     name, *args = sys.argv[1:]
     scenario = args[0] if args else 'parallel'
     if scenario not in ('parallel', 'dark', 'lifecycle', 'protected', 'sharing', 'blocked', 'navigation',
-                        'compact', 'canvas', 'migration', 'private', 'many', 'idle', 'external', 'duplicate', 'history'):
+                        'compact', 'canvas', 'migration', 'private', 'many', 'idle', 'external', 'duplicate', 'history',
+                        'permissions'):
         raise ValueError(scenario)
     journey = Journey(name, args[1] if len(args) > 1 else 'debug')
     try:
