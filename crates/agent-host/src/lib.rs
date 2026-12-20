@@ -317,6 +317,9 @@ pub enum AgentEvent {
         request: Box<ProviderPermission>,
         reply: oneshot::Sender<PermissionReply>,
     },
+    PermissionExpired {
+        id: uuid::Uuid,
+    },
     Warning(String),
     Status(String),
     SessionReady {
@@ -594,7 +597,8 @@ pub fn spawn_agent_session_with_preferences(
         let agy = std::sync::Arc::new(std::sync::OnceLock::<Antigravity>::new());
         let agy_updates = agy.clone();
         let agy_permissions = agy.clone();
-        let permission_endpoint = mcp_endpoint_url.clone();
+        let permission_hub = mcp_hub.clone();
+        let update_endpoint = mcp_endpoint_url.clone();
         #[cfg(not(windows))]
         let agent = AcpAgent::new(config);
         #[cfg(windows)]
@@ -657,7 +661,7 @@ pub fn spawn_agent_session_with_preferences(
                                     }
                                 }
                             }
-                            update => forward_session_update(&ev_for_notif, update, *private_updates.borrow()),
+                            update => forward_session_update(&ev_for_notif, update, *private_updates.borrow(), &update_endpoint),
                         }
                     }
                     Ok(())
@@ -674,11 +678,11 @@ pub fn spawn_agent_session_with_preferences(
                         return responder.respond(denied);
                     }
                     let handoff = agy_permissions.get().and_then(|agy| agy.take(&request));
-                    let request = ProviderPermission::new(kind, request, handoff, &permission_endpoint);
+                    let request = ProviderPermission::new(kind, request, handoff, permission_hub.endpoint_url());
                     let response = tokio::select! {
                         biased;
                         _ = current.changed() => denied,
-                        answer = permission_response(request, &ev_for_perm) => answer,
+                        answer = permission_response(request, &ev_for_perm, permission_hub.approval_timeout()) => answer,
                     };
                     responder.respond(response)
                 },
@@ -1600,6 +1604,7 @@ fn forward_session_update(
     tx: &mpsc::UnboundedSender<AgentEvent>,
     update: SessionUpdate,
     sensitive: bool,
+    endpoint: &str,
 ) {
     match update {
         SessionUpdate::SessionInfoUpdate(info) => {
@@ -1626,10 +1631,12 @@ fn forward_session_update(
             }
         }
         SessionUpdate::ToolCall(tc) => {
+            // A provider can echo its private bridge credential in either
+            // activity label, including the fallback when no name is sent.
             let _ = tx.send(AgentEvent::ToolCallStarted {
                 tool_call_id: tc.tool_call_id.0.to_string(),
-                title: tc.title,
-                name: tc.name,
+                title: permission::display_text(&tc.title, endpoint, 180),
+                name: tc.name.map(|name| permission::display_text(&name, endpoint, 180)),
             });
         }
         SessionUpdate::ToolCallUpdate(upd) => {
@@ -2306,7 +2313,7 @@ mod tests {
             })).unwrap();
             let (events, mut rx) = mpsc::unbounded_channel();
             let request = ProviderPermission::new(AgentKind::CustomAcp, request, None, "");
-            let response = tokio::spawn(async move { permission_response(request, &events).await });
+            let response = tokio::spawn(async move { permission_response(request, &events, None).await });
             let Some(AgentEvent::Permission { request, reply }) = rx.recv().await else {
                 panic!("expected an inline question");
             };

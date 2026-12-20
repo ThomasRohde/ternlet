@@ -136,7 +136,11 @@ fn actor() {
                 assert_eq!(request["result"]["outcome"]["outcome"], "cancelled");
                 question(49, &role);
             }
-            None if id == 49 => {
+            None if id == 49 && role == "deadline" => {
+                assert_eq!(request["result"]["outcome"]["outcome"], "cancelled");
+                question(50, &role);
+            }
+            None if id == 49 || id == 50 => {
                 let option = &request["result"]["outcome"]["optionId"];
                 if option == "allow" {
                     text(&role, &format!("{role} approved"));
@@ -322,6 +326,43 @@ async fn event(events: &mut UnboundedReceiver<AgentEvent>) -> AgentEvent {
             other => return other,
         }
     }
+}
+
+#[tokio::test]
+async fn expiring_a_provider_card_cancels_only_its_request_and_respects_never() {
+    timeout(Duration::from_secs(20), async {
+        let (hub, _commands) = start_mcp_hub().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let channel = hub.agent_channel().unwrap();
+        channel.publish(BrowserSnapshot::default());
+        let hub = channel.hub();
+        let (agent, mut events, process) = adapter(&hub, &listener, "deadline").await;
+        assert!(matches!(event(&mut events).await, AgentEvent::SessionReady { .. }));
+        hub.set_approval_timeout(Some(Duration::from_secs(1)));
+        agent.send_bound_prompt("deadline".into(), hub.clone()).unwrap();
+        assert!(matches!(event(&mut events).await, AgentEvent::TextDelta(_)));
+        let AgentEvent::Permission { request: old, reply: late } = event(&mut events).await else {
+            panic!("expected first approval")
+        };
+        // The configured wait is captured per question. Disable the timer
+        // for the next one, which deliberately reuses the ACP tool call ID.
+        hub.set_approval_timeout(None);
+        assert!(matches!(event(&mut events).await, AgentEvent::PermissionExpired { id } if id == old.id()));
+        assert!(late.is_closed());
+        assert!(late.send(old.allow_once()).is_err());
+        let AgentEvent::Permission { request, reply } = event(&mut events).await else {
+            panic!("expected second approval")
+        };
+        assert_ne!(request.id(), old.id());
+        assert_eq!(request.acp().tool_call.tool_call_id, old.acp().tool_call.tool_call_id);
+        assert!(timeout(Duration::from_millis(1200), events.recv()).await.is_err());
+        reply.send(request.allow_once()).unwrap();
+        assert!(matches!(event(&mut events).await, AgentEvent::TextDelta(t) if t == "deadline approved"));
+        assert!(matches!(event(&mut events).await, AgentEvent::Usage { .. }));
+        assert!(matches!(event(&mut events).await, AgentEvent::TurnCompleted { .. }));
+        agent.shutdown();
+        exited(process).await;
+    }).await.expect("stalled ACP approval expiry");
 }
 
 #[tokio::test]

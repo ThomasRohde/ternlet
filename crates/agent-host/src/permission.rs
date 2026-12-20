@@ -96,6 +96,11 @@ impl ProviderPermission {
         }
     }
 
+    /// Local identity for the pending card. ACP identifiers can be reused.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
     /// The original options and provider metadata, including choices that
     /// would modify settings externally and cannot be safely presented here.
     pub fn acp(&self) -> &RequestPermissionRequest {
@@ -136,13 +141,14 @@ impl ProviderPermission {
 
     pub fn allow_once(&self) -> PermissionReply {
         self.reply(self.unique(Kind::AllowOnce).filter(|&i| {
-            // Codex classifies a sandbox expansion for a whole turn as
-            // allow_once. It must carry its actual scope in the button text.
-            self.provider != AgentKind::OpenAiCodex
-                || !self.acp.options[i]
-                    .option_id
-                    .0
-                    .starts_with("allow_permissions_")
+            // A one-shot ACP response can change a whole turn or session.
+            // Offer known effects only under their explicit provider label.
+            let id = self.acp.options[i].option_id.0.as_ref();
+            match self.provider {
+                AgentKind::OpenAiCodex => !id.starts_with("allow_permissions_"),
+                AgentKind::ClaudeCode => !id.starts_with("exit-plan-"),
+                _ => true,
+            }
         }))
     }
 
@@ -174,6 +180,9 @@ impl ProviderPermission {
         for (index, opt) in self.acp.options.iter().enumerate() {
             let id = opt.option_id.0.as_ref();
             let label = match (self.provider, &opt.kind, id) {
+                (AgentKind::ClaudeCode, Kind::AllowOnce, "exit-plan-default") => {
+                    "Leave plan mode · manual edits"
+                }
                 (AgentKind::OpenAiCodex, Kind::AllowAlways, "allow_session") if codex_mcp => {
                     "Allow tool for Codex session"
                 }
@@ -201,18 +210,22 @@ impl ProviderPermission {
     }
 }
 
-fn display_text(s: &str, endpoint: &str, limit: usize) -> String {
-    if s.to_ascii_lowercase().contains("bearer ") || s.contains(";base64,") {
-        return "[redacted]".into();
-    }
-    let mut text = match endpoint.split_once("/mcp/") {
-        Some((_, secret)) if !secret.is_empty() => s.replace(secret, "[redacted]"),
-        _ => s.to_owned(),
-    };
+pub(super) fn display_text(s: &str, endpoint: &str, limit: usize) -> String {
+    // Removing controls must not reassemble a credential after redaction.
+    let mut text = s.to_owned();
     text.retain(|c| {
         (!c.is_control() || c == '\n')
             && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     });
+    if text.to_ascii_lowercase().contains("bearer ") || text.contains(";base64,") {
+        return "[redacted]".into();
+    }
+    if let Some((_, secret)) = endpoint.split_once("/mcp/")
+        && !secret.is_empty()
+        && text.contains(secret)
+    {
+        text = text.replace(secret, "[redacted]");
+    }
     if let Some((pos, _)) = text.char_indices().nth(limit) {
         text.truncate(pos);
         text.push_str("… [truncated]");
@@ -257,6 +270,7 @@ fn redact(value: &mut Value) {
 pub(super) async fn permission_response(
     request: ProviderPermission,
     events: &mpsc::UnboundedSender<AgentEvent>,
+    timeout: Option<std::time::Duration>,
 ) -> RequestPermissionResponse {
     let cancelled = || RequestPermissionResponse::new(Outcome::Cancelled);
     let options = &request.acp.options;
@@ -272,12 +286,28 @@ pub(super) async fn permission_response(
     let mut selectable = vec![reject, request.allow_once()];
     selectable.extend(request.choices().into_iter().map(|(_, choice)| choice));
     let options: Vec<_> = options.iter().map(|o| o.option_id.clone()).collect();
-    let (reply, result) = oneshot::channel();
+    let id = request.id();
+    let (reply, mut result) = oneshot::channel();
     let _ = events.send(AgentEvent::Permission {
         request: Box::new(request),
         reply,
     });
-    let answer = result.await.unwrap_or(reject);
+    let answer = if let Some(wait) = timeout {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep(wait) => {
+                // Close before notifying the UI. The answer can no longer
+                // arrive while a different question is being reviewed.
+                drop(result);
+                let _ = events.send(AgentEvent::PermissionExpired { id });
+                return cancelled();
+            }
+            answer = &mut result => answer,
+        }
+    } else {
+        result.await
+    }
+    .unwrap_or(reject);
     if !selectable.contains(&answer) {
         return cancelled();
     }

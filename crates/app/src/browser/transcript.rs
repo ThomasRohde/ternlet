@@ -234,7 +234,7 @@ fn durable_entry(entry: &ChatEntry) -> ChatEntry {
                 && raw_tool_name.len() <= 160
                 && raw_tool_name
                     .chars()
-                    .all(|c| c.is_alphanumeric() || "._-:/".contains(c))
+                    .all(|c| c.is_alphanumeric() || "._-".contains(c))
             {
                 raw_tool_name.as_str()
             } else {

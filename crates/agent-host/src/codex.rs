@@ -406,7 +406,7 @@ mod tests {
         let event = serde_json::from_value(json!({"sessionUpdate":"session_info_update",
             "_meta":{"jetbrains":{"air":{"sessionFailure":{"severity":"warning","title":"Missing metadata"}}}}
         })).unwrap();
-        forward_session_update(&tx, event, false);
+        forward_session_update(&tx, event, false, "");
         assert!(matches!(rx.try_recv(), Ok(AgentEvent::Warning(w)) if w == "Missing metadata"));
     }
 
@@ -450,7 +450,7 @@ mod tests {
                 ]
             })).unwrap();
             let request = ProviderPermission::new(AgentKind::OpenAiCodex, request, None, "");
-            let (response, ()) = tokio::join!(permission_response(request, &tx), async {
+            let (response, ()) = tokio::join!(permission_response(request, &tx, None), async {
                 let Some(AgentEvent::Permission { request, reply }) = rx.recv().await else {
                     panic!()
                 };

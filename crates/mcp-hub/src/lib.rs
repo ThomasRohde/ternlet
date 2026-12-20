@@ -331,6 +331,12 @@ impl McpHubHandle {
             .store(secs, Ordering::Relaxed);
     }
 
+    /// Current wait for a new approval on this channel. None disables expiry.
+    pub fn approval_timeout(&self) -> Option<Duration> {
+        let secs = self.shared.approval_timeout_secs.load(Ordering::Relaxed);
+        (secs != 0).then(|| Duration::from_secs(secs))
+    }
+
     /// Loopback TCP address for `ternlet --mcp-stdio-bridge <addr>` (used by ACP agents
     /// that connect to MCP servers over stdio, such as Antigravity `agy acp`).
     pub fn stdio_bridge_addr(&self) -> &str {

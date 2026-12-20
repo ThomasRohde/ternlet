@@ -58,6 +58,23 @@ pub(super) struct Explanation {
 }
 
 impl Decisions {
+    pub(super) fn start(&mut self, turn: Uuid) {
+        *self = Self {
+            task: Some(turn),
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn expire(&mut self, id: Uuid) {
+        if self
+            .recent
+            .iter()
+            .any(|e| e.key == Some(id) && !e.decision.blocked())
+        {
+            self.retire(id, "Provider approval timed out");
+        }
+    }
+
     fn record(
         &mut self,
         task: Option<Uuid>,
@@ -401,7 +418,7 @@ impl BrowserApp {
             Effect::Mandatory("Independent provider permission"),
         );
         let decision = self.permission_policy(Some(owner)).decide(r);
-        let id = Uuid::new_v4();
+        let id = request.id();
         self.record_operation(Some(owner), Area::Provider, decision, Some(id), None);
         self.agents[owner].permissions.push(sessions::Permission {
             id,
@@ -706,5 +723,66 @@ impl BrowserApp {
         }
         self.pending_approvals = keep;
         self.sync_taskbar_attention(false);
+        self.sync_mcp_hub();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Area, Decision, Decisions, Uuid};
+
+    #[test]
+    fn activity_belongs_to_one_turn_and_only_the_expired_question_is_retired() {
+        let turn = Uuid::new_v4();
+        let card = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut log = Decisions::default();
+        log.start(turn);
+        log.record(
+            Some(turn),
+            Area::Website,
+            Decision::Allow("Read"),
+            None,
+            Some("https://example.test/secret?oauth=secret"),
+        );
+        log.record(
+            Some(turn),
+            Area::Provider,
+            Decision::Allow("Forwarded"),
+            None,
+            None,
+        );
+        for id in [card, other] {
+            log.record(
+                Some(turn),
+                Area::Provider,
+                Decision::Confirm("Provider permission"),
+                Some(id),
+                None,
+            );
+        }
+        assert_eq!(
+            (
+                log.calls,
+                log.automatic,
+                log.providers,
+                log.handoffs,
+                log.cards
+            ),
+            (1, 1, 3, 1, 2)
+        );
+        log.expire(card);
+        log.expire(card);
+        assert_eq!(log.blocked, 1);
+        assert!(log.recent[1].decision.blocked());
+        assert!(!log.recent[0].decision.blocked());
+        assert!(!log.recent.iter().any(|e| e.label.contains("secret")));
+        log.start(Uuid::new_v4());
+        log.expire(other);
+        assert!(log.recent.is_empty());
+        assert_eq!(
+            (log.calls, log.providers, log.blocked, log.cards),
+            (0, 0, 0, 0)
+        );
     }
 }

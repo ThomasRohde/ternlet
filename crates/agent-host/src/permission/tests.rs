@@ -20,13 +20,74 @@ async fn answer(
     f: impl FnOnce(&ProviderPermission) -> PermissionReply,
 ) -> Value {
     let (events, mut rx) = mpsc::unbounded_channel();
-    let (response, ()) = tokio::join!(permission_response(request, &events), async {
+    let (response, ()) = tokio::join!(permission_response(request, &events, None), async {
         let Some(AgentEvent::Permission { request, reply }) = rx.recv().await else {
             panic!("missing card")
         };
         reply.send(f(&request)).unwrap();
     });
     serde_json::to_value(response).unwrap()["outcome"].clone()
+}
+
+#[tokio::test]
+async fn claude_exit_plan_is_an_explicit_mode_change_and_never_a_generic_allow() {
+    let request = question(
+        AgentKind::ClaudeCode,
+        &[
+            ("exit-plan-auto", "allow_always"),
+            ("exit-plan-bypass", "allow_always"),
+            ("exit-plan-default", "allow_once"),
+            ("reject", "reject_once"),
+        ],
+    );
+    let response = answer(request, |r| {
+        assert!(!r.can_allow_once());
+        let choices = r.choices();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].0, "Leave plan mode · manual edits");
+        choices[0].1
+    })
+    .await;
+    assert_eq!(response["optionId"], "exit-plan-default");
+    let unknown = question(
+        AgentKind::ClaudeCode,
+        &[("exit-plan-unknown", "allow_once")],
+    );
+    assert!(!unknown.can_allow_once());
+    assert!(unknown.choices().is_empty());
+    let standard = question(AgentKind::ClaudeCode, &[("allow-once", "allow_once")]);
+    assert!(standard.can_allow_once());
+}
+
+#[test]
+fn private_endpoint_is_scrubbed_from_both_acp_activity_labels() {
+    let endpoint = "http://127.0.0.1:8080/mcp/fixture-private-token";
+    let (events, mut rx) = mpsc::unbounded_channel();
+    for label in [
+        None,
+        Some("fixture-private-token"),
+        Some("fixture-\u{2066}private-token"),
+        Some("127.0.0.1:9100/fixture-private-token"),
+    ] {
+        let event = serde_json::from_value(json!({
+            "sessionUpdate":"tool_call", "toolCallId":"visible-id", "title":endpoint, "name":label,
+            "kind":"other", "status":"pending",
+        }))
+        .unwrap();
+        crate::forward_session_update(&events, event, false, endpoint);
+        let AgentEvent::ToolCallStarted {
+            title,
+            name,
+            tool_call_id,
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("missing activity")
+        };
+        assert_eq!(tool_call_id, "visible-id");
+        assert_eq!(name.is_some(), label.is_some());
+        assert!(!title.contains("fixture-private-token"));
+        assert!(!name.unwrap_or_default().contains("fixture-private-token"));
+    }
 }
 
 #[tokio::test]
@@ -124,7 +185,7 @@ async fn unknown_durable_ids_ambiguous_one_shots_and_missing_ids_never_select_a_
     ] {
         let request = question(AgentKind::CustomAcp, &options);
         let (events, mut rx) = mpsc::unbounded_channel();
-        let response = permission_response(request, &events).await;
+        let response = permission_response(request, &events, None).await;
         assert!(matches!(response.outcome, Outcome::Cancelled));
         assert!(rx.try_recv().is_err());
     }

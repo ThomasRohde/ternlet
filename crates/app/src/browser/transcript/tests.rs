@@ -196,14 +196,22 @@ fn durable_tool_cards_keep_status_without_request_data_or_private_identifiers() 
         }
     ));
     let mut command = active;
-    if let ChatEntry::ToolCall { raw_tool_name, .. } = &mut command {
-        *raw_tool_name = "curl --header secret".into();
+    for private in [
+        "curl --header secret",
+        "http://localhost:19191/secret",
+        "https://example.test/secret?key=private",
+        "file:///C:/Users/secret",
+        "mcp_ternlet/secret",
+    ] {
+        if let ChatEntry::ToolCall { raw_tool_name, .. } = &mut command {
+            *raw_tool_name = private.into();
+        }
+        assert!(
+            !serde_json::to_string(&durable_entry(&command))
+                .unwrap()
+                .contains("secret")
+        );
     }
-    assert!(
-        !serde_json::to_string(&durable_entry(&command))
-            .unwrap()
-            .contains("secret")
-    );
 }
 
 #[::core::prelude::v1::test]

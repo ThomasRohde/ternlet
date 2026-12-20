@@ -316,6 +316,7 @@ impl BrowserApp {
         let task = self.capture_task(owner, replay, targets.clone());
         self.canvas.start_task(task.id(), kind);
         let s = &mut self.agents[owner];
+        s.consent.log.start(task.turn);
         s.task = Some(task);
         s.last_targets = Some(targets);
         s.last_prompt = Some(prompt.clone());
@@ -594,6 +595,13 @@ impl BrowserApp {
         let s = &mut self.agents[owner];
         match event {
             AgentEvent::Permission { request, reply } => self.provider_review(owner, request, reply),
+            AgentEvent::PermissionExpired { id } => {
+                s.permissions.retain(|p| p.id != id);
+                s.consent.log.expire(id);
+                self.drive_agents(window, cx);
+                self.sync_taskbar_attention(false);
+                cx.notify();
+            }
             AgentEvent::Warning(text) => self.push_chat_entry(
                 owner,
                 ChatEntry::Notice {
