@@ -248,7 +248,9 @@ fn image_tool_results_follow_each_protocol_and_omit_saved_paths() {
     };
     let mut text = ToolMedia::new(false);
     let result = text.content(Format::Chat, "browser_capture_screenshot", "s1", reply());
-    assert!(result.as_str().unwrap().contains("No image sent"));
+    let meta: Value = serde_json::from_str(result.as_str().unwrap()).unwrap();
+    assert_eq!(meta["imageIncluded"], false);
+    assert!(meta["warning"].as_str().unwrap().contains("No image sent"));
     assert!(!result.as_str().unwrap().contains("private"));
     let (events, mut warnings) = mpsc::unbounded_channel();
     text.report_warning(&events);
@@ -268,7 +270,9 @@ fn image_tool_results_follow_each_protocol_and_omit_saved_paths() {
     let mut messages = Vec::new();
     for id in ["s1", "s2"] {
         let content = media.content(Format::Chat, "browser_capture_screenshot", id, reply());
-        assert!(content.is_string());
+        let meta: Value = serde_json::from_str(content.as_str().unwrap()).unwrap();
+        assert_eq!(meta["imageIncluded"], true);
+        assert!(meta.get("path").is_none());
         messages.push(json!({"role":"tool","tool_call_id":id,"content":content}));
     }
     media.append_pending(&mut messages);

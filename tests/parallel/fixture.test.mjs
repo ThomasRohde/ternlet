@@ -61,7 +61,7 @@ async function inspect(chat, title, marker) {
   assert.equal((await chat.next()).name, "browser_inspect_dom");
   chat.result({ title, origin: new URL(chat.url).origin, elements: [{ text: marker }] });
   assert.equal((await chat.next()).name, "browser_capture_screenshot");
-  chat.result({ tabId: chat.tabId, path: `C:\\private-path\\tab${chat.tabId}-demo.png`, bytes: 1900 });
+  chat.result({ tabId: chat.tabId, bytes: 1900, imageIncluded: false, warning: "No image sent. Image input is disabled." });
 }
 
 test("five static local origins, distinct icons, real links and isolated control requests", async t => {
@@ -102,7 +102,7 @@ test("overlapping providers, independent release and cancellation while held", a
   const held = await until(s => s.waiting.length === 3);
   assert.deepEqual(held.waiting, ["A", "B", "C"]);
   assert.equal(held.maxWaiting, 3);
-  assert.equal(held.sessions.A.screenshot.file, "tab7-demo.png");
+  assert.deepEqual(held.sessions.A.screenshot, { tabId: 7, bytes: 1900, imageIncluded: false });
   assert.doesNotMatch(JSON.stringify(held), /private-path|Compare the departures/);
   await control("release/C");
   assert.match(await cDone, /OPS-317/);
@@ -209,7 +209,7 @@ test("mismatched page, DOM and screenshot prevent any proposal", async t => {
     }
     if (wrong === "screenshot") {
       await chat.next();
-      chat.result({ tabId: 7, path: "tab7-test.png", bytes: 2000 });
+      chat.result({ tabId: 7, bytes: 2000, imageIncluded: false, warning: "No image sent." });
     }
     await assert.rejects(chat.next(), /422/);
     const state = (await control()).sessions.B;

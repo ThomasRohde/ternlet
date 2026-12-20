@@ -347,11 +347,15 @@ function provider(origins) {
         if (!checks.dom) return fail("DOM did not match the assigned site.");
         return call("capturing", "browser_capture_screenshot");
       case "browser_capture_screenshot": {
-        const file = parsed?.path?.split(/[\\/]/).at(-1);
+        // This fixture is a text-only Direct API. A screenshot must be
+        // attributed to the assigned tab, with no machine-specific path
+        // or image data and an explicit warning about the missing pixels.
         checks.screenshot = Number.isSafeInteger(parsed?.tabId) && parsed.tabId > 0
-          && (!run.tabId || parsed.tabId === run.tabId) && parsed.bytes > 8 && /\.png$/i.test(file);
+          && (!run.tabId || parsed.tabId === run.tabId) && parsed.bytes > 8
+          && !("path" in parsed) && parsed.imageIncluded === false
+          && parsed.warning?.includes("No image sent") === true;
         if (!checks.screenshot) return fail("Screenshot metadata did not match the assigned tab.");
-        run.screenshot = { tabId: parsed.tabId, bytes: parsed.bytes, file };
+        run.screenshot = { tabId: parsed.tabId, bytes: parsed.bytes, imageIncluded: false };
         return barrier(run, res, () => call("saving", "browser_save_custom_tools", { tools: [tool] }));
       }
       case "browser_save_custom_tools":
