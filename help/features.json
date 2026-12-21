@@ -1,0 +1,174 @@
+{
+  "welcome": {
+    "browser": ["render_new_tab_page", "startup_tabs"],
+    "context": "getting-started",
+    "articles": ["getting-started", "browser/settings", "canvas/install"]
+  },
+  "edge": {
+    "paths": ["crates/edge-import/src/**", "extensions/edge-handoff/**"],
+    "browser": ["run_edge_profile_import", "import_pasted_cookies", "open_extension_folder"],
+    "context": "getting-started/edge",
+    "articles": ["getting-started/edge"]
+  },
+  "tabs": {
+    "paths": ["crates/app/src/browser/chrome/{close,session,tab_menu,tabs}.rs", "crates/app/src/browser/lifecycle.rs", "crates/webview-host/src/closing.rs"],
+    "browser": ["open_tab", "open_new_tab", "open_child_tab", "switch_tab", "switch_tab_by_offset", "select_tab_by_index", "dispose_tab", "toggle_pin_tab", "toggle_tab_mute", "reopen_closed_tab", "restore_closed_tab"],
+    "context": "browser/tabs",
+    "articles": ["browser/tabs", "browser/history"]
+  },
+  "address": {
+    "paths": ["crates/app/src/omnibox.rs", "crates/app/src/omnibox/**", "crates/app/src/url_suggest.rs", "crates/app/src/browser/chrome/{address,site}.rs"],
+    "browser": ["resolve_url", "resolve_web_address", "set_search_engine", "render_omnibox_dropdown", "on_url_input_changed", "move_omnibox_selection", "focus_url_bar"],
+    "context": "browser/address-bar",
+    "articles": ["browser/address-bar", "reference/addresses", "browser/history"]
+  },
+  "commands": {
+    "browser": ["execute_palette_action", "render_command_palette_overlay", "toggle_command_palette", "open_command_palette", "close_command_palette"],
+    "context": "browser/command-palette",
+    "articles": ["browser/command-palette"]
+  },
+  "shortcuts": {
+    "browser": ["bind_browser_keys", "handle_shortcut"],
+    "context": "shortcuts",
+    "articles": ["shortcuts"]
+  },
+  "favorites": {
+    "paths": ["crates/app/src/favorites*", "crates/app/src/favicon_cache.rs", "crates/app/src/browser/chrome/{bar,drag,editor,mod,ole,picker}.rs"],
+    "browser": ["open_favorites_page", "commit_favorites", "apply_favorites_import", "check_favorite_links", "import_favorites_from_browser"],
+    "context": "browser/favorites",
+    "articles": ["browser/favorites", "getting-started/edge"]
+  },
+  "downloads": {
+    "browser": ["render_downloads_bar", "choose_download_folder", "set_download_folder", "open_download_file", "delete_download", "reveal_download_in_folder"],
+    "context": "browser/downloads",
+    "articles": ["browser/downloads"]
+  },
+  "local-files": {
+    "paths": ["crates/webview-host/src/local_file.rs", "crates/webmcp-bridge-js/src/local.js"],
+    "context": "browser/local-files",
+    "articles": ["browser/local-files", "reference/file-formats", "agents/documents", "troubleshooting/files"]
+  },
+  "fullscreen": {
+    "paths": ["crates/app/src/browser/fullscreen.rs", "crates/app/src/placement.rs"],
+    "context": "browser/fullscreen",
+    "articles": ["browser/fullscreen"]
+  },
+  "settings": {
+    "paths": ["crates/app/src/{settings,theme,updater}.rs", "installer/ternlet.iss"],
+    "browser": ["render_settings_panel", "render_settings_sheet", "render_settings_section", "open_settings_section", "toggle_settings_section", "set_theme_preset", "set_dark_mode", "switch_profile_preference", "open_profile_menu", "render_update_bar"],
+    "context": "browser/settings",
+    "articles": ["browser/settings", "browser/profiles", "troubleshooting/diagnostics"]
+  },
+  "storage": {
+    "paths": ["crates/app/src/storage.rs", "crates/app/src/storage/session.rs"],
+    "browser": ["save_session", "clear_browsing_history", "remove_history_entry", "open_inprivate_tab"],
+    "context": "privacy/storage",
+    "articles": ["privacy/storage", "privacy", "browser/history", "browser/profiles"]
+  },
+  "providers": {
+    "paths": ["crates/agent-host/src/{lib,anthropic,claude_cli,codex,live,message,preferences,process,usage}.rs", "crates/app/src/browser/provider.rs"],
+    "browser": ["save_custom_profile_from_inputs", "apply_claude_direct_api_preset", "direct_api_from_inputs"],
+    "context": "agents/setup",
+    "articles": ["agents/setup", "agents/providers", "getting-started/first-agent", "troubleshooting/agents"]
+  },
+  "agents": {
+    "paths": ["crates/app/src/browser/{sessions,tool_card,tool_result,tool_versions,transcript,transcript_view}.rs", "crates/app/src/browser/transcript/**"],
+    "browser": ["render_agent_panel", "render_agent_chips", "agent_starters", "toggle_attached_tab", "agent_page_context"],
+    "context": "agents/conversations",
+    "articles": ["agents/conversations", "agents/prompts", "agents/tab-context", "getting-started/first-agent", "troubleshooting/agents"]
+  },
+  "parallel": {
+    "paths": ["crates/app/src/browser/{overview,parallel_settings,scheduler,task}.rs", "crates/mcp-hub/src/turn.rs"],
+    "context": "agents/parallel-agents",
+    "articles": ["agents/parallel-agents", "agents/tab-context", "agents/reviews"]
+  },
+  "permissions": {
+    "paths": ["crates/app/src/browser/consent{.rs,/**}", "crates/app/src/permissions{.rs,/**}", "crates/agent-host/src/permission{.rs,/**}", "crates/webmcp-protocol/src/permissions{.rs,/**}", "crates/mcp-hub/src/read_review.rs"],
+    "browser": ["apply_approval", "set_approval_timeout_secs", "cancel_agent_approvals"],
+    "context": "agents/permissions",
+    "articles": ["agents/permissions", "agents/trust", "agents/reviews", "privacy"]
+  },
+  "documents": {
+    "paths": ["crates/documents/src/**", "crates/app/src/browser/files.rs", "crates/app/src/browser/local/{attachments,controls,messages,mod,sharing}.rs"],
+    "context": "agents/documents",
+    "articles": ["agents/attachments", "agents/documents", "reference/file-formats", "troubleshooting/files"]
+  },
+  "workspace": {
+    "paths": ["crates/workspace-files/src/**", "crates/app/src/browser/local/{actions,artifacts,tools}.rs"],
+    "context": "agents/folders",
+    "articles": ["agents/folders", "agents/generated-files", "troubleshooting/files"]
+  },
+  "canvas": {
+    "paths": ["site/canvas/*", "site/canvas/fonts/**", "site/canvas/js/{app,environment,feedback,home,session,ui}.js", "crates/webview-host/src/canvas.rs", "crates/app/src/browser/canvas.rs"],
+    "context": "canvas",
+    "articles": ["canvas", "canvas/first-canvas", "troubleshooting/canvas"]
+  },
+  "canvas-edit": {
+    "paths": ["site/canvas/js/{calc,commands,editor,gestures,inspector,model,panels,render,review,tools,visuals}.js"],
+    "context": "canvas/editing",
+    "articles": ["canvas/editing", "canvas/first-canvas"]
+  },
+  "canvas-connections": {
+    "paths": ["site/canvas/js/{connections,live-view,runtime}.js", "crates/app/src/browser/canvas/runtime.rs"],
+    "context": "canvas/live-connections",
+    "articles": ["canvas/live-connections", "troubleshooting/canvas"]
+  },
+  "canvas-install": {
+    "paths": ["site/canvas/js/{library,placements,store}.js", "crates/app/src/browser/canvas/{library,surfaces}.rs"],
+    "context": "canvas/install",
+    "articles": ["canvas/install", "troubleshooting/canvas"]
+  },
+  "canvas-sharing": {
+    "paths": ["site/canvas/js/{capture,export,handoff}.js", "crates/app/src/browser/canvas/handoff.rs"],
+    "context": "canvas/sharing",
+    "articles": ["canvas/sharing"]
+  },
+  "canvas-examples": {
+    "paths": ["site/canvas/js/examples/**", "site/canvas/js/gallery.js"],
+    "context": "canvas/examples",
+    "articles": ["canvas/examples"]
+  },
+  "webmcp": {
+    "paths": ["crates/webmcp-bridge-js/src/{bridge.js,lib.rs}", "crates/webmcp-protocol/src/lib.rs", "crates/app/src/{report,tool_form}.rs"],
+    "browser": ["render_tools_inspector", "render_tool_runner", "render_trace_inspector", "render_form_field", "handle_bridge_message", "render_tool_row", "render_tool_result", "select_tool", "invoke_selected_tool", "refresh_active_tools"],
+    "context": "webmcp/page-tools",
+    "articles": ["webmcp", "webmcp/page-tools", "troubleshooting/websites"]
+  },
+  "custom-tools": {
+    "paths": ["crates/app/src/storage/{site_tools,skills}.rs"],
+    "browser": ["render_site_skill_section", "render_custom_tools_header", "start_generate_custom_tools_flow", "dispatch_custom_tool_call"],
+    "context": "webmcp/custom-tools",
+    "articles": ["webmcp/custom-tools"]
+  },
+  "playground": {
+    "paths": ["fixtures/playground/**", "site/playground/**", "crates/app/src/playground_server.rs"],
+    "context": "webmcp/playground",
+    "articles": ["webmcp/playground"]
+  },
+  "mcp": {
+    "paths": ["crates/mcp-hub/src/{discovery,lib,output,private_tools}.rs"],
+    "browser": ["set_exposure_policy", "sync_public_hub", "snapshot_for"],
+    "context": "webmcp/external-agents",
+    "articles": ["webmcp/external-agents", "webmcp", "privacy"]
+  },
+  "browser": {
+    "paths": ["crates/app/src/{browser,main,webview_element}.rs", "crates/webview-host/src/{lib,links,security,viewport}.rs"],
+    "context": "getting-started",
+    "articles": ["getting-started", "browser/tabs", "browser/profiles", "browser/settings", "troubleshooting", "troubleshooting/websites", "troubleshooting/diagnostics"]
+  },
+  "help": {
+    "paths": ["help/ui/**", "help/actions.json", "crates/ternlet-help/**", "crates/app/src/browser/help{.rs,/**}", "crates/webview-host/src/help.rs"],
+    "context": "getting-started",
+    "articles": ["getting-started", "browser/command-palette", "reference/addresses", "troubleshooting"]
+  },
+  "ask-ternlet": {
+    "paths": ["crates/app/src/browser/help_ask{.rs,/**}", "crates/{agent-host,mcp-hub}/src/help{.rs,/**}"],
+    "context": "getting-started",
+    "articles": ["getting-started", "agents/prompts", "troubleshooting/agents", "privacy"]
+  },
+  "releases": {
+    "paths": ["Cargo.toml"],
+    "context": "whats-new",
+    "articles": ["whats-new"]
+  }
+}

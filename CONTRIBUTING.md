@@ -7,6 +7,7 @@ Thank you for your interest in contributing to `Ternlet`!
 - **Rust toolchain** (edition 2024, `rustc` 1.88+ via `rustup`)
 - **Microsoft Edge WebView2 Evergreen Runtime** (pre-installed on Windows 11 and modern Windows 10)
 - **Windows 10/11 SDK** (`rc.exe` for embedding the Windows application icon via `winresource`)
+- **Node.js 24+** for built-in Help validation and JavaScript tests
 - **Inno Setup 6** (optional — only needed to build the Windows `.exe` installer locally)
 
 ## Workspace Architecture
@@ -19,6 +20,7 @@ Thank you for your interest in contributing to `Ternlet`!
 | `crates/mcp-hub` | Local `rmcp` Streamable HTTP MCP server + `--mcp-stdio-bridge` adapter with multi-tab exposure policies |
 | `crates/agent-host` | Embedded ACP (`agent-client-protocol`), Claude/Codex CLI, and Direct OpenAI-compatible LLM tool loop |
 | `crates/app` | GPUI + `gpui-kit` 1.0 native desktop UI, Command Palette, Tools Inspector, Agent Chat, Settings, and Conformance Reports |
+| `crates/ternlet-help` | Embedded Help catalog, search, agent reference data and handbook validation |
 
 ## Development Workflow
 
@@ -26,12 +28,18 @@ Thank you for your interest in contributing to `Ternlet`!
 # Run unit tests across all workspace crates
 cargo test --workspace
 
-# Run the browser locally (opens the built-in WebMCP Playground)
+# Run the browser locally
 cargo run --bin ternlet
 
 # Build the release executable and lightweight Windows installer
 .\installer\build-installer.ps1
 ```
+
+## Built-in Help
+
+Include Help changes in the same PR as any change to user-facing behavior. Run `node scripts/help.mjs impact` to find related guides, screenshots and contextual links. Verify the actual user steps, then run `node scripts/help.mjs check`. If a flagged change leaves the user experience unchanged, record a specific `Help-reviewed: feature-id - reason` Git commit trailer. Retain the trailer in the final commit if squashing.
+
+See [AGENTS.md](AGENTS.md) for the checklist and [Help maintenance](docs/help-maintenance.md) for authoring, CI evidence and the release audit.
 
 ## Guidelines
 

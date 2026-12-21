@@ -37,6 +37,12 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 ---
 
+## Built-in Help (development build)
+
+Open **?** in the toolbar or type `ternlet://help`. Press **F1** for a guide to the current task, or use **Ctrl+K** to find a topic. The illustrated handbook works offline. **Ask Ternlet** uses your selected provider only when you submit a question.
+
+See the [handbook source](help/articles/getting-started.md) and [maintenance and release checks](docs/help-maintenance.md).
+
 ## Parallel Agents
 
 Ask Codex to compare Saturday trains in one tab and Claude to check museum opening times in another. Let a third agent propose an itinerary in Canvas. You can keep reading a harbor guide while they work.
