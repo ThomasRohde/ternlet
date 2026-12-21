@@ -11,7 +11,7 @@ from native import Desktop, native, wc, gui, USER
 
 native.OUT=REPO/"target"/"extension-runs"
 
-def launch(options,exercise=None):
+def launch(options,exercise=None,*,prepare=None):
     directory=native.folder(options.name)
     profile=native.profile(directory)
     profile.mkdir(parents=True,exist_ok=options.resume)
@@ -68,6 +68,9 @@ def launch(options,exercise=None):
     env.update(LOCALAPPDATA=str(directory),APPDATA=str(directory),RUST_LOG="warn",
                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"')
     try:
+        if prepare is not None:
+            assert not options.resume and not options.live
+            prepare(profile,origin)
         with (directory/"app.log").open("ab") as log:
             started=time.monotonic()
             server.launched=started

@@ -12,6 +12,9 @@ use webmcp_protocol::permissions::{
     application_scope, normalize_scope, origin_scope, scope_matches,
 };
 
+mod trusted_reads;
+pub use trusted_reads::{ReadTrust, StartRead};
+
 pub type Result<T> = std::result::Result<T, String>;
 pub type Data = BTreeMap<String, Value>;
 pub type Pins = BTreeMap<String, String>;
@@ -373,6 +376,7 @@ pub struct Library {
     pub damaged: usize,
     site_views: BTreeMap<String, SavedView>,
     pub damaged_views: bool,
+    trusted_reads: BTreeMap<Uuid, trusted_reads::SavedReads>,
 }
 
 fn load_json<T: serde::de::DeserializeOwned>(path: &Path, limit: usize) -> Result<T> {
@@ -423,6 +427,7 @@ impl Library {
                 _ => lib.damaged_views = true,
             }
         }
+        lib.load_trusted_reads();
         lib
     }
     fn site_views_path(&self) -> PathBuf {
@@ -502,6 +507,7 @@ impl Library {
                 self.site_views.retain(|_, v| v.view.id != record.id);
             }
         }
+        self.update_trusted_reads(&record);
         self.items.insert(record.id, record);
         Ok(())
     }

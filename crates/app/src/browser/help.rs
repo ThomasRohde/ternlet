@@ -46,7 +46,7 @@ impl BrowserApp {
             return "browser/downloads";
         }
         if self.extension_visible() {
-            if self.site_view_visible() {
+            if self.site_view_visible() || self.reviewing_extension_reads() {
                 return "extensions";
             }
             use extensions::View;

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.2] - 2026-12-21
+
+### Added
+
+- Choose **Trust & auto-load** in an installed site extension to [load stories automatically](help/articles/extensions.md#load-stories-automatically). A Hacker News reader can fetch the feed when it opens and load discussions as you select them without asking each time.
+- Review the saved scripts with **Show scripts**. Trust applies to this profile, site, installed version and reviewed scripts. In **Manage extension**, [turn off auto-load or stop trusting](help/articles/extensions/manage.md#control-trusted-reads).
+
 ## [1.26.1] - 2026-12-21
 
 ### Added

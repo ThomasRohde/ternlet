@@ -300,6 +300,148 @@ pub fn classify(tool: &ToolDescriptor, args: &Value) -> Effect {
     effect(tool, clues)
 }
 
+// Extra eligibility checks for a native, extension-specific script review.
+// Neither predicate grants access. Generic classification below must keep
+// returning Mandatory for custom code, including for agent and Canvas calls.
+pub(crate) fn read_script(tool: &ToolDescriptor) -> bool {
+    if !tool.source.is_custom()
+        || !tool.is_read_only()
+        || tool.auto_submit
+        || tool.annotations.destructive_hint == Some(true)
+        || tool.annotations.open_world_hint == Some(true)
+    {
+        return false;
+    }
+    let mut clues = Evidence::default();
+    clues.verb(&tool.name, true);
+    if clues.uncertain || clues.edit || clues.external || clues.destructive {
+        return false;
+    }
+    let schema = &tool.input_schema;
+    let Some(fields) = schema.as_object() else {
+        return false;
+    };
+    if schema["type"] != "object"
+        || fields.get("properties").is_some_and(|v| !v.is_object())
+        || fields
+            .get("additionalProperties")
+            .is_some_and(|v| !v.is_boolean())
+        || !fields.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "type"
+                    | "description"
+                    | "properties"
+                    | "required"
+                    | "additionalProperties"
+                    | "title"
+                    | "$schema"
+            )
+        })
+    {
+        return false;
+    }
+    // Optional text fields can be omitted. Never offer trust for a tool
+    // whose required fields would exclude every actual invocation.
+    let Some(required) = fields.get("required") else {
+        return true;
+    };
+    required.as_array().is_some_and(|names| {
+        names.len() <= 16
+            && names.iter().all(|n| {
+                n.as_str()
+                    .is_some_and(|name| read_parameter(name, &schema["properties"][name]))
+            })
+    })
+}
+
+// Restrict variable inputs to identifiers, paging and result sizes. A
+// numeric mode, command or other arbitrary parameter still needs review.
+fn read_parameter(name: &str, prop: &Value) -> bool {
+    let words = tokens(name);
+    if words
+        .iter()
+        .any(|w| destructive(w) || external(w) || edit(w))
+    {
+        return false;
+    }
+    let id = name == "id" || name.ends_with("_id");
+    let number = matches!(
+        name,
+        "page"
+            | "pages"
+            | "page_size"
+            | "per_page"
+            | "limit"
+            | "offset"
+            | "count"
+            | "max_items"
+            | "max_results"
+            | "max_comments"
+            | "max_chars"
+            | "max_depth"
+    );
+    match prop["type"].as_str() {
+        Some("integer" | "number") if id || number => (),
+        Some("string") if id => (),
+        _ => return false,
+    }
+    prop.as_object().is_some_and(|fields| {
+        fields.get("enum").is_none_or(Value::is_array)
+            && fields.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "type"
+                        | "title"
+                        | "description"
+                        | "default"
+                        | "minimum"
+                        | "maximum"
+                        | "enum"
+                        | "const"
+                )
+            })
+    })
+}
+
+pub(crate) fn read_script_call(tool: &ToolDescriptor, args: &Value) -> bool {
+    let Some(inputs) = args.as_object() else {
+        return false;
+    };
+    if !read_script(tool) || inputs.len() > 16 {
+        return false;
+    }
+    let schema = &tool.input_schema;
+    let mut clues = Evidence::default();
+    clues.scan(args, schema, 0, false, "");
+    if clues.uncertain || clues.edit || clues.destructive || clues.external {
+        return false;
+    }
+    // Never generalize the first reviewed argument object to arbitrary text,
+    // outbound addresses, nested operations or fields missing from the schema.
+    inputs.iter().all(|(name, value)| {
+        let prop = &schema["properties"][name];
+        if !read_parameter(name, prop) {
+            return false;
+        }
+        match prop["type"].as_str() {
+            Some("integer") | Some("number") => value.as_u64().is_some_and(|n| {
+                n <= 9_007_199_254_740_991
+                    && prop
+                        .get("minimum")
+                        .is_none_or(|v| v.as_f64().is_some_and(|m| n as f64 >= m))
+                    && prop
+                        .get("maximum")
+                        .is_none_or(|v| v.as_f64().is_some_and(|m| n as f64 <= m))
+            }),
+            Some("string") => value.as_str().is_some_and(|s| {
+                (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+            }),
+            _ => false,
+        }
+    })
+}
+
 fn effect(tool: &ToolDescriptor, clues: Evidence) -> Effect {
     if tool.annotations.destructive_hint == Some(true) || clues.destructive {
         Effect::Destructive

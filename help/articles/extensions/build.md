@@ -32,3 +32,5 @@ Use **Side panel** to return to the smaller layout. **Use full panel** only hide
 4. Open the second article and save its heading. Reopen the panel from **Extensions** to confirm both entries remain.
 
 Closing a trial ends its temporary access. For future changes, use [Edit with agent](extensions/manage) to revise your installation.
+
+A reader that uses saved scripts can offer [trusted reads](extensions#load-stories-automatically) after installation. To make automatic loading available, ask the agent for a dedicated **Load stories** button that reads the feed without inputs. You choose whether to trust the scripts yourself.

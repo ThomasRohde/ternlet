@@ -15,6 +15,8 @@ Destructive actions, sensitive operations and sending local information to a web
 
 In **Manage permissions…**, press `F1` for help with the current page. **Access** opens this guide, **Rules** opens [application trust](agents/trust), and **Activity** explains [how to review a request](agents/reviews).
 
+If an installed extension keeps asking to **Run saved JavaScript** when you open a story, review [trusted reads](extensions#load-stories-automatically) in the extension. This choice is separate from the chat’s permission mode.
+
 ## Change the default
 
 Open **Manage permissions… → Access**. The conversation can have its own mode or **Inherit** the default for its agent, then the profile default. A fresh profile starts in Balanced.

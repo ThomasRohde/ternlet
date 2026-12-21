@@ -29,6 +29,8 @@ When you ask an agent to [build an extension](extensions/build), it can inspect 
 
 [Review the panel’s access](extensions/manage#pause-or-revoke-access) separately. An extension can offer to put a draft in the agent’s message box. You decide whether to send it.
 
+[Trusted reads](extensions#load-stories-automatically) let an installed extension run the saved scripts you reviewed while it is open on a matching site. A script runs with your access to that website and can change it, even if labeled as a read. Choose **Manage extension → Stop trusting** to require approval again. Exporting an extension leaves this choice in your profile.
+
 ## Private browsing
 
 InPrivate tabs stay out of automatic page access, regular session restore and saved chat history. Anything you deliberately type or attach in a private conversation still goes to the selected provider. Downloads and favorites you save can remain on the device.

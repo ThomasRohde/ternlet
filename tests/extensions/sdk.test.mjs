@@ -18,6 +18,7 @@ function mount() {
   }
   const win = {
     document: doc, parent, structuredClone, setTimeout, clearTimeout,
+    getComputedStyle: button => ({visibility:button.visibility ?? 'visible'}),
     innerWidth: 350, innerHeight: 610,
     addEventListener: (name, fn) => { events[name] = fn }
   }
@@ -74,6 +75,87 @@ test('SDK request responses are correlated, bounded and reject stale grants', as
   await assert.rejects(api.browser.listTabs(),{code:'busy'})
   for (const {id} of sent.slice(2)) receive({type:'reply',id,value:[]})
   await Promise.all(reads)
+})
+
+function reader() {
+  const context = mount()
+  const {doc, state} = context
+  const button = {
+    localName:'button', id:'load', getClientRects:()=>[{}], innerText:'Load stories',
+    getAttribute:()=>null, closest:selector=>selector==='button[id]' ? button : null
+  }
+  doc.getElementById = id => id===button.id ? button : null
+  doc.querySelectorAll = () => [button]
+  const start = {type:'start-read',epoch:state.epoch,read:{tool:'list_stories',button:'load',label:'Load stories'}}
+  return {...context, button, start}
+}
+
+test('only a synchronous button click offers a named startup action', async () => {
+  const {api,events,button,receive,sent} = reader()
+  const click = {target:button, isTrusted:true, eventPhase:2}
+  events.click(click)
+  const one = api.site.callTool('list_stories')
+  assert.deepEqual(sent[0].args, {name:'list_stories',args:{},button:{id:'load',label:'Load stories'}})
+  click.eventPhase = 0
+  const two = api.site.callTool('get_item',{id:'123'})
+  events.click({...click,eventPhase:2,isTrusted:false})
+  const three = api.site.callTool('list_stories')
+  events.click({...click,eventPhase:2})
+  button.form = {}
+  const four = api.site.callTool('list_stories')
+  assert.ok(sent.slice(1).every(p=>!p.args.button))
+  for (const {id} of sent) receive({type:'reply',id,value:[]})
+  await Promise.all([one,two,three,four])
+})
+
+test('auto-load repeats the reviewed read once per connected document and retains normal request checks', async () => {
+  const {api,button,start,receive,state,sent} = reader()
+  let pending
+  button.click = () => { pending = api.site.callTool('list_stories') }
+  receive(start,{})
+  receive({...start,epoch:'stale'})
+  assert.equal(sent.length,0)
+  receive(start)
+  receive(start)
+  assert.deepEqual(sent,[{op:'site.call',id:1,args:{name:'list_stories',args:{}},epoch:'page-a'}])
+  receive({type:'reply',id:1,value:'ok'})
+  assert.equal(await pending,'ok')
+  receive({type:'context',state:{...state,epoch:'next'}})
+  receive({...start,epoch:'next'})
+  assert.equal(sent.length,2)
+  receive({type:'reply',id:2,error:'Read declined',code:'refused'})
+  await assert.rejects(pending,{code:'refused'})
+  receive({type:'context',state:{...state,epoch:'manual'}})
+  const manual = api.site.callTool('list_stories')
+  receive({...start,epoch:'manual'})
+  assert.equal(sent.length,3,'no second request for an extension with its own start handler')
+  receive({type:'reply',id:3,value:[]})
+  await manual
+})
+
+test('drafts, disconnected views and missing or changed controls do not auto-load', async () => {
+  for (const variant of ['preview','disconnected','missing','renamed','hidden','invisible','disabled','form','duplicate']) {
+    const {button,doc,state,receive,start} = reader()
+    let clicks = 0
+    button.click = () => clicks++
+    if (variant==='preview') state.preview = true
+    if (variant==='disconnected') state.connected = false
+    if (variant==='missing') button.id='other'
+    if (variant==='renamed') button.innerText='Save changes'
+    if (variant==='hidden') button.getClientRects=()=>[]
+    if (variant==='invisible') button.visibility='hidden'
+    if (variant==='disabled') button.disabled=true
+    if (variant==='form') button.form={}
+    if (variant==='duplicate') doc.querySelectorAll=()=>[button,button]
+    receive(start)
+    assert.equal(clicks,0,variant)
+  }
+  const {api,button,start,receive,sent} = reader()
+  let pending
+  button.click=()=>{pending=[api.site.callTool('other'),api.site.callTool('list_stories',{extra:1}),api.browser.openTabs(['https://example.org/'])]}
+  receive(start)
+  for (const p of pending) await assert.rejects(p,{code:'refused'})
+  assert.deepEqual(sent,[])
 })
 
 test('agent assistance can prepare a prompt but cannot send one', async () => {

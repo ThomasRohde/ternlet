@@ -32,6 +32,26 @@ fn descriptor<'a>(tab: &'a TabState, spec: &Tool) -> ExtResult<&'a ToolDescripto
 }
 
 impl BrowserApp {
+    // The active catalog and saved scripts can be refreshed separately.
+    // Check the actual code and scope again before review or execution.
+    fn current_script(&self, tool: &ToolDescriptor) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let Some(pack) = self
+            .custom_tools
+            .match_url(&tab.url)
+            .filter(|pack| tab.uses_pack(pack) && pack.scope_key() == tool.origin)
+        else {
+            return false;
+        };
+        let mut scripts = pack.tools.iter().filter(|s| s.name == tool.name);
+        scripts
+            .next()
+            .is_some_and(|s| s.to_descriptor(&tool.origin) == *tool)
+            && scripts.next().is_none()
+    }
+
     pub(super) fn extension_code(&self, name: &str) -> Option<&str> {
         let tab = self.active_tab()?;
         self.custom_tools
@@ -53,8 +73,8 @@ impl BrowserApp {
         let mut pins = Pins::new();
         for spec in &manifest.tools {
             let t = descriptor(tab, spec)?;
-            if spec.custom && self.extension_code(&spec.name).is_none() {
-                return Err("The reviewed site tool is missing.".into());
+            if spec.custom && !self.current_script(t) {
+                return Err("The saved script changed or is missing. Check site access.".into());
             }
             pins.insert(spec.name.clone(), signature(t));
         }
@@ -158,7 +178,9 @@ impl BrowserApp {
             .ok_or("Tool not declared.")?;
         let tab = self.active_tab().ok_or("Tab closed.")?;
         let t = descriptor(tab, spec)?;
-        if p.pins.as_ref().and_then(|pins| pins.get(name)) != Some(&signature(t)) {
+        if p.pins.as_ref().and_then(|pins| pins.get(name)) != Some(&signature(t))
+            || spec.custom && !self.current_script(t)
+        {
             return Err("The site tool changed. Review access again.".into());
         }
         Ok(t)
@@ -210,7 +232,13 @@ impl BrowserApp {
         {
             return Err("The website is busy. Wait a moment.".into());
         }
-        if !confirmed && (spec.write || spec.custom || !spec.reads.contains(args)) {
+        let ask = spec.write
+            || if spec.custom {
+                !self.trusted_script_call(p, &t, args)
+            } else {
+                !spec.reads.contains(args)
+            };
+        if !confirmed && ask {
             let title = format!(
                 "{} · {name}",
                 if spec.custom {
@@ -226,6 +254,7 @@ impl BrowserApp {
                 p.manifest.scope.as_deref().unwrap_or_default(),
                 serde_json::to_string_pretty(args).unwrap()
             );
+            self.extensions.panel.as_mut().unwrap().pending_start = false;
             self.confirm_extension(id, "site.call", input, title, details, cx)?;
             return Ok(None);
         }
@@ -235,6 +264,7 @@ impl BrowserApp {
         let target = self.active_tab_id;
         let (tx, rx) = oneshot::channel();
         let p = self.extensions.panel.as_mut().unwrap();
+        p.pending_start = false;
         p.call = Some(call_id.clone());
         p.last_site = Some(Instant::now());
         self.dispatch_page_tool(

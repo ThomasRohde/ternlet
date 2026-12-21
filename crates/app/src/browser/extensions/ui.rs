@@ -1,3 +1,4 @@
+use super::read_trust::Choice;
 use super::*;
 use crate::extensions::Record;
 
@@ -23,6 +24,9 @@ enum Action {
     Duplicate(Uuid, u64),
     Export(Uuid, u64),
     Answer(u64, u64, bool),
+    Reads(Uuid, Choice),
+    AutoLoad(SiteView, u64, bool),
+    StopReads(SiteView, u64),
     Canvas(&'static str),
     Source(usize),
     Reload,
@@ -305,7 +309,7 @@ impl BrowserApp {
         if self.fullscreen.active()
             && !matches!(
                 action,
-                Action::Original(_) | Action::Default(..) | Action::Answer(..)
+                Action::Original(_) | Action::Default(..) | Action::Answer(..) | Action::Reads(..)
             )
         {
             self.leave_fullscreen(false, win, cx);
@@ -519,6 +523,38 @@ impl BrowserApp {
                 self.extension_manager(win, cx);
             }
             Action::Answer(run, id, allow) => self.answer_extension(run, id, allow, win, cx),
+            Action::Reads(ticket, choice) => self.choose_reads(ticket, choice, win, cx)?,
+            Action::AutoLoad(view, revision, enabled) => {
+                let mut trust = self
+                    .extensions
+                    .library
+                    .trusted_reads(view)
+                    .ok_or("This extension no longer has trusted reads.")?
+                    .clone();
+                let start = trust
+                    .on_open
+                    .as_mut()
+                    .ok_or("Review a load button first.")?;
+                start.enabled = enabled;
+                self.extensions
+                    .library
+                    .set_trusted_reads(view, revision, Some(trust))?;
+                self.set_status_toast(
+                    if enabled {
+                        "Auto-load is on"
+                    } else {
+                        "Auto-load is off"
+                    },
+                    false,
+                    cx,
+                );
+            }
+            Action::StopReads(view, revision) => {
+                self.extensions
+                    .library
+                    .set_trusted_reads(view, revision, None)?;
+                self.set_status_toast("Trusted reads and auto-load are off", false, cx);
+            }
             Action::Canvas(slot) => {
                 self.close_extension(cx);
                 self.open_canvas(slot, win, cx);
@@ -730,6 +766,51 @@ impl BrowserApp {
         )
     }
 
+    fn read_settings(
+        &self,
+        card: Div,
+        view: SiteView,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(trust) = self.extensions.library.trusted_reads(view) else {
+            return card.child(caption(
+                "For eligible saved scripts, choose Trust reads… when the extension asks to load data.", cx,
+            ));
+        };
+        let names = trust.tools.keys().cloned().collect::<Vec<_>>().join(", ");
+        let mut settings = card
+            .child(div().font_semibold().child("Trusted reads"))
+            .child(caption(names, cx));
+        let mut actions = row();
+        if let Some(start) = &trust.on_open {
+            let (summary, action) = if start.enabled {
+                (
+                    format!("Runs “{}” when opened.", start.label),
+                    "Turn off auto-load",
+                )
+            } else {
+                (
+                    format!("Auto-load is off for “{}”.", start.label),
+                    "Turn on auto-load",
+                )
+            };
+            settings = settings.child(summary);
+            actions = actions.child(button(
+                action,
+                Action::AutoLoad(view, revision, !start.enabled),
+                false,
+                cx,
+            ));
+        }
+        settings.child(actions.child(button(
+            "Stop trusting",
+            Action::StopReads(view, revision),
+            false,
+            cx,
+        )))
+    }
+
     fn extension_details(&self, r: &Record, cx: &mut Context<Self>) -> Div {
         let id = r.id;
         let mut list = column().gap_3();
@@ -815,6 +896,18 @@ impl BrowserApp {
                                     false,
                                     cx,
                                 )))
+                        },
+                    )
+                    .when(
+                        r.enabled
+                            && r.grant.is_some()
+                            && s.package
+                                .manifest
+                                .tools
+                                .iter()
+                                .any(|t| t.custom && !t.write),
+                        |card| {
+                            self.read_settings(card, SiteView { id, version: v }, r.revision, cx)
                         },
                     ),
             );
@@ -1028,9 +1121,109 @@ impl BrowserApp {
         self.extension_body(p, pane, cx)
     }
 
+    fn read_review(&self, p: &Running, review: &read_trust::Review, cx: &mut Context<Self>) -> Div {
+        let action = |choice| Action::Reads(review.ticket, choice);
+        let mut content = column()
+            .gap_3()
+            .child(caption("TERNLET  /  TRUSTED READS", cx))
+            .child(div().text_lg().font_semibold().child(format!("Trust reads by {}?", p.manifest.name)))
+            .child(caption(format!("Version {}  ·  {}", p.version, p.manifest.scope.as_deref().unwrap_or_default()), cx))
+            .child("While open on this site, this version can run the scripts below without asking each time. This covers reads with no inputs, numbers or numeric IDs.")
+            .child(div().rounded_md().p_3().bg(cx.theme().warning.opacity(0.1))
+                .child("Saved JavaScript runs as you on the site and could change it. Trust only scripts you recognize."));
+        let mut scripts = column();
+        for name in review.trust.tools.keys() {
+            scripts = scripts.child(div().font_semibold().child(name.clone()));
+            if review.code
+                && let Some(code) = self.extension_code(name)
+            {
+                scripts = scripts.child(
+                    div()
+                        .font_family("Consolas")
+                        .text_xs()
+                        .child(code.to_owned()),
+                );
+            }
+        }
+        content = content.child(scripts).child(row().child(button(
+            if review.code {
+                "Hide scripts"
+            } else {
+                "Show scripts"
+            },
+            action(Choice::Code),
+            false,
+            cx,
+        )));
+        if let Some(start) = &review.trust.on_open {
+            content = content.child(div().font_medium().child(format!(
+                "Auto-load runs “{}” when this extension opens or connects to a new page.",
+                start.label
+            )));
+        }
+        content
+            .child(caption(
+                "Saved in this profile. Choose Stop trusting in Manage extension to ask again.",
+                cx,
+            ))
+            .child(
+                row()
+                    .child(button("Back", action(Choice::Back), false, cx))
+                    .child(button(
+                        "Trust reads",
+                        action(Choice::Trust { auto_load: false }),
+                        review.trust.on_open.is_none(),
+                        cx,
+                    ))
+                    .when(review.trust.on_open.is_some(), |d| {
+                        d.child(button(
+                            "Trust & auto-load",
+                            action(Choice::Trust { auto_load: true }),
+                            true,
+                            cx,
+                        ))
+                    }),
+            )
+    }
+
     fn extension_body(&self, p: &Running, mut pane: Div, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         if let Some(c) = &p.confirm {
+            let content = if let Some(review) = c.reads.as_ref().filter(|r| r.since.is_some()) {
+                self.read_review(p, review, cx)
+            } else {
+                let actions = row()
+                    .child(button(
+                        "Deny",
+                        Action::Answer(p.run, c.id, false),
+                        false,
+                        cx,
+                    ))
+                    .child(button(
+                        "Allow once",
+                        Action::Answer(p.run, c.id, true),
+                        true,
+                        cx,
+                    ))
+                    .when_some(c.reads.as_ref(), |d, review| {
+                        d.child(button(
+                            "Trust reads…",
+                            Action::Reads(review.ticket, Choice::Review),
+                            false,
+                            cx,
+                        ))
+                    });
+                column()
+                    .child(caption("TERNLET  /  REVIEW REQUEST", cx))
+                    .child(div().font_semibold().child(c.title.clone()))
+                    .child(
+                        div()
+                            .font_family("Consolas")
+                            .text_xs()
+                            .child(c.details.clone()),
+                    )
+                    .child(actions)
+            };
             return pane.child(
                 div()
                     .id("extension-confirm")
@@ -1043,29 +1236,7 @@ impl BrowserApp {
                     .child(
                         card(cx)
                             .when(p.page, |d| d.w_full().max_w(px(580.)).flex_none().p_5())
-                            .child(caption("TERNLET  /  REVIEW REQUEST", cx))
-                            .child(div().font_semibold().child(c.title.clone()))
-                            .child(
-                                div()
-                                    .font_family("Consolas")
-                                    .text_xs()
-                                    .child(c.details.clone()),
-                            )
-                            .child(
-                                row()
-                                    .child(button(
-                                        "Deny",
-                                        Action::Answer(p.run, c.id, false),
-                                        false,
-                                        cx,
-                                    ))
-                                    .child(button(
-                                        "Allow once",
-                                        Action::Answer(p.run, c.id, true),
-                                        true,
-                                        cx,
-                                    )),
-                            ),
+                            .child(content),
                     ),
             );
         }
@@ -1160,8 +1331,19 @@ impl BrowserApp {
                     )
                     .when(width >= 810., |d| {
                         d.child(
-                            caption(if reader { "Site view" } else { "Original page" }, cx)
-                                .flex_none(),
+                            caption(
+                                if !reader {
+                                    "Original page"
+                                } else if p.preview.is_none()
+                                    && self.extensions.library.trusted_reads(key).is_some()
+                                {
+                                    "Trusted reads"
+                                } else {
+                                    "Site view"
+                                },
+                                cx,
+                            )
+                            .flex_none(),
                         )
                     })
                     .when(width >= 1060., |d| {

@@ -2,6 +2,7 @@
 //! boundary has already established. No secrets, tool arguments or consent
 //! tokens are persisted. An Allow decision is never an execution credential.
 mod effects;
+pub(crate) use effects::{read_script, read_script_call};
 pub use effects::{classify, declared_effect};
 
 use agent_host::AgentKind;

@@ -1,4 +1,4 @@
-{"title":"Get started with extensions","summary":"Show a site extension across the whole tab, keep a tool beside a page or organize your open tabs.","keywords":["Ternlet extensions","extension","side panel","plug icon","custom panel","browser extension","site companion","add-on","toolbar","install","Canvas apps","full page","site view","default site view","Use by default","Show original","two-pane reader","Hacker News","replace website"],"related":["extensions/build","extensions/manage","canvas/install","agents/setup"]}
+{"title":"Get started with extensions","summary":"Show a site extension across the whole tab, keep a tool beside a page or organize your open tabs.","keywords":["Ternlet extensions","extension","side panel","plug icon","custom panel","browser extension","site companion","add-on","toolbar","install","Canvas apps","full page","site view","default site view","Use by default","Show original","two-pane reader","Hacker News","replace website","Trust reads","Trust & auto-load","load stories automatically","Load stories","Run saved JavaScript","automatic discussions"],"related":["extensions/build","extensions/manage","canvas/install","agents/setup"]}
 
 You can build an interactive tool in a conversation and keep it for later. An installed extension runs without an agent.
 
@@ -25,6 +25,18 @@ For example, a two-pane Hacker News reader can show stories on the left and comm
 The website stays open underneath. The extension keeps the same permissions in either layout. It may still need you to load content or approve a site tool. A preview can fill the tab, but you need to [review and keep it](extensions/build) before you can make it the default.
 
 Use the extension’s own search or filter to find something in the reader. `Ctrl+F` shows and searches the original website. In [browser fullscreen](browser/fullscreen), the Ternlet bar stays visible so you can switch back.
+
+## Load stories automatically
+
+If your installed reader uses saved site scripts, you can review them together. For example, on Hacker News you can load the feed when the reader opens and see comments as you choose each story.
+
+1. Open the installed reader on Hacker News and click **Load stories**. In the Ternlet request, choose **Trust reads…**. If you already chose **Allow once**, select a story and look for the same option.
+2. Check the extension name, version and website. Choose **Show scripts**. In this example, `list_stories` loads the feed and `get_item` reads a discussion. Saved JavaScript runs as you on the site and could make changes. If you don’t recognize or understand a script, go back and choose **Deny**.
+3. Choose **Trust & auto-load** to load stories now and whenever the reader opens on a matching page. Choose **Trust reads** to keep loading the feed yourself. Either choice lets you switch stories without approving each discussion.
+
+![Ternlet's review for a Hacker News reader lists get_item and list_stories above Show scripts, Trust reads and Trust & auto-load](assets/trusted-reads.png)
+
+To have the reader itself open on future visits, also choose **Full page → Use by default**. You can [change either setting](extensions/manage#control-trusted-reads) later.
 
 ## Choose where it works
 

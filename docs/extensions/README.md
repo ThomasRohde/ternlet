@@ -22,6 +22,8 @@ Visit the site and choose **Extensions → Full page** on an installed site exte
 
 Select **Use by default** to open that version on matching pages in this profile. Choose **Default view** to turn it off, or open **Manage → Stop opening automatically**. Closing with **×** skips the extension for this page. The next matching document can open it again. A new version needs a fresh choice.
 
+If a reader uses saved scripts, open the installed version and select **Load stories → Trust reads…**. Inspect the listed scripts with **Show scripts** before choosing **Trust & auto-load**. This can load the listing at startup and read new discussions as you select stories. **Manage extension → Stop trusting** restores prompts without changing the layout. See [trusted reads](security.md#trusted-reads) for the limits.
+
 ![Full-page Property Advisor with the browser's return controls](../../help/assets/site-view.png)
 
 ## Run the optional demos from source

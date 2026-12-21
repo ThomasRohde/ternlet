@@ -1,4 +1,4 @@
-{"title":"Manage extensions and access","summary":"Fix a panel, restore a previous version, revoke permissions or move a design to another profile.","keywords":["Manage extension","edit with agent","ask agent to repair","extension data","restore version","roll back","disable","revoke","remove","update extension","duplicate","import","export","package","JSON"],"related":["extensions","extensions/build","privacy/storage","canvas/install"]}
+{"title":"Manage extensions and access","summary":"Fix a panel, restore a previous version, revoke permissions or move a design to another profile.","keywords":["Manage extension","edit with agent","ask agent to repair","extension data","restore version","roll back","disable","revoke","remove","update extension","duplicate","import","export","package","JSON","Stop trusting","Turn off auto-load","Turn on auto-load"],"related":["extensions","extensions/build","privacy/storage","canvas/install"]}
 
 On a regular web page, open the plug icon and choose **Manage** beside an extension. In an open panel, the ellipsis opens **Manage extension**. Check whether you’re looking at the draft or the installed version.
 
@@ -13,7 +13,18 @@ Test the revised preview. Its temporary storage starts separately from your save
 - **Disable** stops the panel and hides its shortcuts. **Enable** brings it back with its existing grant.
 - **Revoke access** removes the grant. To reconnect, check the installed version under **Review access** and choose **Allow access**.
 
-While connected, a panel can run an approved website read automatically for the exact inputs you reviewed. Website changes and calls to saved site scripts require confirmation each time. Check any addresses or proposed messages on the review screen. You decide whether to send a draft.
+While connected, a panel can run a native website read automatically for the exact inputs you reviewed. Changes still need your approval. Check any addresses or proposed messages on the review screen. You decide whether to send a draft.
+
+## Control trusted reads
+
+In **Manage extension**, find **Trusted reads** to see which saved scripts you approved for this installation.
+
+- **Turn off auto-load** keeps the approval and stops Ternlet from running the named button when the extension opens. Choose **Turn on auto-load** to start again.
+- **Stop trusting** turns off auto-load and brings back prompts for those scripts. It leaves the extension installed and your default site view unchanged.
+
+If **Trust reads…** is missing, check that you’ve kept the extension and opened the matching site. It appears for eligible saved read scripts, including reads with numeric story IDs and page numbers. Free text and changes need separate review. **Trust & auto-load** also needs a [load button](extensions#load-stories-automatically) that asks for a read without inputs.
+
+Trust belongs to this profile, site, installed version and reviewed scripts. A draft can’t use it. Changing a script requires a new review. Disabling, revoking, updating, rolling back or removing the installation clears trust.
 
 ## Change the default site view
 

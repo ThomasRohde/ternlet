@@ -9,13 +9,14 @@ node --test tests/extensions/sdk.test.mjs tests/webmcp/bridge.test.mjs tests/web
 
 python -B tests/extensions/acceptance.py check-site site --release
 python -B tests/extensions/acceptance.py check-page page --release
+python -B tests/extensions/trusted_reads.py check-reads --release
 python -B tests/extensions/acceptance.py check-tabs tabs --release
 python -B tests/extensions/acceptance.py check-errors diagnostics --release
 .\Try-Extensions.cmd --smoke check-launcher
 .\Try-Extensions-With-Agent.cmd --smoke check-agent-launcher
 ```
 
-All six runs use disposable copies under `target/extension-runs/<name>`. The driver checks the process creation time, executable path, window owner and renderer before targeting input. The tests use Windows messages, PrintWindow and the real native controls. They do not require a debugging port. The launcher smoke tests use separate names and do not send a live prompt. The normal demo launchers have their own two persistent profiles under `target/try-extensions`.
+The desktop checks use disposable copies under `target/extension-runs/<name>`. The driver checks the process creation time, executable path, window owner and renderer before targeting input. The tests use Windows messages, PrintWindow and the real native controls. They do not require a debugging port. The launcher smoke tests use separate names and do not send a live prompt. The normal demo launchers have their own two persistent profiles under `target/try-extensions`.
 
 - **site** exercises the Direct API conversation, a disconnected test and sample row, a connected trial, retention of the first shortlist, two tabs, navigation, restart, a conversational edit, a live price change, a missing field, repair, rollback and revocation. It compares stored values between steps.
 - **page** asks the scripted agent to move a running preview across the tab. It checks live data, selection through original and side panel switches, opt-in defaults, dismissal, tab scope, reload, restart without an agent, the library shortcut and revocation.
@@ -23,6 +24,8 @@ All six runs use disposable copies under `target/extension-runs/<name>`. The dri
 - **diagnostics** checks six sandbox and access expectations in a running renderer, catches a deliberate exception and opens a healthy panel in the same browser.
 
 The scripted provider in [fixture.py](fixture.py) emits ordinary tool calls. The agent host must advertise the private authoring tool, resolve the page and draft, accept the edits and return the actual rendered report. The fixture supplies the designs from [examples/extensions](../../examples/extensions). No fixture is compiled into the browser. Inspect `events.jsonl`, `app.log`, named screen captures and the disposable profile when a run fails. The coordinates and color probes were verified with a light browser at 1360 × 848 logical pixels, 150% scaling and default fonts. Keep space for the 1360 × 1060 repair check. Some controls depend on font metrics and timing.
+
+The trusted reads test starts with a disconnected reader draft and two saved scripts on the local fixture. It installs through native review, checks the separate default view and read approvals, reads two different story IDs, restarts and verifies the automatic listing. Free text must still prompt. It also checks both auto-load settings, revocation, granting from the first discussion and a change to the saved script before the final restart. It makes no provider requests.
 
 ## Interactive checks
 

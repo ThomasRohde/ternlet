@@ -4,6 +4,151 @@ fn sample() -> Package {
     serde_json::from_value(json!({"sdk":1,"manifest":{"name":"Atlas","description":"An organizer","permissions":["storage"]},"files":{"html":"<main>Reader</main>"}})).unwrap()
 }
 
+fn installed_reader(lib: &mut Library) -> (SiteView, ReadTrust) {
+    let mut pkg = sample();
+    pkg.manifest.scope = Some("https://news.ycombinator.com".into());
+    pkg.manifest.tools = serde_json::from_value(json!([
+        {"name":"list_stories","custom":true},
+        {"name":"get_item","custom":true},
+        {"name":"save_item","custom":true,"write":true},
+        {"name":"native_read"}
+    ]))
+    .unwrap();
+    let pins: Pins = pkg
+        .manifest
+        .tools
+        .iter()
+        .map(|t| (t.name.clone(), format!("pin-{}", t.name)))
+        .collect();
+    let id = lib.create(pkg).unwrap();
+    let view = SiteView { id, version: 1 };
+    let trust = ReadTrust {
+        tools: pins
+            .iter()
+            .filter(|(k, _)| matches!(k.as_str(), "list_stories" | "get_item"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        on_open: Some(StartRead {
+            tool: "list_stories".into(),
+            button: "load".into(),
+            label: "Load stories".into(),
+            enabled: true,
+        }),
+    };
+    assert!(lib.set_trusted_reads(view, 1, Some(trust.clone())).is_err());
+    lib.install(id, 1, 1, pins).unwrap();
+    (view, trust)
+}
+
+#[test]
+fn read_trust_is_private_to_one_installed_revision_and_separate_from_default_view() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut lib = Library::load(profile.path());
+    let (view, trust) = installed_reader(&mut lib);
+    let scope = "https://news.ycombinator.com";
+    let source = lib.get(view.id).unwrap().find(1).unwrap().package.clone();
+    lib.set_default(view, true).unwrap();
+    assert_eq!(lib.trusted_reads(view), None);
+    lib.set_trusted_reads(view, 2, Some(trust.clone())).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.trusted_reads(view), Some(&trust));
+    assert_eq!(lib.default_for(scope), Some(view));
+    assert_eq!(lib.trusted_reads(SiteView { version: 2, ..view }), None);
+    assert_eq!(
+        Library::load(tempfile::tempdir().unwrap().path()).trusted_reads(view),
+        None
+    );
+    assert_eq!(lib.get(view.id).unwrap().find(1).unwrap().package, source);
+    let copy = lib.create(source.clone()).unwrap();
+    let pins = lib.get(view.id).unwrap().grant.clone().unwrap();
+    lib.install(copy, 1, 1, pins.clone()).unwrap();
+    assert!(
+        lib.trusted_reads(SiteView {
+            id: copy,
+            version: 1
+        })
+        .is_none()
+    );
+    lib.edit(view.id, 2, source).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.trusted_reads(view), Some(&trust));
+    assert!(lib.set_trusted_reads(view, 2, None).is_err());
+    let mut manual = trust.clone();
+    manual.on_open.as_mut().unwrap().enabled = false;
+    lib.set_trusted_reads(view, 3, Some(manual.clone()))
+        .unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.trusted_reads(view), Some(&manual));
+    lib.set_trusted_reads(view, 3, None).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.trusted_reads(view), None);
+    assert_eq!(lib.default_for(scope), Some(view));
+    lib.set_trusted_reads(view, 3, Some(trust)).unwrap();
+    lib.install(view.id, 3, 3, pins.clone()).unwrap();
+    assert_eq!(
+        lib.trusted_reads(SiteView {
+            id: view.id,
+            version: 3
+        }),
+        None
+    );
+    lib.install(view.id, 4, 1, pins).unwrap();
+    assert_eq!(Library::load(profile.path()).trusted_reads(view), None);
+}
+
+#[test]
+fn invalid_or_revoked_script_trust_cannot_return_after_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut lib = Library::load(profile.path());
+    let (view, trust) = installed_reader(&mut lib);
+    let pins = lib.get(view.id).unwrap().grant.clone().unwrap();
+    for (name, pin) in [
+        ("save_item", "pin-save_item"),
+        ("native_read", "pin-native_read"),
+        ("missing", "x"),
+        ("get_item", "wrong"),
+    ] {
+        let mut bad = trust.clone();
+        bad.tools.insert(name.into(), pin.into());
+        assert!(lib.set_trusted_reads(view, 2, Some(bad)).is_err());
+    }
+    let mut bad = trust.clone();
+    bad.on_open.as_mut().unwrap().button = "body button".into();
+    assert!(lib.set_trusted_reads(view, 2, Some(bad)).is_err());
+    let mut bad = trust.clone();
+    bad.on_open.as_mut().unwrap().tool = "save_item".into();
+    assert!(lib.set_trusted_reads(view, 2, Some(bad)).is_err());
+    lib.set_trusted_reads(view, 2, Some(trust.clone())).unwrap();
+    let path = lib
+        .root
+        .join("preferences/reads")
+        .join(format!("{}.json", view.id));
+    let stale = fs::read(&path).unwrap();
+    fs::write(&path, "{").unwrap();
+    let recovered = Library::load(profile.path());
+    assert!(recovered.trusted_reads(view).is_none());
+    assert!(recovered.get(view.id).unwrap().enabled);
+    lib.access(view.id, 2, false, false).unwrap();
+    lib.access(view.id, 3, true, false).unwrap();
+    fs::write(&path, &stale).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.trusted_reads(view), None);
+    lib.set_trusted_reads(view, 4, Some(trust.clone())).unwrap();
+    lib.access(view.id, 4, false, true).unwrap();
+    lib.install(view.id, 5, 1, pins.clone()).unwrap();
+    assert_eq!(Library::load(profile.path()).trusted_reads(view), None);
+    lib.set_trusted_reads(view, 6, Some(trust.clone())).unwrap();
+    let mut updated = pins;
+    updated.insert("get_item".into(), "another-script".into());
+    lib.install(view.id, 6, 1, updated).unwrap();
+    fs::write(&path, stale).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert!(lib.trusted_reads(view).is_none());
+    assert!(lib.set_trusted_reads(view, 7, Some(trust)).is_err());
+    lib.remove(view.id, 7, true).unwrap();
+    assert_eq!(Library::load(profile.path()).trusted_reads(view), None);
+}
+
 fn install_for_site(lib: &mut Library, scope: &str) -> SiteView {
     let mut pkg = sample();
     pkg.manifest.scope = Some(scope.into());

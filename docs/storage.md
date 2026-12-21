@@ -11,7 +11,9 @@ Profiles/Default/
 ├── chats.json
 ├── extensions/              # Per-ID draft, installed source, grant and history
 │   ├── data/                # Separate per-ID application values
-│   └── preferences/site-views.json  # Optional default site views by approved scope
+│   └── preferences/
+│       ├── site-views.json  # Optional default site views by approved scope
+│       └── reads/           # Trusted scripts and optional startup button per installation
 ├── attachments/              # Opaque snapshot files
 ├── artifacts/                # One output directory per generating chat session
 ├── webview-userdata/

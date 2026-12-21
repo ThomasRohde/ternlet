@@ -10,6 +10,36 @@
   const pending = new Map(), listeners = new Map()
   const diagnostics = []
   let serial = 0, context, mounted = false, fields = null
+  let click, starting, readEpoch
+  function buttonInfo(button) {
+    if (!button || button.localName !== 'button' || !button.id || button.form ||
+        button.disabled || !button.getClientRects().length || getComputedStyle(button).visibility !== 'visible') return
+    const label = (button.getAttribute('aria-label') || button.innerText || '').trim()
+    if (label && label.length <= 80 && button.id.length <= 100) return {id:button.id, label}
+  }
+  // A hint for native review, never a permission. This supports existing
+  // readers whose explicit load button already calls the SDK synchronously.
+  function callTool(name, args = {}) {
+    const packet = {name,args}
+    if (click?.eventPhase && click.isTrusted && !starting && !context.preview &&
+        args && typeof args === 'object' && !Object.keys(args).length) {
+      const info = buttonInfo(click.target.closest?.('button[id]'))
+      if (info) packet.button = info
+    }
+    readEpoch = context.epoch
+    return request('site.call', packet)
+  }
+  function startRead({epoch,read}) {
+    if (!mounted || !context.connected || context.preview || epoch !== context.epoch ||
+        readEpoch === epoch || !read) return
+    readEpoch = epoch
+    const button = document.getElementById(read.button)
+    if (buttonInfo(button)?.label !== read.label ||
+        [...document.querySelectorAll('[id]')].filter(el=>el.id===read.button).length !== 1) return
+    // Only the extension's own reviewed control, never a website element.
+    starting = read.tool
+    try { button.click() } finally { starting = undefined }
+  }
   function report(value) {
     const message = String(value?.message ?? value).slice(0, 500)
     diagnostics.push(message)
@@ -19,12 +49,16 @@
   addEventListener('error', e => report((e.message || 'Resource unavailable') + ' (line ' + e.lineno + ')'))
   addEventListener('unhandledrejection', e => report(e.reason))
   addEventListener('click', e => {
+    click = e.isTrusted ? e : undefined
     if (e.target.closest?.('input[type=file], a[href], area[href]')) e.preventDefault()
   }, true)
   addEventListener('submit', e => e.preventDefault(), true)
 
   function request(op, args = {}) {
     return new Promise((resolve,reject) => {
+      if (starting && (op !== 'site.call' || args.name !== starting || JSON.stringify(args.args) !== '{}')) {
+        throw error('refused','Auto-load requires the same read without arguments.')
+      }
       if (pending.size >= 24) throw error('busy', 'Too many requests')
       const id = ++serial
       const packet = JSON.stringify({op,id,args,epoch:context.epoch})
@@ -77,7 +111,7 @@
       read: () => structuredClone(fields),
       onChange: fn => on('site',fn),
       listTools: () => request('site.list'),
-      callTool: (name,args={}) => request('site.call',{name,args})
+      callTool
     },
     browser: {
       listTabs: () => request('tabs.list'),
@@ -132,6 +166,7 @@
     const msg = e.data
     if(msg.type==='mount' || msg.type==='theme') applyTheme(msg.dark)
     if(msg.type==='mount') mount(msg)
+    if(msg.type==='start-read') startRead(msg)
     if(msg.type==='reply') pending.get(msg.id)?.(msg)
     if(msg.type==='inspect' && context?.preview && !context.connected) inspect(msg)
     if(msg.type==='context') {

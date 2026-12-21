@@ -293,6 +293,7 @@ impl BrowserApp {
         } else {
             None
         };
+        let reads = registration.as_ref().and_then(|t| self.read_offer(t, args));
         let p = self.extensions.panel.as_mut().ok_or(CHANGED)?;
         if p.confirm.is_some() || p.call.is_some() || p.pins.is_none() {
             return Err("Another request is pending or access is unavailable.".into());
@@ -308,6 +309,7 @@ impl BrowserApp {
             title,
             details,
             registration,
+            reads,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -367,6 +369,9 @@ impl BrowserApp {
             && self.extension_current(p)
             && c.created.elapsed() < Duration::from_secs(40)
         {
+            if let Some(start) = c.reads.and_then(|r| r.trust.on_open) {
+                self.extensions.panel.as_mut().unwrap().approved_start = Some(start);
+            }
             self.run_extension_request((run, id), &c.op, &c.args, true, window, cx);
         } else {
             self.extension_reply(run, id, Err("Request declined or expired.".into()))

@@ -2,6 +2,14 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.2 · Load stories automatically
+
+In an installed Hacker News reader, you can now open the feed and switch between discussions without approving each story. Choose **Load stories → Trust reads… → Show scripts**. Check the website and both scripts. Saved JavaScript runs as you on the site and could make changes.
+
+Choose [Trust & auto-load](extensions#load-stories-automatically) to fetch stories whenever the reader opens, or **Trust reads** to load the feed yourself. To open the reader on every visit, also choose **Full page → Use by default**.
+
+Trust applies to the reviewed scripts and this version of the extension in your profile. In [Manage extension](extensions/manage#control-trusted-reads), choose **Turn off auto-load** to keep trust or **Stop trusting** to bring back prompts.
+
 ## 1.26.1 · Fewer repeat approvals
 
 When a trusted app keeps asking **Send arguments**, the conversation has handled local information. Choose [Always · chat](agents/reviews#send-arguments-after-handling-local-information) to let this agent share future arguments with one tool for the same kind of action. For ordinary website reads or edits, **Always** saves the permission across sessions.

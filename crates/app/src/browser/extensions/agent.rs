@@ -30,7 +30,7 @@ impl BrowserApp {
         }
     }
     pub(in crate::browser) fn extension_author_tool() -> EffectiveToolSpec {
-        EffectiveToolSpec{name:"ternlet_local_extension".into(),description:"Build or change a browser extension, interactive side panel or full-page site view. Start with action guide. Create opens a preview. Use present to move the selected open site extension between page and panel on request. Only the user can connect, install or choose a default.".into(),
+        EffectiveToolSpec{name:"ternlet_local_extension".into(),description:"Build or change a browser extension, interactive side panel or full-page site view. Start with action guide. Create opens a preview. Use present to move the selected open site extension between page and panel on request. Only the user can connect, install, trust reads, enable auto-load or choose a default.".into(),
             parameters:json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["guide","inspect","create","edit","validate","preview","test","review","present"]},
                 "view":{"type":"string","enum":["page","panel"],"description":"For present only. Changes the open site extension in this tab for this visit."},

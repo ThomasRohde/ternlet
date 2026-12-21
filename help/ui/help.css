@@ -128,6 +128,8 @@ article {min-width:0; max-width:74ch; overflow-wrap:anywhere; padding-top:5px}
 .shot:has(img[src$="/shield.png"],img[src$="/palette.png"]) {aspect-ratio:1.75}
 .shot img[src$="/shield.png"] {position:absolute; width:247%; right:0; bottom:0}
 .shot img[src$="/palette.png"] {position:absolute; width:214%; left:-57%; top:-17%}
+.shot:has(img[src$="/trusted-reads.png"]) {aspect-ratio:1.16}
+.shot img[src$="/trusted-reads.png"] {position:absolute; width:200%; left:-50%; top:50%; transform:translateY(-50%)}
 .shot .enlarge {position:absolute; inset:auto auto 8px 8px; padding:4px; background:var(--paper); border:1px solid var(--line); border-radius:6px; color:var(--accent); display:flex}
 .shot .enlarge svg {height:17px; width:17px}
 .related {border-top:1px solid var(--line); margin-top:30px}

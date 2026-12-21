@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 mod agent;
+mod read_trust;
 mod runtime;
 mod site;
 mod site_view;
@@ -41,6 +42,7 @@ struct Confirmation {
     title: String,
     details: String,
     registration: Option<ToolDescriptor>,
+    reads: Option<read_trust::Review>,
 }
 
 struct Running {
@@ -60,6 +62,8 @@ struct Running {
     started: bool,
     writes: std::collections::VecDeque<Instant>,
     last_site: Option<Instant>,
+    pending_start: bool,
+    approved_start: Option<crate::extensions::StartRead>,
     call: Option<String>,
     confirm: Option<Confirmation>,
     inspect: Option<(Uuid, oneshot::Sender<Value>, Value)>,
@@ -144,6 +148,15 @@ impl BrowserApp {
     }
     fn extension_base(&self) -> bool {
         (self.inspector_open || self.page_panel().is_some()) && self.extension_chrome_ready()
+    }
+    pub(super) fn reviewing_extension_reads(&self) -> bool {
+        self.extensions.view == Some(View::Panel)
+            && self
+                .extensions
+                .panel
+                .as_ref()
+                .and_then(|p| p.confirm.as_ref())
+                .is_some_and(|c| c.reads.is_some())
     }
     fn extension_matches(&self, m: &Manifest, tab: &TabState) -> bool {
         tab.agent_visible()
@@ -443,6 +456,8 @@ impl BrowserApp {
             started: false,
             writes: Default::default(),
             last_site: None,
+            pending_start: true,
+            approved_start: None,
             call: None,
             confirm: None,
             inspect: None,
@@ -537,12 +552,14 @@ impl BrowserApp {
             }
             p.epoch = Uuid::new_v4();
             p.binding = binding;
+            p.pending_start = binding.is_some();
+            p.approved_start = None;
             p.fields = None;
             p.inspect = None;
             if let Some(call) = p.call.take() {
                 self.cancel_tool_call(&call, "Panel target changed", cx);
             }
-            if p.ready {
+            if p.started {
                 self.post_panel(p.run, json!({"type":"context","state":p.context()}));
             }
             self.extensions.panel = Some(p);
@@ -550,6 +567,7 @@ impl BrowserApp {
         } else if resumed {
             self.watch_fields();
         }
+        self.start_trusted_read();
         if self.extensions.tabs_dirty.replace(false)
             && let Some(p) = self.extensions.panel.as_ref().filter(|p| {
                 p.ready

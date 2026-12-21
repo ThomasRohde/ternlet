@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.26.1](https://img.shields.io/badge/Version-1.26.1-22C55E)](#windows-installer--release)
+[![Version 1.26.2](https://img.shields.io/badge/Version-1.26.2-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,9 +19,9 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.26.1 · [Remember tool approvals and enable YOLO for one app and chat](#agent-permissions)**
+**New in v1.26.2 · [Load stories automatically with trusted extension reads](#ternlet-extensions)**
 
-**[Give a site extension the whole tab](#ternlet-extensions)**
+**[Give a site extension the whole tab](#ternlet-extensions) · [Remember tool approvals and enable YOLO for one app and chat](#agent-permissions)**
 
 **[Find answers in the built-in handbook and Ask Ternlet](#built-in-help)**
 
@@ -58,6 +58,8 @@ Open a website and choose **Extensions** (the plug icon) → **Create extension*
 Try the preview, ask for changes, then choose **Review** to see what the panel can access. **Try with access** connects it temporarily. **Keep extension** makes it available when you return, even with chat closed. You can also build a browser-wide tool to organize tabs, or open your installed Canvas apps from the same menu.
 
 For a site extension, choose **Full page** to fill the tab. A Hacker News reader, for instance, can show the story list and discussion side by side. **Show original** takes you back to the website. Choose **Use by default** if you want the installed view on future visits to the same site and path.
+
+To load the feed automatically, choose **Load stories → Trust reads…** in an installed reader. Check the listed scripts with **Show scripts**, then choose **Trust & auto-load** if you trust both. Select another story to read its comments without another prompt. [Manage extension](help/articles/extensions/manage.md) lets you turn off auto-load or stop trusting the scripts.
 
 [Read the Extensions guides](help/articles/extensions.md) · [Get started on Windows](docs/extensions/README.md) · [See the property shortlist](docs/extensions/screenshots/shortlist.png) · [Explore the SDK](docs/extensions/sdk.md) · [Review permissions](docs/extensions/security.md)
 
