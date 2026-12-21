@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.3] - 2026-12-21
+
+### Changed
+
+- Choose **Do not trust**, **Balanced** or **YOLO** from the agent shield or an installed site extension. YOLO covers current website tools and eligible saved read scripts for the live chat and page. Do not trust pauses saved approvals and auto-load.
+- Readers can remember article reads with numeric string IDs. Choose **Always allow…** in Balanced to add an eligible script without changing existing approvals or auto-load.
+
 ## [1.26.2] - 2026-12-21
 
 ### Added

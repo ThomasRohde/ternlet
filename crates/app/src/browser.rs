@@ -4579,6 +4579,8 @@ impl BrowserApp {
 
                 let effect = if destructive_favorites_tool {
                     Effect::Destructive
+                } else if owner.is_some() {
+                    crate::permissions::website_effect(&registration, &arguments)
                 } else {
                     crate::permissions::classify(&registration, &arguments)
                 };

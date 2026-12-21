@@ -17,5 +17,5 @@ Open **Settings → General & Omnibox → Default Search Engine**. Choose Google
 The address bar emphasizes the host. Select the icon to its left to check the loaded page, even while you have a draft in the field.
 
 - Expand **Certificate** when available to see who issued it and its validity dates. A connection report is specific to the current page.
-- Review **Website permissions** for saved browser exceptions. **WebMCP** covers site tools and agent access separately.
+- Review **Website permissions** for saved browser exceptions. **WebMCP** shows the tab’s [trust level](agents/permissions) and agent access to site tools.
 - A file icon identifies a local document. Internal pages such as Canvas and Favorites have their own descriptions.

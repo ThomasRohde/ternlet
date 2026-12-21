@@ -10,6 +10,7 @@ node --test tests/extensions/sdk.test.mjs tests/webmcp/bridge.test.mjs tests/web
 python -B tests/extensions/acceptance.py check-site site --release
 python -B tests/extensions/acceptance.py check-page page --release
 python -B tests/extensions/trusted_reads.py check-reads --release
+python -B tests/extensions/trusted_reads.py check-articles --release --article
 python -B tests/extensions/acceptance.py check-tabs tabs --release
 python -B tests/extensions/acceptance.py check-errors diagnostics --release
 .\Try-Extensions.cmd --smoke check-launcher
@@ -26,6 +27,8 @@ The desktop checks use disposable copies under `target/extension-runs/<name>`. T
 The scripted provider in [fixture.py](fixture.py) emits ordinary tool calls. The agent host must advertise the private authoring tool, resolve the page and draft, accept the edits and return the actual rendered report. The fixture supplies the designs from [examples/extensions](../../examples/extensions). No fixture is compiled into the browser. Inspect `events.jsonl`, `app.log`, named screen captures and the disposable profile when a run fails. The coordinates and color probes were verified with a light browser at 1360 × 848 logical pixels, 150% scaling and default fonts. Keep space for the 1360 × 1060 repair check. Some controls depend on font metrics and timing.
 
 The trusted reads test starts with a disconnected reader draft and two saved scripts on the local fixture. It installs through native review, checks the separate default view and read approvals, reads two different story IDs, restarts and verifies the automatic listing. Free text must still prompt. It also checks both auto-load settings, revocation, granting from the first discussion and a change to the saved script before the final restart. It makes no provider requests.
+
+The article variant adds a saved `read_article` tool with a digits-only ID schema and simulates an earlier installation that trusted only the listing and discussions. It checks YOLO from the pending request, a second article without review, Do not trust pausing the old grant and Always allow in Balanced preserving auto-load.
 
 ## Interactive checks
 

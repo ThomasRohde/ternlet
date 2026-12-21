@@ -143,8 +143,8 @@ impl BrowserApp {
             self.permission_save_warning(access == Access::Block, cx);
             return;
         }
-        if access == Access::Trust {
-            self.set_chat_mode(who, Some(Mode::Trusted), cx);
+        if access == Access::Yolo && self.permission_policy(Some(who.owner)).mode == Mode::Ask {
+            self.agents[who.owner].consent.mode = Some(Mode::Balanced);
         }
         self.invalidate_reviews();
         self.set_status_toast(
@@ -252,7 +252,7 @@ impl BrowserApp {
         }
     }
 
-    pub(super) fn yolo_rule(&self, who: Caller, tab: &TabState) -> Option<Uuid> {
+    pub(in crate::browser) fn yolo_rule(&self, who: Caller, tab: &TabState) -> Option<&Rule> {
         self.centre
             .leases
             .iter()
@@ -261,26 +261,107 @@ impl BrowserApp {
                     && l.applies_to(who, Some(tab.binding_epoch))
                     && l.rule.targets(who.actor, tab.permission_site(), None)
             })
-            .map(|l| l.rule.id)
+            .map(|l| &l.rule)
+    }
+
+    pub(in crate::browser) fn trust_level(&self) -> TrustLevel {
+        let who = self.caller(self.active_tab_id);
+        let mode = self.permission_policy(Some(who.owner)).mode;
+        let yolo = self
+            .active_tab()
+            .is_some_and(|tab| self.yolo_rule(who, tab).is_some());
+        TrustLevel::current(mode, yolo)
+    }
+
+    fn select_trust(
+        &mut self,
+        who: Caller,
+        epoch: Uuid,
+        level: TrustLevel,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tab_id != who.owner
+            || self.caller(who.owner) != who
+            || self.active_tab().is_none_or(|t| t.binding_epoch != epoch)
+        {
+            return;
+        }
+        match level {
+            TrustLevel::DoNotTrust => self.set_chat_mode(who, Some(Mode::Ask), cx),
+            TrustLevel::Balanced => self.set_chat_mode(who, Some(Mode::Balanced), cx),
+            TrustLevel::Yolo => {
+                self.trust_current(who, epoch, Lifetime::Conversation, Access::Yolo, None, cx)
+            }
+        }
+        cx.notify();
+    }
+
+    /// The extension and the agent use the same live choice. Selecting a
+    /// level on a review never answers an unrelated request.
+    pub(in crate::browser) fn trust_choices(
+        &self,
+        pending: Option<(u64, u64)>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let who = self.caller(self.active_tab_id);
+        let Some(tab) = self.active_tab() else {
+            return div();
+        };
+        let epoch = tab.binding_epoch;
+        let current = self.trust_level();
+        let available = self.can_automate(who, tab) && !self.application_blocked(tab);
+        let mut choices = div().flex().flex_wrap().gap_1();
+        for level in TrustLevel::ALL {
+            let active = level == current;
+            choices = choices.child(
+                Button::new(SharedString::from(format!("trust-{level:?}")))
+                    .small()
+                    .label(level.label())
+                    .when(active, |b| b.primary())
+                    .when(!active, |b| b.outline())
+                    .disabled(level == TrustLevel::Yolo && !available)
+                    .on_click(cx.listener(move |app, _, win, cx| {
+                        if app.active_tab_id != who.owner
+                            || app.caller(who.owner) != who
+                            || app.active_tab().is_none_or(|t| t.binding_epoch != epoch)
+                            || pending.is_some_and(|key| !app.current_extension_request(key))
+                        {
+                            return;
+                        }
+                        app.select_trust(who, epoch, level, cx);
+                        if let Some(key) = pending
+                            && level == TrustLevel::Yolo
+                        {
+                            app.continue_extension_read(key, win, cx);
+                        }
+                    })),
+            );
+        }
+        div().flex().flex_col().gap_1()
+            .child(choices)
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                if !available {
+                    "YOLO needs an available website tool on this tab."
+                } else if pending.is_some() {
+                    "YOLO runs this request and lets the agent and extensions use current site tools without asking. Scripts can send data or delete work."
+                } else {
+                    "YOLO lets the agent and extensions use current site tools without asking. Scripts can send data or delete work."
+                }))
     }
 
     pub(in crate::browser) fn permission_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity().clone();
         let who = self.caller(self.active_tab_id);
         let p = self.permission_policy(Some(who.owner));
-        let mode = p.mode;
-        let inherited = self.agent().consent.mode.is_none();
         let badge::Badge {
             app,
             trusted,
             yolo,
             available_yolo,
         } = self.composer_badge(who, &p);
-        let label = if yolo.is_some() && mode != Mode::Ask {
-            "YOLO"
-        } else {
-            mode.label()
-        };
+        let level = TrustLevel::current(p.mode, yolo.is_some());
+        let label = level.label();
+        let epoch = self.active_tab().map(|t| t.binding_epoch);
         let tooltip = app.as_ref().map_or_else(
             || format!("Agent permissions · {label}"),
             |(key, _, status, _)| format!("Agent permissions · {label}\n{key}\n{status}"),
@@ -305,95 +386,32 @@ impl BrowserApp {
                 let mut m = menu
                     .min_w(px(258.))
                     .max_w(px(300.))
-                    .label("Agent permissions · This chat");
-                for v in Mode::ALL {
+                    .label("Agent and extensions · This tab");
+                if let Some((scope, _, _, _)) = &app {
+                    m = m.label(scope.strip_prefix("https://").unwrap_or(scope).to_string());
+                }
+                let available = available_yolo && app.as_ref().is_some_and(|a| a.3);
+                for choice in TrustLevel::ALL {
                     let e = entity.clone();
-                    let text = match v {
-                        Mode::Balanced => "Balanced  ·  Recommended",
-                        Mode::Custom => "Custom…",
-                        _ => v.label(),
-                    };
                     m = m.item(
-                        PopupMenuItem::new(text)
-                            .checked(v == mode && (yolo.is_none() || mode == Mode::Ask))
-                            .on_click(move |_, win, cx| {
-                                e.update(cx, |app, cx| {
-                                    if app.active_tab_id != who.owner
-                                        || app.caller(who.owner) != who
-                                    {
-                                        return;
-                                    }
-                                    app.set_chat_mode(who, Some(v), cx);
-                                    if v == Mode::Custom {
-                                        app.open_permission_manager(win, cx);
-                                    }
-                                })
+                        PopupMenuItem::new(choice.label())
+                            .checked(choice == level)
+                            .disabled(choice == TrustLevel::Yolo && !available)
+                            .on_click(move |_, _, cx| {
+                                if let Some(epoch) = epoch {
+                                    e.update(cx, |app, cx| {
+                                        app.select_trust(who, epoch, choice, cx)
+                                    });
+                                }
                             }),
                     );
                 }
-                if !inherited {
-                    let e = entity.clone();
-                    m = m.item(PopupMenuItem::new("Use default").on_click(move |_, _, cx| {
-                        e.update(cx, |app, cx| app.set_chat_mode(who, None, cx))
-                    }));
-                }
-                if let Some((scope, epoch, status, available)) = &app {
-                    let epoch = *epoch;
+                if available {
                     m = m
-                        .separator()
-                        .label("Current application")
-                        .label(scope.strip_prefix("https://").unwrap_or(scope).to_string())
-                        .label(status.clone());
-                    if let Some(id) = yolo {
-                        let e = entity.clone();
-                        m = m.item(PopupMenuItem::new("Turn off YOLO").on_click(
-                            move |_, win, cx| e.update(cx, |app, cx| app.revoke_rule(id, win, cx)),
-                        ));
-                    } else if *available
-                        && available_yolo
-                        && scope.strip_prefix("https://").unwrap_or(scope).len() <= 38
-                    {
-                        let e = entity.clone();
-                        m =
-                            m.separator()
-                                .label("Current tools can send local data")
-                                .label("and delete or publish without asking.")
-                                .item(
-                                    PopupMenuItem::new("Enable YOLO for this app and chat")
-                                        .on_click(move |_, _, cx| {
-                                            e.update(cx, |app, cx| {
-                                                app.trust_current(
-                                                    who,
-                                                    epoch,
-                                                    Lifetime::Conversation,
-                                                    Access::Yolo,
-                                                    None,
-                                                    cx,
-                                                );
-                                            })
-                                        }),
-                                )
-                                .separator();
-                    }
-                    if *available
-                        && who.actor.identified()
-                        && scope.strip_prefix("https://").unwrap_or(scope).len() <= 38
-                    {
-                        if mode != Mode::Trusted {
-                            m = m.label("Trust sets this chat to Trusted");
-                        }
-                        for (label, life) in [
-                            ("Trust for browser session", Lifetime::Session),
-                            ("Always trust this app", Lifetime::Profile),
-                        ] {
-                            let e = entity.clone();
-                            m = m.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                                e.update(cx, |app, cx| {
-                                    app.trust_current(who, epoch, life, Access::Trust, None, cx);
-                                })
-                            }));
-                        }
-                    }
+                        .label("YOLO runs site tools and scripts.")
+                        .label("They can send data or delete work.");
+                } else {
+                    m = m.label("YOLO needs available site tools.");
                 }
                 let e = entity.clone();
                 m.separator().item(
@@ -528,7 +546,6 @@ impl BrowserApp {
         let kind = who.actor.kind;
         let p = self.permission_policy(Some(owner));
         let mode = p.mode;
-        let chat = self.agent().consent.mode;
         let agent = p.profile.agents.get(&kind).copied();
         let private = self.active_tab().is_none_or(|t| t.is_inprivate);
         let mut body = div()
@@ -539,34 +556,35 @@ impl BrowserApp {
             .child(
                 div()
                     .text_color(theme.muted_foreground)
-                    .child("Tools set access. These rules control what can run within it."),
+                    .child("Agent and extensions · This tab"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().font_semibold().child(format!(
-                        "{} · {}",
-                        kind.short_label(),
-                        mode.label()
-                    )))
-                    .child(
-                        div()
-                            .text_color(theme.muted_foreground)
-                            .child(mode.description()),
-                    ),
-            );
+            .child(self.trust_choices(None, cx))
+            .when(
+                self.agent().consent.mode.is_some() || self.trust_level() == TrustLevel::Yolo,
+                |d| {
+                    d.child(
+                        Button::new("reset-chat-trust")
+                            .small()
+                            .outline()
+                            .label("Use defaults")
+                            .on_click(
+                                cx.listener(move |app, _, _, cx| app.set_chat_mode(who, None, cx)),
+                            ),
+                    )
+                },
+            )
+            .when(!private, |d| {
+                d.child(div().font_semibold().child("Defaults for new chats"))
+            });
         let mut defaults = div().flex().flex_col().gap_1();
         for (i, (caption, current)) in [
-            ("This conversation".to_string(), chat),
             (format!("{} default", kind.short_label()), agent),
             ("Profile default".into(), Some(p.profile.mode)),
         ]
         .into_iter()
         .enumerate()
         {
-            if private && i > 0 {
+            if private {
                 continue;
             }
             let entity = cx.entity().clone();
@@ -584,14 +602,8 @@ impl BrowserApp {
                             .dropdown_caret(true)
                             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                                 let mut m = menu.min_w(px(170.));
-                                for next in [
-                                    None,
-                                    Some(Mode::Ask),
-                                    Some(Mode::Balanced),
-                                    Some(Mode::Trusted),
-                                    Some(Mode::Custom),
-                                ] {
-                                    if next.is_none() && i == 2 {
+                                for next in [None, Some(Mode::Ask), Some(Mode::Balanced)] {
+                                    if next.is_none() && i == 1 {
                                         continue;
                                     }
                                     let e = entity.clone();
@@ -607,8 +619,7 @@ impl BrowserApp {
                                                     }
                                                     let previous = app.settings.permissions.clone();
                                                     match i {
-                                                        0 => app.set_chat_mode(who, next, cx),
-                                                        1 => {
+                                                        0 => {
                                                             if let Some(mode) = next {
                                                                 app.settings
                                                                     .permissions
@@ -628,7 +639,7 @@ impl BrowserApp {
                                                             }
                                                         }
                                                     }
-                                                    if i != 0 && !app.save_settings() {
+                                                    if !app.save_settings() {
                                                         app.settings.permissions = previous;
                                                         app.permission_save_warning(false, cx);
                                                     }
@@ -732,14 +743,14 @@ impl BrowserApp {
                 }
                 let mut actions = div().flex().flex_wrap().gap_1();
                 for (i, (title, life, access)) in [
-                    ("Trust session", Lifetime::Session, Access::Trust),
-                    ("Always trust", Lifetime::Profile, Access::Trust),
+                    ("Edits this session", Lifetime::Session, Access::Edits),
+                    ("Always allow edits", Lifetime::Profile, Access::Edits),
                     ("Block for agent", Lifetime::Profile, Access::Block),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    if access == Access::Trust && tab.tools.is_empty() {
+                    if access == Access::Edits && tab.tools.is_empty() {
                         continue;
                     }
                     actions = actions.child(
@@ -772,7 +783,7 @@ impl BrowserApp {
                 ));
                 if !tab.tools.is_empty() {
                     current=current.child(div().text_color(theme.muted_foreground)
-                        .child(format!("Trust sets this chat to Trusted for {}. Only the current {} tools qualify. Destructive and sensitive calls still ask.",kind.short_label(),tab.tools.len())));
+                        .child("Edit permissions apply to ordinary changes in Balanced. Do not trust asks every time."));
                 }
             }
             body = body.child(current);

@@ -737,7 +737,7 @@ impl BrowserApp {
                         )
                         .child(div().text_color(muted).child(format!(
                             "{} · {}",
-                            self.permission_policy(Some(tab.id)).mode.label(),
+                            self.trust_level().label(),
                             self.app_status(tab)
                         ))),
                 )

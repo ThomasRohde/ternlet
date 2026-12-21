@@ -2,8 +2,8 @@
 //! boundary has already established. No secrets, tool arguments or consent
 //! tokens are persisted. An Allow decision is never an execution credential.
 mod effects;
-pub(crate) use effects::{read_script, read_script_call};
 pub use effects::{classify, declared_effect};
+pub(crate) use effects::{read_script, read_script_call};
 
 use agent_host::AgentKind;
 use serde::{Deserialize, Serialize};
@@ -22,21 +22,36 @@ pub enum Mode {
 }
 
 impl Mode {
+    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Ask, Self::Balanced, Self::Trusted, Self::Custom];
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Ask => "Ask",
-            Self::Balanced => "Balanced",
-            Self::Trusted => "Trusted",
-            Self::Custom => "Custom",
+        TrustLevel::current(self, false).label()
+    }
+}
+
+/// One user-facing choice for the agent and installed site extensions.
+/// Legacy profiles retain their exact rules. YOLO is always a live grant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TrustLevel {
+    DoNotTrust,
+    Balanced,
+    Yolo,
+}
+
+impl TrustLevel {
+    pub const ALL: [Self; 3] = [Self::DoNotTrust, Self::Balanced, Self::Yolo];
+    pub fn current(mode: Mode, yolo: bool) -> Self {
+        match mode {
+            Mode::Ask => Self::DoNotTrust,
+            _ if yolo => Self::Yolo,
+            _ => Self::Balanced,
         }
     }
-    pub fn description(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Ask => "Review every tool call",
-            Self::Balanced => "Allow ordinary reads • Recommended",
-            Self::Trusted => "Allow edits in apps you trust",
-            Self::Custom => "Choose which operations can run",
+            Self::DoNotTrust => "Do not trust",
+            Self::Balanced => "Balanced",
+            Self::Yolo => "YOLO",
         }
     }
 }
@@ -163,6 +178,18 @@ pub fn chat_tool(tool: &ToolDescriptor) -> bool {
         && !matches!(tool.source, webmcp_protocol::ToolSource::DeclarativeForm)
 }
 
+pub fn yolo_tool(tool: &ToolDescriptor) -> bool {
+    chat_tool(tool) || read_script(tool)
+}
+
+pub fn website_effect(tool: &ToolDescriptor, args: &serde_json::Value) -> Effect {
+    if read_script_call(tool, args) {
+        Effect::ScriptRead
+    } else {
+        classify(tool, args)
+    }
+}
+
 /// A block follows a name even if the page re-registers it. A positive
 /// rule covers only the definitions that were visible when it was given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +228,11 @@ impl Rule {
         let definitions: BTreeMap<_, _> = registered
             .iter()
             .filter(|t| tool.is_none_or(|name| name == t.name) && access != Access::Block)
-            .filter(|t| !access.live_only() || chat_tool(t))
+            .filter(|t| match access {
+                Access::Yolo => yolo_tool(t),
+                Access::Share(_) => chat_tool(t),
+                _ => true,
+            })
             .map(|t| (t.name.clone(), signature(t)))
             .collect();
         if access != Access::Block && definitions.is_empty() {
@@ -349,6 +380,7 @@ pub enum Area {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Read,
+    ScriptRead,
     Edit,
     Destructive,
     External,
@@ -364,6 +396,7 @@ impl Effect {
     pub fn label(self) -> &'static str {
         match self {
             Self::Read => "Read",
+            Self::ScriptRead => "Runs saved JavaScript",
             Self::Edit => "Change",
             Self::Destructive => "Potentially destructive",
             Self::External => "May send data or affect another service",
@@ -525,7 +558,11 @@ impl Policy<'_> {
                     let Some(reg) = request.registration else {
                         continue;
                     };
-                    if request.area != Area::Website || reg.source.is_custom() {
+                    if request.area != Area::Website
+                        || (reg.source.is_custom()
+                            && (request.effect != Effect::ScriptRead
+                                || rule.access != Access::Yolo))
+                    {
                         continue;
                     }
                     if !rule.covers(reg) {
@@ -534,7 +571,7 @@ impl Policy<'_> {
                     }
                     // Finish scanning for blocks even after finding a grant.
                     if rule.access.live_only() {
-                        if lifetime == Lifetime::Conversation && chat_tool(reg) {
+                        if lifetime == Lifetime::Conversation && yolo_tool(reg) {
                             match rule.access {
                                 Access::Yolo => live_grant = Some("YOLO for this app and chat"),
                                 Access::Share(effect)
@@ -601,7 +638,7 @@ impl Policy<'_> {
             other => return Confirm(other.label()),
         }
         if self.mode == Mode::Ask {
-            return Ask("Ask mode reviews every operation");
+            return Ask("Do not trust reviews every operation");
         }
         if let Some(why) = grant {
             return Allow(why);

@@ -96,14 +96,14 @@ Start with the site's actual descriptors. The following entries are drawn from [
 ]
 ```
 
-Each `reads` entry is one fixed JSON argument object of at most 1,024 bytes. Up to eight are allowed per native read tool. Native reads with exactly matching inputs and a read classification may run without a per-call prompt. Other arguments need confirmation. Changes need `write:true` and confirmation. A saved site tool must declare `custom:true` and asks by default. Custom and write operations cannot declare `reads` in the manifest.
+Each `reads` entry is one fixed JSON argument object of at most 1,024 bytes. Up to eight are allowed per native read tool. In Balanced, native reads with exactly matching inputs and a read classification may run without a per-call prompt. Other arguments need confirmation. Changes need `write:true` and confirmation. A saved site tool must declare `custom:true` and asks by default. Custom and write operations cannot declare `reads` in the manifest.
 
 ## Trusted reads
 
 The user can choose **Trust reads…** on an eligible request from an installed extension. Ternlet lists all eligible scripts in its own review. This choice cannot be requested in a manifest, set by an agent or exported. An extension should handle missing access, declines and expired requests normally.
 
 - Use the actual named, explicitly read-only saved tools for the approved site. A name such as `list_stories` or `get_item` and a read hint alone never authorize execution. Writes, external or ambiguous actions and complex schemas do not qualify.
-- Calls may use an empty object or up to 16 declared inputs. Identifiers named `id` or ending in `_id` can be nonnegative safe integers or decimal strings of 1–20 digits, according to the schema. Numeric pagination and size limits can include `page`, `pages`, `page_size`, `per_page`, `offset`, `limit`, `count`, `max_items`, `max_results`, `max_comments`, `max_chars` and `max_depth`. Use nonnegative safe integers within declared bounds. Other arguments still require review or are refused.
+- Calls may use an empty object or up to 16 declared inputs. Identifiers named `id` or ending in `_id` can be nonnegative safe integers or decimal strings of 1–20 digits, according to the schema. String ID schemas may use the exact patterns `^[0-9]+$` or `^\d+$`. Numeric pagination and size limits can include `page`, `pages`, `page_size`, `per_page`, `offset`, `limit`, `count`, `max_items`, `max_results`, `max_comments`, `max_chars` and `max_depth`. Use nonnegative safe integers within declared bounds. Other arguments still require review or are refused.
 - For optional **Trust & auto-load**, provide a dedicated visible, enabled button with a unique, stable ID and label outside a form. Have its click handler call the read with `{}` synchronously, then display the result. For example, `load.onclick = async () => show(await ternlet.site.callTool("list_stories", {}))`. Keep unrelated actions off this button. After approval, Ternlet can activate this same button once when the extension opens or connects to a new page. This also works for existing readers. The user can turn off auto-load in **Manage extension**. See [the review and its limits](security.md#trusted-reads).
 
 ## Request limits

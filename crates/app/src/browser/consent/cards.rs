@@ -352,7 +352,11 @@ impl BrowserApp {
             && review.area == Area::Website
         {
             let access = if read { Access::Reads } else { Access::Edits };
-            if yolo && disclosure && review.effect.can_share() {
+            if yolo
+                && disclosure
+                && review.effect.can_share()
+                && self.permission_policy(review.caller.map(|c| c.owner)).mode != Mode::Ask
+            {
                 why.push_str(
                     " Always · chat lets this tool receive future arguments, including local data.",
                 );
@@ -600,9 +604,9 @@ impl BrowserApp {
                         let entity = entity.clone();
                         let cid = cid.clone();
                         menu.min_w(px(266.))
-                            .label("This agent, app and chat")
-                            .label("Current tools can send local data")
-                            .label("and delete or publish without asking.")
+                            .label("Agent and extensions · This tab")
+                            .label("Site tools and saved scripts can")
+                            .label("send data or delete work.")
                             .separator()
                             .item(PopupMenuItem::new("Allow and enable YOLO").on_click(
                                 move |_, win, cx| {

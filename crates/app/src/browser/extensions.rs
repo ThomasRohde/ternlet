@@ -47,6 +47,7 @@ struct Confirmation {
 
 struct Running {
     run: u64,
+    trust_open: bool,
     id: Uuid,
     version: u64,
     manifest: Manifest,
@@ -456,6 +457,7 @@ impl BrowserApp {
             started: false,
             writes: Default::default(),
             last_site: None,
+            trust_open: false,
             pending_start: true,
             approved_start: None,
             call: None,
@@ -554,6 +556,7 @@ impl BrowserApp {
             p.binding = binding;
             p.pending_start = binding.is_some();
             p.approved_start = None;
+            p.trust_open = false;
             p.fields = None;
             p.inspect = None;
             if let Some(call) = p.call.take() {

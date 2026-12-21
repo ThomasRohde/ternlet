@@ -12,7 +12,7 @@ Propose one read-only tool for the visible catalog. Return each displayed itemâ€
 
 Read the proposed script, site address and scope before installing. Decline if you cannot verify what it does. Inspect **JavaScript source** on a saved tool and use **Refine** to request a change.
 
-For an installed site extension, you can [trust specific reads](extensions#load-stories-automatically) after reviewing its scripts. The choice applies only to that installation. An agent still needs its own approval to run saved JavaScript.
+In Balanced, an installed extension can [remember specific reads](extensions#load-stories-automatically). Those saved approvals apply only to that installation. [YOLO](agents/trust) also lets the agent use eligible saved read scripts in this chat. Code installation still requires review.
 
 ## Choose a tool set
 

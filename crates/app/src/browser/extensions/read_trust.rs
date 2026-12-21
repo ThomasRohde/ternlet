@@ -10,6 +10,7 @@ use crate::{
 pub(super) struct Review {
     pub ticket: Uuid,
     pub trust: ReadTrust,
+    pub addition: Option<String>,
     pub since: Option<Instant>,
     pub code: bool,
     revision: u64,
@@ -34,6 +35,25 @@ fn button(input: &Value, tool: &str) -> Option<StartRead> {
         enabled: false,
     };
     start.valid().then_some(start)
+}
+
+// A newer browser may recognize more read schemas than the version that
+// recorded the grant. Keep every original pin, without granting new ones.
+fn still_eligible(trust: &ReadTrust, eligible: &Pins) -> bool {
+    trust
+        .tools
+        .iter()
+        .all(|(name, pin)| eligible.get(name) == Some(pin))
+}
+
+fn extend_reads(previous: &ReadTrust, eligible: &Pins, name: &str) -> Option<ReadTrust> {
+    if !still_eligible(previous, eligible) || previous.tools.contains_key(name) {
+        return None;
+    }
+    let mut next = previous.clone();
+    next.tools
+        .insert(name.to_owned(), eligible.get(name)?.clone());
+    Some(next)
 }
 
 impl BrowserApp {
@@ -67,18 +87,28 @@ impl BrowserApp {
         if tools.get(&t.name) != Some(&signature(t)) {
             return None;
         }
-        // Someone who allowed the listing once can still choose auto-load
-        // while reviewing the first discussion in this same document.
-        let on_open = button(input, &t.name).or_else(|| {
-            p.approved_start
-                .as_ref()
-                .filter(|s| tools.contains_key(&s.tool))
-                .cloned()
-        });
+        let (trust, addition) =
+            if let Some(previous) = self.extensions.library.trusted_reads(p.key()) {
+                (
+                    extend_reads(previous, &tools, &t.name)?,
+                    Some(t.name.clone()),
+                )
+            } else {
+                // Someone who allowed the listing once can still choose auto-load
+                // while reviewing the first discussion in this same document.
+                let on_open = button(input, &t.name).or_else(|| {
+                    p.approved_start
+                        .as_ref()
+                        .filter(|s| tools.contains_key(&s.tool))
+                        .cloned()
+                });
+                (ReadTrust { tools, on_open }, None)
+            };
         Some(Review {
             ticket: Uuid::new_v4(),
             revision: self.extensions.library.get(p.id).ok()?.revision,
-            trust: ReadTrust { tools, on_open },
+            trust,
+            addition,
             since: None,
             code: false,
         })
@@ -95,7 +125,9 @@ impl BrowserApp {
         };
         trust.tools.get(&t.name) == Some(&signature(t))
             && read_script_call(t, args)
-            && self.installed_reads(p).as_ref() == Some(&trust.tools)
+            && self
+                .installed_reads(p)
+                .is_some_and(|tools| still_eligible(trust, &tools))
     }
 
     pub(super) fn choose_reads(
@@ -115,6 +147,7 @@ impl BrowserApp {
             .ok_or(changed)?;
         if c.created.elapsed() >= Duration::from_secs(40)
             || c.epoch != p.epoch
+            || self.trust_level() != crate::permissions::TrustLevel::Balanced
             || !self.extension_current(p)
         {
             return Err(changed.into());
@@ -132,13 +165,16 @@ impl BrowserApp {
             if self.pinned_tool(p, &t.name)? != t
                 || current.revision != review.revision
                 || current.trust != review.trust
-                || (auto_load && review.trust.on_open.is_none())
+                || current.addition != review.addition
+                || (auto_load && (review.trust.on_open.is_none() || review.addition.is_some()))
             {
                 return Err(changed.into());
             }
             let (run, id) = (p.run, c.id);
             let mut trust = current.trust;
-            if let Some(start) = &mut trust.on_open {
+            if current.addition.is_none()
+                && let Some(start) = &mut trust.on_open
+            {
                 start.enabled = auto_load;
             }
             self.extensions
@@ -146,7 +182,9 @@ impl BrowserApp {
                 .set_trusted_reads(p.key(), review.revision, Some(trust))?;
             self.answer_extension(run, id, true, win, cx);
             self.set_status_toast(
-                if auto_load {
+                if current.addition.is_some() {
+                    "Read added. Auto-load is unchanged."
+                } else if auto_load {
                     "Reads trusted. Auto-load is on."
                 } else {
                     "Reads trusted for this extension"
@@ -187,6 +225,10 @@ impl BrowserApp {
         }) else {
             return;
         };
+        if self.trust_level() == crate::permissions::TrustLevel::DoNotTrust {
+            self.extensions.panel.as_mut().unwrap().pending_start = false;
+            return;
+        }
         let start = self
             .extensions
             .library
@@ -231,6 +273,77 @@ mod tests {
         }))
         .unwrap();
         spec.to_descriptor("https://news.ycombinator.com")
+    }
+
+    #[::core::prelude::v1::test]
+    fn article_reader_accepts_explicit_digit_patterns_without_generalizing_to_text() {
+        let mut article = read(
+            "read_article",
+            json!({
+                "type":"object", "required":["id"], "properties":{
+                    "id":{"type":"string","pattern":"^[0-9]+$","description":"Item id (digits)."},
+                    "max_chars":{"type":"integer","minimum":1000,"maximum":100000}
+                }
+            }),
+        );
+        for pattern in ["^[0-9]+$", r"^\d+$"] {
+            article.input_schema["properties"]["id"]["pattern"] = json!(pattern);
+            let args = json!({"id":"50988103"});
+            assert!(read_script_call(&article, &args));
+            assert!(matches!(classify(&article, &args), Effect::Mandatory(_)));
+            assert!(read_script_call(
+                &article,
+                &json!({"id":"1","max_chars":1000})
+            ));
+            for input in [
+                json!({}),
+                json!({"id":23}),
+                json!({"id":"23\n"}),
+                json!({"id":"12px"}),
+                json!({"id":"123456789012345678901"}),
+                json!({"id":"1","max_chars":999}),
+                json!({"id":"1","url":"https://example.test"}),
+            ] {
+                assert!(!read_script_call(&article, &input), "{input}");
+            }
+        }
+        for pattern in [json!(".*"), json!("^[0-9]{2}$"), json!(null)] {
+            article.input_schema["properties"]["id"]["pattern"] = pattern;
+            assert!(!read_script_call(&article, &json!({"id":"23"})));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn adding_an_article_read_keeps_previous_pins_and_the_startup_choice() {
+        let mut eligible = Pins::from([
+            ("list_stories".into(), "feed".into()),
+            ("get_item".into(), "story".into()),
+        ]);
+        let mut saved = ReadTrust {
+            tools: eligible.clone(),
+            on_open: Some(StartRead {
+                tool: "list_stories".into(),
+                button: "load".into(),
+                label: "Load stories".into(),
+                enabled: true,
+            }),
+        };
+        eligible.insert("read_article".into(), "article".into());
+        eligible.insert("another_read".into(), "extra".into());
+        assert!(still_eligible(&saved, &eligible));
+        assert!(!saved.tools.contains_key("read_article"));
+        for enabled in [true, false] {
+            saved.on_open.as_mut().unwrap().enabled = enabled;
+            let extended = extend_reads(&saved, &eligible, "read_article").unwrap();
+            assert_eq!(extended.tools.len(), 3);
+            assert_eq!(extended.tools["read_article"], "article");
+            assert!(!extended.tools.contains_key("another_read"));
+            assert_eq!(extended.on_open, saved.on_open);
+            assert!(still_eligible(&extended, &eligible));
+        }
+        eligible.insert("get_item".into(), "changed".into());
+        assert!(!still_eligible(&saved, &eligible));
+        assert!(extend_reads(&saved, &eligible, "read_article").is_none());
     }
 
     #[::core::prelude::v1::test]

@@ -51,6 +51,102 @@ fn rule(access: Access) -> Rule {
 }
 
 #[test]
+fn three_levels_share_only_live_eligible_script_reads() {
+    use webmcp_protocol::CustomToolSpec;
+    assert_eq!(
+        TrustLevel::ALL.map(TrustLevel::label),
+        ["Do not trust", "Balanced", "YOLO"]
+    );
+    assert_eq!(TrustLevel::current(Mode::Ask, true), TrustLevel::DoNotTrust);
+    assert_eq!(TrustLevel::current(Mode::Balanced, true), TrustLevel::Yolo);
+    assert_eq!(
+        TrustLevel::current(Mode::Balanced, false),
+        TrustLevel::Balanced
+    );
+
+    let spec: CustomToolSpec = serde_json::from_value(json!({
+        "name":"read_article","description":"Read article","code":"return args.id",
+        "annotations":{"readOnlyHint":true,"destructiveHint":false},
+        "inputSchema":{"type":"object","required":["id"],"properties":{
+            "id":{"type":"string","pattern":"^[0-9]+$"}
+        }}
+    }))
+    .unwrap();
+    let t = spec.to_descriptor(APP);
+    let owner = caller();
+    let binding = Some(Uuid::new_v4());
+    let leases = [Lease {
+        lifetime: Lifetime::Conversation,
+        owner,
+        binding,
+        rule: Rule::capture(
+            actor(),
+            site(),
+            APP,
+            Access::Yolo,
+            None,
+            std::slice::from_ref(&t),
+        )
+        .unwrap(),
+    }];
+    let mut profile = Profile::default();
+    let mut policy = Policy {
+        mode: Mode::Balanced,
+        profile: &profile,
+        leases: &[],
+        denied: &BTreeSet::new(),
+    };
+    let r = Request {
+        binding,
+        effect: website_effect(&t, &json!({"id":"50988103"})),
+        ..page(owner, &t)
+    };
+    assert_eq!(r.effect, Effect::ScriptRead);
+    assert!(!policy.decide(r).automatic());
+    policy.leases = &leases;
+    assert!(policy.decide(r).automatic());
+    let mut edited = spec;
+    edited.code = "return document.title".into();
+    let changed = edited.to_descriptor(APP);
+    assert_ne!(signature(&changed), signature(&t));
+    for other in [
+        Request {
+            effect: website_effect(&t, &json!({"id":"text"})),
+            ..r
+        },
+        Request {
+            registration: Some(&changed),
+            ..r
+        },
+        Request {
+            binding: Some(Uuid::new_v4()),
+            ..r
+        },
+        Request {
+            caller: Some(caller()),
+            ..r
+        },
+        Request { caller: None, ..r },
+        Request {
+            area: Area::Canvas,
+            ..r
+        },
+    ] {
+        assert!(!policy.decide(other).automatic());
+    }
+    policy.mode = Mode::Ask;
+    assert!(!policy.decide(r).automatic());
+    profile.rules.push(rule(Access::Block));
+    let blocked = Policy {
+        mode: Mode::Balanced,
+        profile: &profile,
+        leases: &leases,
+        denied: &BTreeSet::new(),
+    };
+    assert!(blocked.decide(r).blocked());
+}
+
+#[test]
 fn sensitive_follow_up_needs_explicit_tool_and_effect_permission() {
     let owner = caller();
     let next = Caller {

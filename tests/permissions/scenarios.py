@@ -44,7 +44,8 @@ class Permissions(Journey):
 
     def trust(self):
         self.do("click 319 16", "wait 1.1", "click 1278 747", "wait .3", "snap menu",
-                "click 1100 655", "wait .5", "snap trusted")
+                "click 1160 719", "wait .5", "snap access",
+                "click 999 538", "wait .5", "snap trusted", "click 1338 175")
 
     def clipboard(self):
         # Decline every request. Never set, capture or check the contents of
@@ -99,6 +100,8 @@ class Permissions(Journey):
             self.send("Replace one passage.")
             self.request()
             self.request()
+            # Website edit permissions do not authorize a local file change.
+            self.do("wait .6", "snap folder-edit", "click 1004 320")
             self.request(True)
             self.sent("Updated.")
             assert path.read_bytes() == changed and changed != original
@@ -277,7 +280,7 @@ class Permissions(Journey):
     def browser_reads(self):
         with self.open("--site"):
             self.do("click 319 16", "wait 1.1", "click 1278 747", "wait .3",
-                    "click 1171 343", "wait .5", "snap ask")
+                    "click 1171 578", "wait .5", "snap ask")
             for label, name, args in [
                 ("settings", "ternlet_describe", {"topic": "settings"}),
                 ("selector", "browser_inspect_dom", {"selector": "#ticket", "maxNodes": 12}),
@@ -300,7 +303,7 @@ class Permissions(Journey):
     def yolo(self):
         with self.open("--site"):
             self.do("click 319 16", "wait 1.1", "click 1278 747", "wait .3", "snap menu",
-                    "click 1170 594", "wait .4", "snap enabled")
+                    "click 1170 633", "wait .4", "snap enabled")
             self.plan(dict(tool="harbour_update", args={"op": "remove", "reference": "FIRST"}),
                       dict(text="First task.", contains=["Fixture ran"]))
             self.send("Simulate removal on the test page.")
@@ -353,7 +356,7 @@ class Permissions(Journey):
             # The fixture only changes the page title, even for this simulated removal.
             start("harbour_update", "AUTOMATIC", op="remove")
             completed("AUTOMATIC")
-            self.do("click 1278 747", "wait .3", "snap yolo", "snap latest", "click 1140 627", "wait .4")
+            self.do("click 1278 747", "wait .3", "snap yolo", "snap latest", "click 1140 605", "wait .4")
             self.plan(action("harbour_quote", "NEVER"), dict(text="Declined.", contains=["User declined"]))
             self.send("Repeat the sibling tool after revoking YOLO.")
             self.request()

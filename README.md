@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.26.2](https://img.shields.io/badge/Version-1.26.2-22C55E)](#windows-installer--release)
+[![Version 1.26.3](https://img.shields.io/badge/Version-1.26.3-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,9 +19,9 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.26.2 · [Load stories automatically with trusted extension reads](#ternlet-extensions)**
+**New in v1.26.3 · [One trust menu for agents and site extensions](#agent-permissions)**
 
-**[Give a site extension the whole tab](#ternlet-extensions) · [Remember tool approvals and enable YOLO for one app and chat](#agent-permissions)**
+**[Open a reader and load stories automatically](#ternlet-extensions) · [Remember approvals and use YOLO for one app and chat](#agent-permissions)**
 
 **[Find answers in the built-in handbook and Ask Ternlet](#built-in-help)**
 
@@ -183,11 +183,11 @@ Ask a tool-capable agent to build a self-contained HTML dashboard. Open the gene
 
 ### Agent permissions
 
-Open the shield in the composer. **Balanced** allows ordinary reads and asks before changing a website. Choose **Ask** to review calls individually. For a modelling session, open the application, check its address and choose **Trust for browser session**. This switches the chat to **Trusted** and permits ordinary edits with the tools currently registered there. **Custom** lets you choose categories individually.
+Open the shield beside Send or in an installed site extension to choose **Do not trust**, **Balanced** or **YOLO** for this tab. Do not trust prompts for every tool call. Balanced allows ordinary reads and uses saved rules. For a reader’s **Run saved JavaScript** request, choose **YOLO** to keep reading now or [remember the read in Balanced](help/articles/extensions.md#read-the-main-article).
 
 **Tools** sets what the agent can access. **Agent permissions** determines which operations need a decision. A provider's own **Provider mode** lives in the model menu. In **Manage permissions…**, open **Rules** to revoke access or **Activity** to see why a call ran or stopped.
 
-On eligible website reviews, **Always** saves an ordinary tool permission. After a chat handles local information, **Always · chat** lets the same tool receive future arguments for the same kind of action. **YOLO** lets this agent use the app’s current website tools in this chat without further review, including calls that send local data, delete work or publish changes. Use **Turn off YOLO** in the shield to stop. Blocks, code installation and independent provider approvals still apply.
+On eligible website reviews, **Always** saves an ordinary tool permission. **Always · chat** lets the same tool receive future arguments for the same kind of action, including local information. **YOLO** lets the agent and installed extensions use the app’s current website tools and eligible saved read scripts without asking, including calls that send local data, delete work or publish changes. Choose **Balanced** to stop. Blocks, code installation and provider approvals still apply.
 
 [Permissions guide and Kinetic Studio walkthrough](docs/agent-permissions.md) · [Provider compatibility](docs/agent-permission-providers.md) · [Verification results](docs/agent-permission-verification.md)
 

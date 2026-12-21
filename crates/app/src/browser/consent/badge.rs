@@ -134,10 +134,8 @@ impl BrowserApp {
             Badge {
                 app,
                 trusted,
-                yolo: self.yolo_rule(who, tab),
-                available_yolo: inputs.groups.websites
-                    && !tab.needs_site_access()
-                    && self.can_automate(who, tab),
+                yolo: self.yolo_rule(who, tab).map(|rule| rule.id),
+                available_yolo: !tab.needs_site_access() && self.can_automate(who, tab),
             }
         })
     }

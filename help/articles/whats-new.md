@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.3 · One trust menu for agents and site extensions
+
+Choose [Do not trust, Balanced or YOLO](agents/permissions) from the shield beside **Send** or in an installed site extension. **Do not trust** asks before each tool call and pauses auto-load. **Balanced** uses your saved approvals. **YOLO** lets the agent and installed extensions use eligible tools and saved read scripts for the current site and chat. They can send local data or delete work. Choose **Balanced** to stop.
+
+On a supported reader request, **YOLO** also opens the waiting article. To [remember article reads](extensions#read-the-main-article) in Balanced, choose **Always allow…** and review the new script. Your feed and auto-load settings stay the same.
+
 ## 1.26.2 · Load stories automatically
 
 In an installed Hacker News reader, you can now open the feed and switch between discussions without approving each story. Choose **Load stories → Trust reads… → Show scripts**. Check the website and both scripts. Saved JavaScript runs as you on the site and could make changes.
@@ -14,7 +20,7 @@ Trust applies to the reviewed scripts and this version of the extension in your 
 
 When a trusted app keeps asking **Send arguments**, the conversation has handled local information. Choose [Always · chat](agents/reviews#send-arguments-after-handling-local-information) to let this agent share future arguments with one tool for the same kind of action. For ordinary website reads or edits, **Always** saves the permission across sessions.
 
-To run the app’s current website tools across follow-up prompts, open the shield beside **Send** or choose [YOLO](agents/trust#use-yolo-for-one-app-and-chat) on an eligible review card. Those tools can send local information, delete data or publish changes without another prompt. Choose **Turn off YOLO** in the shield to end the grant early. It expires with the live chat, document or registered tool set.
+To run current website tools across follow-up prompts, choose [YOLO](agents/trust#use-yolo-for-one-app-and-chat) on the shield or an eligible review. These tools can share local information, delete data or publish changes. Choose **Balanced** or **Do not trust** to stop.
 
 ## 1.26.0 · Full-page site extensions
 
@@ -46,7 +52,7 @@ Typing stays responsive with **Page tools** open. Long agent replies take less w
 
 ## 1.23.0 · More control over approvals
 
-Choose **Ask**, **Balanced**, **Trusted** or **Custom** beside the message box. Review recent decisions, revoke saved rules or allow eligible edits for just one task. [Choose a permission mode](agents/permissions).
+Use the shield beside the message box to choose [how tools run](agents/permissions). You can review recent decisions, revoke saved rules or allow eligible edits for just one task.
 
 ## 1.22.1 · Local files and agent attachments
 

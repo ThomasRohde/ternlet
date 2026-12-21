@@ -17,7 +17,7 @@ While connected, a panel can run a native website read automatically for the exa
 
 ## Control trusted reads
 
-In **Manage extension**, find **Trusted reads** to see which saved scripts you approved for this installation.
+In **Manage extension**, find **Trusted reads** to see which saved scripts you approved. The [shield](agents/permissions) sets the current tab’s level. **Do not trust** pauses automatic reads, **Balanced** uses your saved approvals and **YOLO** can run other eligible tools until the chat, page or tools change.
 
 - **Turn off auto-load** keeps the approval and stops Ternlet from running the named button when the extension opens. Choose **Turn on auto-load** to start again.
 - **Stop trusting** turns off auto-load and brings back prompts for those scripts. It leaves the extension installed and your default site view unchanged.

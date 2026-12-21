@@ -6,7 +6,7 @@ mod cards;
 mod manager;
 use crate::permissions::{
     Access, Actor, Area, Caller, Decision, Effect, Lease, Lifetime, Mode, Policy, Request, Rule,
-    Site, chat_tool,
+    Site, TrustLevel, yolo_tool,
 };
 use std::collections::VecDeque;
 use webmcp_protocol::permissions::{application_scope, origin_scope};
@@ -510,11 +510,10 @@ impl BrowserApp {
 
     fn can_automate(&self, who: Caller, tab: &TabState) -> bool {
         who.actor.identified()
-            && self.permission_policy(Some(who.owner)).mode != Mode::Ask
             && !self.is_favorites_tab(tab)
             && !webview_host::canvas::is_canvas(&tab.url)
             && tab.permission_site().key().is_some()
-            && tab.tools.iter().any(chat_tool)
+            && tab.tools.iter().any(yolo_tool)
     }
 
     fn live_choice_available(&self, req: &PendingApproval, tab: &TabState) -> bool {
@@ -524,7 +523,7 @@ impl BrowserApp {
                 .review
                 .caller
                 .is_some_and(|who| self.can_automate(who, tab))
-            && matches!(&req.action, PendingApprovalAction::WebMcp { registration, .. } if chat_tool(registration))
+            && matches!(&req.action, PendingApprovalAction::WebMcp { registration, .. } if yolo_tool(registration))
     }
 
     pub(super) fn remember_choice(
@@ -555,6 +554,7 @@ impl BrowserApp {
             Access::Yolo => !one_tool && self.live_choice_available(req, tab),
             Access::Share(effect) => {
                 one_tool
+                    && self.permission_policy(Some(who.owner)).mode != Mode::Ask
                     && req.review.sensitive
                     && effect == req.review.effect
                     && effect.can_share()
@@ -585,6 +585,9 @@ impl BrowserApp {
             return false;
         };
         if self.store_rule(rule, who, lifetime, req.review.binding) {
+            if access == Access::Yolo && self.permission_policy(Some(who.owner)).mode == Mode::Ask {
+                self.agents[who.owner].consent.mode = Some(Mode::Balanced);
+            }
             return true;
         }
         self.permission_save_warning(access == Access::Block, cx);

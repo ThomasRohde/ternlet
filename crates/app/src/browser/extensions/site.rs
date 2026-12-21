@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     extensions::Tool,
-    permissions::{classify, signature},
+    permissions::{TrustLevel, classify, signature, website_effect},
 };
 
 fn descriptor<'a>(tab: &'a TabState, spec: &Tool) -> ExtResult<&'a ToolDescriptor> {
@@ -201,6 +201,63 @@ impl BrowserApp {
         Ok(value)
     }
 
+    fn extension_yolo(&self, p: &Running, t: &ToolDescriptor, args: &Value) -> bool {
+        p.preview.is_none()
+            && (!t.source.is_custom()
+                || p.manifest
+                    .tools
+                    .iter()
+                    .any(|s| s.name == t.name && !s.write))
+            && self
+                .active_tab()
+                .and_then(|tab| self.yolo_rule(self.caller(tab.id), tab))
+                .is_some_and(|rule| rule.covers(t))
+            && self
+                .review(
+                    Some(self.active_tab_id),
+                    self.active_tab_id,
+                    Area::Website,
+                    website_effect(t, args),
+                    Some(t),
+                )
+                .decision
+                .automatic()
+    }
+
+    pub(in crate::browser) fn current_extension_request(&self, key: (u64, u64)) -> bool {
+        self.extensions.panel.as_ref().is_some_and(|p| {
+            self.extension_visible()
+                && self.extension_current(p)
+                && p.preview.is_none()
+                && p.confirm.as_ref().is_some_and(|c| {
+                    key == (p.run, c.id)
+                        && c.epoch == p.epoch
+                        && c.op == "site.call"
+                        && c.created.elapsed() >= Duration::from_millis(450)
+                        && c.created.elapsed() < Duration::from_secs(40)
+                        && c.registration
+                            .as_ref()
+                            .is_some_and(|t| self.pinned_tool(p, &t.name).ok() == Some(t))
+                })
+        })
+    }
+
+    pub(in crate::browser) fn continue_extension_read(
+        &mut self,
+        key: (u64, u64),
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_extension_request(key)
+            && let Some(p) = self.extensions.panel.as_ref()
+            && let Some(c) = &p.confirm
+            && let Some(t) = &c.registration
+            && self.extension_yolo(p, t, &c.args["args"])
+        {
+            self.answer_extension(key.0, key.1, true, win, cx);
+        }
+    }
+
     pub(super) fn extension_call(
         &mut self,
         id: u64,
@@ -232,12 +289,13 @@ impl BrowserApp {
         {
             return Err("The website is busy. Wait a moment.".into());
         }
-        let ask = spec.write
-            || if spec.custom {
-                !self.trusted_script_call(p, &t, args)
-            } else {
-                !spec.reads.contains(args)
-            };
+        let ask = match self.trust_level() {
+            TrustLevel::DoNotTrust => true,
+            TrustLevel::Yolo if self.extension_yolo(p, &t, args) => false,
+            _ if spec.write => true,
+            _ if spec.custom => !self.trusted_script_call(p, &t, args),
+            _ => !spec.reads.contains(args),
+        };
         if !confirmed && ask {
             let title = format!(
                 "{} · {name}",

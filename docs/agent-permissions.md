@@ -1,6 +1,6 @@
 # Agent permissions
 
-Open the shield beside Send in the agent composer. It shows the permission mode for this chat. For most tasks, start in **Balanced**. To work through a series of edits in a familiar application, check its address in the menu and choose **Trust for browser session**.
+Open the shield beside Send or in an installed site extension. Both use the current agent, tab and live chat. Choose **Balanced** for everyday use.
 
 | Control | What it changes |
 | --- | --- |
@@ -10,22 +10,13 @@ Open the shield beside Send in the agent composer. It shows the permission mode 
 
 ## Choose a mode
 
-Select a mode in the shield menu to change the current conversation. Under **Manage permissions… → Access**, use **Inherit** to return to the agent default, then the profile default. The profile starts in Balanced. Selecting Trusted alone gives no application a grant. A trust command both records the selected application and switches this chat to Trusted. For future chats, select Trusted again or set an appropriate default.
+| Level | Behavior |
+| --- | --- |
+| **Do not trust** | Review each tool request, including ordinary reads. Pause extension auto-load and saved read approvals. |
+| **Balanced** | Allow ordinary reads within existing access and use saved approvals. Review website changes unless covered by an edit rule. |
+| **YOLO** | Run eligible tools and saved read scripts for the current app and chat, including requests that may send private data or delete work. Other operations retain their existing checks. |
 
-| Within existing access | Ask | Balanced | Trusted | Custom |
-| --- | --- | --- | --- | --- |
-| Ordinary browser, website and shared local reads | Review | Automatic | Automatic | Three independent switches |
-| Ordinary website changes with no matching grant | Review | Review | Review | Review |
-| Ordinary website changes covered by an explicit edit rule | Review | Automatic | Automatic | Automatic |
-| Ordinary changes covered only by application trust | Review | Review | Automatic | Enable **Ordinary edits in trusted apps** |
-| Create or edit generated files within their managed workspace | Review | Automatic for eligible changes | Automatic for eligible changes | Generated files switch |
-| Create or patch inside a user folder set to **Allow changes** | Review | Review | Automatic for eligible changes | Folder edits switch |
-| Changes in **Ask before changes** | Review | Review | Review | Review |
-| Changes in **Read only**, unavailable capabilities or matching blocks | Block | Block | Block | Block |
-| Destructive, sensitive, external or uncertain website tools | Review or refuse | Review unless covered by a live exception | Same as Balanced | Same as Balanced |
-| Navigation and privileged operations | Review or refuse | Review or refuse | Review or refuse | Review or refuse |
-
-Custom switches are profile preferences for chats using Custom. An explicit read rule or application trust can enable ordinary reads when the general website reads switch is off. Review the saved exceptions under **Rules**. Changing mode does not delete a grant. Choose **Revoke** if you no longer want it.
+Under **Manage permissions… → Access**, use **Use defaults** to remove a chat override. New chats use the agent default, then the profile default. Fresh profiles use Balanced. Older Trusted and Custom preferences continue to apply their saved exceptions under Balanced. To allow routine website edits for this browser session, choose **Edits this session** under **Access**. Review saved exceptions under **Rules**.
 
 ## Review a request
 
@@ -34,11 +25,11 @@ Press **Ctrl+I** to focus the first waiting review, then use **Tab** and **Enter
 - **Deny** or **Allow once** answers one outstanding request. The details show arguments, the proposed script or the file path and diff as applicable. Page through long proposals. If a provider or the file engine marks its own preview as partial, request smaller steps before approving.
 - **Always** saves a one-tool rule for ordinary reads or edits. **Allow reads** or **Allow edits** offers task and conversation choices for one tool and session or saved rules for the application.
 - **Always · chat** on a local information review allows future arguments to the same tool for the same effect (read, edit or uncertain). This can include information the agent obtains later.
-- **YOLO → Allow and enable YOLO** approves the pending call and the current application tools for this agent and live chat. The shield also offers **Enable YOLO for this app and chat** for short application addresses. This includes local data, destructive operations, external actions and uncertain effects. Check the destination first. Use **Turn off YOLO** in the shield, choose a chat mode or revoke the grant in **Rules**. Other grants remain in effect.
+- **YOLO → Allow and enable YOLO** approves the pending call and the current application tools for this agent and live chat. Select **YOLO** directly in the shield or on a supported extension request. Check the destination first. Select **Balanced** or **Do not trust** to stop, or revoke the grant in **Rules**. Other grants remain in effect.
 - **Block tool** and **Block application** save a restriction for this agent. To block the site across providers, external MCP and built-in Canvas, use **Access → Block for all**. An existing grant can remain underneath a block. Check **Rules** before unblocking.
 - A separate **Provider request** means the provider controls that operation. Ternlet cannot verify its destination as a local tool. Choices depend on the adapter. A provider-session choice belongs to that provider connection and can end when the connection restarts. See [Provider permissions](agent-permission-providers.md).
 
-Both live exceptions require an identified agent, a verified application, the same target binding and matching registered definitions. Neither applies in Ask, to declarative or auto-submit forms, custom tools, built-in Favorites or Canvas, navigation, independent provider requests or local operations.
+Both live exceptions require an identified agent, a verified application, the same target binding and matching registered definitions. Neither applies under Do not trust, to declarative or auto-submit forms, built-in Favorites or Canvas, navigation, independent provider requests or local operations. Only YOLO can include [eligible saved read scripts](extensions/sdk.md#trusted-reads).
 
 ### How long does a choice last?
 
@@ -65,13 +56,14 @@ To withdraw a folder, use **Workspace access → Revoke access**. To withdraw a 
 ## Try a modelling session in Kinetic Studio
 
 1. Open a [new Kinetic Studio project](https://thomasrohde.github.io/kinetic-studio/?new=1) in a regular tab and wait for its tools. Start a fresh conversation, choose Antigravity and leave website tools enabled.
-2. Open the shield. Confirm **thomasrohde.github.io/kinetic-studio** and choose **Trust for browser session**. The project is distinct from `thomasrohde.github.io/ternlet/canvas/`. A check icon indicates active trust. Opening the shield shows the application scope.
+2. Open the shield. Confirm **thomasrohde.github.io/kinetic-studio** and choose **Manage permissions… → Access → Edits this session**. The project is distinct from `thomasrohde.github.io/ternlet/canvas/`.
+
 3. Ask the agent to build a bicycle. Keep local files out of this demonstration so each call can be evaluated as an ordinary modelling operation.
 
 > Use only this blank Kinetic Studio tab's WebMCP tools. Create a detailed model of a professional Tour de France racing bicycle. Include the frame, spoked wheels, drivetrain, drop handlebars, saddle, realistic materials and a suitable camera. Inspect and validate your work and refine the result. Work in a few batches and report the final object count and validation. Do not remove anything, export, navigate, access files or run shell commands.
 
 4. Look for completed inspection, geometry, scene edit and validation calls. Open **Manage permissions… → Activity**. On a supported Antigravity connection, provider requests appear as forwarded and ordinary modelling calls run without another question. A removal inside a batch, an export, a change to an unknown tool or a site confirmation can interrupt the task.
-5. Under **Rules → This app**, revoke the trust grant. New edits will need review unless you separately allowed them. Choose **Use default** in the shield menu to return to the inherited mode.
+5. Under **Rules → This app**, revoke the trust grant. New edits will need review unless you separately allowed them. Choose **Use defaults** under **Access** to return to the inherited mode.
 
 Studio 2.0 can name a shared material with `shareAs`. Ternlet treats this as a possible transfer. Review the arguments before approving once. See the [measured results](agent-permission-verification.md) and [fixture instructions](../tests/permissions/kinetic.md).
 
@@ -79,8 +71,8 @@ Studio 2.0 can name a shared material with `shareAs`. Ternlet treats this as a p
 
 | What you see | Check |
 | --- | --- |
-| A read asks every time | Check Ask mode, Custom switches, the registered definition and whether the operation carries contradictory or uncertain arguments. A declared read can still send data. |
-| Trusted asks about an edit | Confirm the application address and agent, a live trust or edit rule, and the current registration. A rule for one tool never covers a sibling. A new task, restored chat or reload can expire a temporary grant. |
+| A read asks every time | Check Do not trust, saved exceptions, the registered definition and whether the operation carries contradictory or uncertain arguments. A declared read can still send data. |
+| Balanced asks about an edit | Confirm the application address and agent, a live trust or edit rule, and the current registration. A rule for one tool never covers a sibling. A new task, restored chat or reload can expire a temporary grant. |
 | An outgoing data review | This conversation handled local information. Inspect the destination and exact payload. For unrelated web work, use a fresh chat without private context. |
 | A provider asks separately | Inspect **Provider request**. A different adapter version, independent action or existing provider restrictions can prevent forwarding. Do not enable bypass modes. See the [provider matrix](agent-permission-providers.md). |
 | A site refuses a tool or a confirmation appears on the page | Enable the site's own access if appropriate. Page controls, sign-in and gesture requirements remain independent. Check the actual target tab. |
@@ -91,8 +83,8 @@ Studio 2.0 can name a shared material with `shareAs`. Ternlet treats this as a p
 
 1. **Capability and ownership.** The private turn gate checks the requesting agent, tab access, live document and enabled groups. Ternlet resolves the destination before deciding. A tool name, provider summary or visible tab cannot grant access. Private file and document tools never appear on the public endpoint. A profile setting controls public browser reviews separately from any chat override.
 2. **Restrictions.** Unavailable capabilities and denials take precedence. Site-wide and agent-specific blocks win over grants. Built-in tool, folder and document checks can further restrict an operation.
-3. **Required review.** Sensitive outgoing arguments need review unless covered by explicit live sharing or YOLO permission. Navigation keeps its own review. Tool metadata, destructive or external effects, ambiguous requests and specialized checks can require confirmation. Ask cannot weaken a block. Neither a user-approved tool definition nor a read hint proves what a website will do.
-4. **Mode and rules.** After those checks, Ask reviews each operation. Eligible explicit grants apply within their scope in the other modes. Changes to a saved definition require a fresh decision. Mode defaults apply to remaining ordinary calls.
+3. **Required review.** Sensitive outgoing arguments need review unless covered by explicit live sharing or YOLO permission. Navigation keeps its own review. Tool metadata, destructive or external effects, ambiguous requests and specialized checks can require confirmation. Do not trust cannot weaken a block. Neither a user-approved tool definition nor a read hint proves what a website will do.
+4. **Mode and rules.** After those checks, Do not trust reviews each operation. Eligible explicit grants apply within their scope in the other modes. Changes to a saved definition require a fresh decision. Mode defaults apply to remaining ordinary calls.
 5. **Execution.** Only the pending operation receives its answer. The scheduler checks ownership, capabilities, document and registration again when it can dispatch. File version, digest and confinement checks run at the file boundary. A forwarded ACP question carries no approval to this step.
 
 ### Site identity and migration
@@ -103,9 +95,9 @@ Paths preserve case, compare complete segments and ignore query, fragment and th
 
 The WebMCP bridge checks the exact controller URL immediately before starting an invocation, including after any wait for tools. That check includes the query and fragment. Blocks also suppress the matching page in tab discovery and new page context. A profile block applies to external MCP clients and connected Canvas views. It cannot withdraw information already shared.
 
-Session and saved positive rules capture the names and fingerprints of the registrations present when approved. A fingerprint covers the source, name, description, schemas, annotations and submission behavior. A live call also needs its exact registration ID. A website can change its implementation without changing its declarations. Limit trust to applications and providers you know. For custom tools the app binds the code digest and requires review of custom execution.
+Session and saved positive rules capture the names and fingerprints of the registrations present when approved. A fingerprint covers the source, name, description, schemas, annotations and submission behavior. A live call also needs its exact registration ID. A website can change its implementation without changing its declarations. Limit trust to applications and providers you know. For custom tools the app binds the code digest and checks the arguments before using any granted read permission.
 
-Existing `deniedOrigins` keep blocking, including previous case-insensitive matches. Earlier `approvedOrigins` are inactive. Under **Rules**, remove them or open a matching application and choose **Only this app · Reads**. An earlier `autoApproveReadonly` value of false selects Ask. New profiles use Balanced. The profile stores rules and mode preferences. Chats retain their existing content under the [storage policy](storage.md), without pending approvals or live permission grants.
+Existing `deniedOrigins` keep blocking, including previous case-insensitive matches. Earlier `approvedOrigins` are inactive. Under **Rules**, remove them or open a matching application and choose **Only this app · Reads**. An earlier `autoApproveReadonly` value of false selects Do not trust. New profiles use Balanced. The profile stores rules and mode preferences. Chats retain their existing content under the [storage policy](storage.md), without pending approvals or live permission grants.
 
 ### Local and privileged decisions
 

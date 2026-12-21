@@ -29,7 +29,7 @@ When you ask an agent to [build an extension](extensions/build), it can inspect 
 
 [Review the panel’s access](extensions/manage#pause-or-revoke-access) separately. An extension can offer to put a draft in the agent’s message box. You decide whether to send it.
 
-[Trusted reads](extensions#load-stories-automatically) let an installed extension run the saved scripts you reviewed while it is open on a matching site. A script runs with your access to that website and can change it, even if labeled as a read. Choose **Manage extension → Stop trusting** to require approval again. Exporting an extension leaves this choice in your profile.
+[Trusted reads](extensions#load-stories-automatically) let an installed extension run reviewed scripts on a matching site. [YOLO](agents/trust) also permits the agent and installed extensions to run eligible saved read scripts in this tab. Scripts can send data or change the site. Select **Do not trust** to pause automatic calls. **Manage extension → Stop trusting** removes saved read approvals. Exports omit them.
 
 ## Private browsing
 

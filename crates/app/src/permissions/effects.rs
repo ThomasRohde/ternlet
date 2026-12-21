@@ -389,6 +389,13 @@ fn read_parameter(name: &str, prop: &Value) -> bool {
     prop.as_object().is_some_and(|fields| {
         fields.get("enum").is_none_or(Value::is_array)
             && fields.keys().all(|k| {
+                // Some readers declare the same digits-only ID constraint
+                // that read_script_call enforces. Never run a site's regex.
+                if k == "pattern" {
+                    return id
+                        && prop["type"] == "string"
+                        && matches!(prop[k].as_str(), Some("^[0-9]+$" | r"^\d+$"));
+                }
                 matches!(
                     k.as_str(),
                     "type"

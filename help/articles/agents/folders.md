@@ -14,7 +14,7 @@ A conversation supports up to eight folders. The folder indicator shows existing
 
 - **Read only** permits inspection, searches and reading. It blocks changes.
 - **Ask before changes** lets you review each proposed change.
-- **Allow changes** can permit routine edits automatically in Trusted mode. Balanced still asks before changing your files.
+- **Allow changes** makes routine edits eligible for approval. Balanced normally asks before changing your files. Website YOLO gives no additional folder access.
 
 Moving, deleting, clearing or replacing an entire existing user file requires a separate decision even with changes allowed. The review card shows a relative path and, for text edits, the differences. Ask for a smaller change if the preview is partial.
 

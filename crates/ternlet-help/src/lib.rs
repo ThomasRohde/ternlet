@@ -289,6 +289,8 @@ mod tests {
             ),
             ("How do I review permissions?", "agents/permissions"),
             ("YOLO mode", "agents/trust"),
+            ("Do not trust", "agents/permissions"),
+            ("read_article", "extensions"),
             ("Send arguments", "agents/reviews"),
             ("Always chat", "agents/reviews"),
             ("geometry_eval", "agents/reviews"),

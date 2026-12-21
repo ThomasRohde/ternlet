@@ -24,7 +24,7 @@ Even a read can send data to a website. After a chat handles local information, 
 
 On eligible requests, **Always · chat** lets this agent send future arguments, including local information, to this tool for the same kind of operation. For example, approving a read with `geometry_eval` leaves other Kinetic Studio tools subject to review. A new chat, reload or change to the registered tools ends that permission.
 
-To allow the app’s other website tools too, review the risks of [YOLO](agents/trust). Revoke either choice in **Manage permissions… → Rules**.
+To allow the app’s current website tools and eligible saved read scripts, select **YOLO → Allow and enable YOLO**. This can share local information or delete work. [Switch back to Balanced](agents/trust) or revoke a grant in **Manage permissions… → Rules**.
 
 ## Recognize other questions
 
