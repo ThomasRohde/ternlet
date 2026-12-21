@@ -700,6 +700,7 @@ impl BrowserApp {
                     "local_clipboard" => "Read clipboard",
                     "local_artifacts_list" => "List generated files",
                     "local_artifacts_open" => "Request preview",
+                    "local_extension" => "Work on extension",
                     label if label.starts_with("local_document_tool_") => "Local WebMCP",
                     _ => &raw_tool_name,
                 }

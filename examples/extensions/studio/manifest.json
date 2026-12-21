@@ -1,0 +1,34 @@
+{
+  "name": "Studio Finishes",
+  "description": "Inspect a selection in Kinetic Studio. Try a metal finish, frame a part and control the motion study.",
+  "scope": "http://127.0.0.1:41731/kinetic-studio",
+  "toolbar": true,
+  "command": "Inspect Kinetic Studio finishes",
+  "contextMenu": true,
+  "tools": [
+    {
+      "name": "scene_inspect",
+      "reads": [
+        {
+          "detail": "summary",
+          "limit": 1
+        },
+        {
+          "detail": "selection"
+        }
+      ]
+    },
+    {
+      "name": "material_apply",
+      "write": true
+    },
+    {
+      "name": "camera_control",
+      "write": true
+    },
+    {
+      "name": "timeline_control",
+      "write": true
+    }
+  ]
+}

@@ -82,7 +82,8 @@ test("grants follow exact capabilities and parameter definitions, never cosmetic
   const remap=remapProps("table",{...doc.blocks.find(b=>b.id==="catalogue").props,when:"=COUNT(catalogue)>0"},{catalogue:"newtable",shelf:"other"});
   assert.equal(remap.live.params.shelf.control,"other");
   assert.equal(remap.when,"=COUNT(newtable)>0");
-  assert.equal(remap.live.extra.params.bookId.field,"id");
+  assert.equal(remap.live.extra.tool,"add_to_reading_list");
+  assert.equal(remap.live.extra.params.titleId.field,"id");
 });
 
 test("only typed sources, result columns, explicit actions and known arguments are valid",()=>{

@@ -145,7 +145,7 @@ const companion={
     headline("Reading desk","",{font:"serif",weight:520,size:37}),
     select("shelf","Browse a shelf","Architecture",["Architecture","Nature","Fiction"],12),
     live("catalogue","Bookshop","website",{tool:"browse_shelf",params:{shelf:{control:"shelf"}},title:"title",detail:"author",
-      badge:"status",extra:{action:"invoke",tool:"save_book",params:{bookId:{field:"id"}},label:"Save"},
+      badge:"status",extra:{action:"invoke",tool:"add_to_reading_list",params:{titleId:{field:"id"}},label:"Save"},
       empty:"No books in this collection."},12,{columns:["id","title","author","status"]}),
     rule("line"),
     text("help","Read a shelf from Harbor Books. Review each title before saving it to the shop’s reading list.",12,{size:14,color:"light-dark(#705563, #e0c3d2)"}),

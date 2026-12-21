@@ -143,11 +143,18 @@ fn inventory(turn: &Turn, sensitive: bool) -> AgentTools {
 impl BrowserApp {
     pub(in crate::browser) fn local_tools(&self, owner: TabId) -> AgentTools {
         let local = &self.agents[owner].local;
-        local
+        let mut tools = local
             .turn
             .as_ref()
             .map(|turn| inventory(turn, local.sensitive))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if tools.browser
+            && local.turn.is_some()
+            && self.tabs.iter().any(|t| t.id == owner && t.agent_visible())
+        {
+            tools.local.push(Self::extension_author_tool());
+        }
+        tools
     }
 
     pub(super) fn local_current(&self, owner: TabId, stamp: TurnStamp) -> bool {
@@ -216,13 +223,19 @@ impl BrowserApp {
             ));
             return;
         }
+        let extension = name == "ternlet_local_extension";
         // Restrict outgoing site arguments before returning any local result,
         // even if this turn started with only the default managed workspace.
-        if !self.agents[owner].local.sensitive {
+        let reads_user_source = matches!(args["action"].as_str(), Some("inspect" | "test"));
+        if (!extension || reads_user_source) && !self.agents[owner].local.sensitive {
             self.agents[owner].local.sensitive = true;
             if let Some(channel) = &self.agents[owner].channel {
                 channel.configure_tools(self.local_tools(owner));
             }
+        }
+        if extension {
+            self.author_extension(owner, stamp, args, tx, window, cx);
+            return;
         }
         let bare = name.strip_prefix(PREFIX).unwrap_or("");
         let read = match bare {

@@ -694,7 +694,7 @@ impl BrowserApp {
     }
 }
 
-fn website_result(value: ToolInvocationResult) -> Result<Value, String> {
+pub(in crate::browser) fn website_result(value: ToolInvocationResult) -> Result<Value, String> {
     if !value.ok {
         return Err("The website reported an error. Check parameters and try again.".into());
     }

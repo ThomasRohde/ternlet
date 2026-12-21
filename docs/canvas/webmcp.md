@@ -82,7 +82,7 @@ For workspace, tools and tasks, use `offset` and `limit` (default 15, maximum 50
 
 For a new design, use a `table` with `props.live` and no saved rows. Set `view` to `list`, `tiles`, `table` or `source`. A source-only table feeds other blocks. For example, a stat with `value:"=COUNT(work)"` and a paragraph containing `{{COUNT(work)}}` both update as tabs change. `props.when:"=COUNT(work)>0"` hides a block in Present and App mode when the list is empty. Link a chart or another table to `work` using its existing `source` field.
 
-For a website, inspect the target registration and read-only annotation first. Declare exact result column names. A read can use `params:{"shelf":{"control":"shelf"}}`. A row action can use `{"action":"invoke","tool":"save_book","params":{"bookId":{"field":"id"}}}`. The user chooses and confirms the live target and arguments. If the site changes shape, inspect the declared columns and propose a correction. Read [connection boundaries and limits](connections.md) before extending this workflow.
+For a website, inspect the target registration and read-only annotation first. Declare exact result column names. A read can use `params:{"shelf":{"control":"shelf"}}`. A row action can use `{"action":"invoke","tool":"add_to_reading_list","params":{"titleId":{"field":"id"}}}`. The user chooses and confirms the live target and arguments. A website edit also needs separate approval in **Manage permissions → Built-in Canvas** on that site. If the site changes shape, inspect the declared columns and propose a correction. Read [connection boundaries and limits](connections.md) before extending this workflow.
 
 ## Start from the welcome page
 

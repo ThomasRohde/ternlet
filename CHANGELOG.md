@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-21
+
+### Added
+
+- Ternlet Extensions. Create a side panel through conversation, test a disconnected draft, review its access, then keep it for a site or the browser. Edit, restore, revoke, duplicate, import and export from the extension manager.
+- The [SDK](docs/extensions/sdk.md) supports local HTML, CSS and JavaScript, page labels, reviewed WebMCP tools, eligible regular tabs, per-extension storage and user-reviewed agent prompts. Canvas placements appear alongside installed panels and retain their existing permissions.
+- [Try the Windows walkthrough](docs/extensions/README.md) with a fictional property website, a disposable Kinetic Studio model and saved tab workspaces.
+
+### Fixed
+
+- The Canvas reading-list example now uses `add_to_reading_list` and `titleId` so saving a title no longer looks like a booking. Existing copies keep their original commands and can be recreated from the updated template. Permission rules are unchanged.
+
 ## [1.23.2] - 2026-12-21
 
 ### Fixed

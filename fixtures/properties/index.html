@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Havnhus · Copenhagen homes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#163d3b;background:#fcfcf9;font:15px/1.5 "Segoe UI Variable",sans-serif}main,header{width:min(92%,1090px);margin:auto}header,.row,.switch{display:flex;align-items:center;justify-content:space-between;gap:14px}header{padding:18px 0 16px}.logo{display:flex;align-items:center;gap:9px;font:600 24px/1.1 "Segoe UI";letter-spacing:-.9px}.logo svg{width:30px;fill:none;stroke:currentColor;stroke-width:2.5}button,a{font:inherit;color:inherit;text-decoration:none}a:hover{text-decoration:underline}button,.arrow{border:1px solid #bfd2ce;border-radius:28px;background:none;padding:7px 15px;cursor:pointer}.arrow{font-size:21px;padding:1px 12px}.arrow:hover,button:hover{background:#e7f2ef;text-decoration:none}.art{position:relative;border-radius:16px;overflow:hidden;background:#d0e8ed}.art svg{width:100%;display:block;max-height:49vh}.art>span{position:absolute;left:16px;bottom:15px;color:white;background:#143d3de8;border-radius:6px;padding:6px 11px;font-size:12px}h1{font-size:clamp(23px,3.8vw,40px);margin:0;letter-spacing:-1.3px;line-height:1.26}h2{font-size:20px;margin:18px 0 5px}p{margin:4px 0;color:#486360;max-width:70ch}.price{font-weight:600;white-space:nowrap;font-size:clamp(19px,2.7vw,32px);letter-spacing:-.6px}.top{margin:20px 0}.specs{display:grid;grid-template-columns:repeat(4,1fr);padding:16px 0;border-block:1px solid #d6dfdb;color:#4f6b67}.specs strong{display:block;color:#193e3c;font-size:18px}.switch{font-size:14px;gap:10px}.switch small{font-size:13px;margin:0 10px}.more{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0;font-size:13px}.more a{padding:8px 13px;border-radius:8px;background:#edf3f2}.more .chosen{background:#174a47;color:white}footer{margin:24px 0;font-size:12px;color:#516766}button:focus-visible,a:focus-visible{outline:3px solid #3684a3}@media(max-width:640px){.top{display:block}.switch small{display:none}.specs{grid-template-columns:1fr 1fr;gap:14px}.switch{gap:4px}}@media(prefers-color-scheme:dark){body{background:#142c2b;color:#f5fbfb}p,.specs,.specs strong,footer{color:#c6dad6}.more a{background:#284443}.more .chosen,.arrow:hover,button:hover{background:#366760}.specs{border-color:#37524f}}
+</style>
+<header><div class="logo"><svg viewBox="0 0 32 32"><path d="M3 25V10L10 4l7 6v15M15 25V14l7-6 7 6v11M2 28h28"/></svg>Havnhus</div><div class="switch"><small>Copenhagen homes</small><a class="arrow" id="prev" aria-label="Previous property">←</a><span id="counter"></span><a class="arrow" id="next" aria-label="Next property">→</a></div></header>
+<main>
+<div class="art"><svg viewBox="0 0 1024 460" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Illustration of the neighbourhood seen across the canal" id="scape"></svg><span id="location"></span></div>
+<div class="row top"><div><h1 data-home="address"></h1><p id="subtitle"></p></div><div class="price" data-home="price"></div></div>
+<section class="specs"><div>Interior<strong data-home="area"></strong></div><div>Rooms<strong id="rooms"></strong></div><div>Built<strong id="year"></strong></div><div>Owner expenses<strong data-home="dues"></strong></div></section>
+<h2 id="heading"></h2><p id="copy"></p>
+<nav class="more" id="links"></nav>
+<button id="reduce">Simulate a price drop</button> <button id="break">Change listing layout</button>
+<footer>Fictional homes for a local Ternlet demonstration. All prices and expenses are illustrative.</footer>
+</main>
+<script>
+const homes=[
+ ['Strandgade 42','Christianshavn',4295000,105,4,1896,3250,'Sunset over the harbour','A bright corner home with three tall windows facing the canal. Oak floors run from the open dining room to a quiet courtyard bedroom.'],
+ ['Toldbodgade 8','Frederiksstaden',3695000,87,3,1874,2780,'A quiet courtyard retreat','A restored top floor home with exposed beams, a deep kitchen window and a sheltered communal garden near the waterfront.'],
+ ['Havneholmen 16','Vesterbro',5245000,129,5,2008,3890,'A south-facing terrace','A family apartment with floor-to-ceiling windows, a covered terrace and direct bicycle access to the islands.']
+]
+const i=Math.max(0,Math.min(2,Number(location.pathname.split('/').pop())||0)), home=homes[i], $=id=>document.getElementById(id)
+const kr=n=>n.toLocaleString('da-DK')+' kr.'
+$('prev').href='/homes/'+((i+2)%3);$('next').href='/homes/'+((i+1)%3);$('counter').textContent=(i+1)+' / 3'
+document.title=home[0]+' | Havnhus'
+for(const [key,val] of Object.entries({address:home[0],price:kr(home[2]),area:home[3]+' m²',dues:kr(home[6])+'/mo'}))document.querySelector('[data-home="'+key+'"]').textContent=val
+for(const [id,val] of Object.entries({location:home[1]+'    /    Copenhagen',subtitle:home[1]+', Copenhagen',rooms:home[4],year:home[5],heading:home[7],copy:home[8]}))$(id).textContent=val
+homes.forEach((h,num)=>{const a=document.createElement('a');a.textContent=h[0];a.href='/homes/'+num;if(i===num)a.className='chosen';$('links').append(a)})
+$('reduce').onclick=()=>{$('reduce').disabled=true;document.querySelector('[data-home=price],[data-listing=price]').textContent=kr(home[2]-100000)}
+$('break').onclick=()=>{const n=document.querySelector('[data-home=price]');if(n){n.dataset.listing='price';n.removeAttribute('data-home');$('break').textContent='Layout changed';$('break').disabled=true}}
+</script><script src="/canal.js"></script></html>

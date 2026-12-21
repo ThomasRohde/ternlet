@@ -511,7 +511,7 @@ async function site() {
   };
   await switchTab(source);
   const info=await invoke("browser_get_page_info",{waitForReady:true,waitForTool:"browse_shelf",timeoutMs:10000});
-  expect(JSON.stringify(info)).toContain("save_book");
+  expect(JSON.stringify(info)).toContain("add_to_reading_list");
   const books=pages().find(p=>p.url()===run.local+"/books");
   await read("Architecture","Courtyard Houses");
   console.log("Website read passed, sidebar geometry",await panel.locator("#stage").boundingBox());
@@ -663,7 +663,7 @@ async function siteErrors(locked) {
   const read=panel.getByRole("button",{name:"Read",exact:true});
   const ready=async()=>{
     const info=await invoke("browser_get_page_info",{waitForReady:true,waitForTool:"browse_shelf",timeoutMs:10000});
-    expect(JSON.stringify(info)).toContain("save_book");
+    expect(JSON.stringify(info)).toContain("add_to_reading_list");
     await expect(catalogue.locator(".cv-site-picker select")).toBeVisible({timeout:8000});
   };
   await ready();

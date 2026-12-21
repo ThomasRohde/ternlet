@@ -81,6 +81,7 @@ pub enum DownloadState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageContextAction {
+    Extension(String),
     AskAgentSelection(String),
     SummarizePage,
 }
@@ -172,6 +173,14 @@ pub enum TaskbarAttention {
 /// Events emitted by the WebView2 host back to the GPUI application.
 #[derive(Debug, Clone)]
 pub enum HostEvent {
+    ExtensionMessage {
+        run: u64,
+        message: String,
+    },
+    ExtensionFailure {
+        run: u64,
+        message: String,
+    },
     EnvironmentReady,
     EnvironmentError(String),
     TabReady {
@@ -304,6 +313,7 @@ pub enum HostEvent {
 
 #[cfg(windows)]
 mod win {
+    mod extension;
     use super::*;
     use std::ffi::c_void;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -488,6 +498,9 @@ mod win {
         parent_hwnd: HWND,
         page_plane: viewport::Viewport,
         companion_plane: viewport::Viewport,
+        extension: Option<extension::Panel>,
+        extension_run: Option<u64>,
+        extension_menu: Vec<(String, String, Option<String>)>,
         popup: Option<Cutout>,
         config: BridgeConfig,
         dark_mode: bool,
@@ -534,17 +547,39 @@ mod win {
 
     impl HostInner {
         fn arrange_planes(&self) {
-            let page = self.viewport_visible && self.active_tab.is_some_and(|id| self.tabs.contains_key(&id));
-            self.page_plane.arrange(page.then_some(self.last_bounds), self.popup);
-            self.companion_plane.arrange(self.companion_bounds.filter(|_| self.tabs.contains_key(&TabId(0))), self.popup);
+            let page = self.viewport_visible
+                && self
+                    .active_tab
+                    .is_some_and(|id| self.tabs.contains_key(&id));
+            self.page_plane
+                .arrange(page.then_some(self.last_bounds), self.popup);
+            self.companion_plane.arrange(
+                self.companion_bounds
+                    .filter(|_| self.extension.is_some() || self.tabs.contains_key(&TabId(0))),
+                self.popup,
+            );
         }
 
         fn layout_tab(&self, id: TabId) {
-            let Some(tab) = self.tabs.get(&id) else { return };
+            if id == TabId(0)
+                && let Some(panel) = &self.extension
+            {
+                panel.layout(self.companion_bounds);
+            }
+            let Some(tab) = self.tabs.get(&id) else {
+                return;
+            };
             let companion = id == TabId(0) && tab.canvas;
-            let visible = if companion { self.companion_bounds.is_some() }
-                else { self.viewport_visible && self.active_tab == Some(id) };
-            let mut bounds = if companion { self.companion_bounds.unwrap_or_default() } else { self.last_bounds };
+            let visible = if companion {
+                self.companion_bounds.is_some() && self.extension_run.is_none()
+            } else {
+                self.viewport_visible && self.active_tab == Some(id)
+            };
+            let mut bounds = if companion {
+                self.companion_bounds.unwrap_or_default()
+            } else {
+                self.last_bounds
+            };
             let capture = self.captures.contains_key(&id);
             if capture && !visible {
                 bounds.x = -bounds.width - 1;
@@ -584,6 +619,9 @@ mod win {
                 parent_hwnd,
                 page_plane: viewport::Viewport::new(parent_hwnd)?,
                 companion_plane: viewport::Viewport::new(parent_hwnd)?,
+                extension: None,
+                extension_run: None,
+                extension_menu: Vec::new(),
                 popup: None,
                 config: config.clone(),
                 dark_mode: true,
@@ -795,6 +833,9 @@ mod win {
         /// restored, or changed monitor/DPI.
         pub fn notify_parent_window_position_changed(&self) {
             let guard = self.inner.borrow();
+            if let Some(panel) = &guard.extension {
+                panel.parent_moved();
+            }
             for tab in guard.tabs.values() {
                 unsafe {
                     let _ = tab.controller.NotifyParentWindowPositionChanged();
@@ -1266,6 +1307,9 @@ mod win {
             let (parent_hwnd, webviews): (HWND, Vec<ICoreWebView2>) = {
                 let mut guard = self.inner.borrow_mut();
                 guard.dark_mode = dark;
+                if let Some(panel) = &guard.extension {
+                    panel.theme(dark);
+                }
                 (
                     guard.parent_hwnd,
                     guard.tabs.values().map(|t| t.webview.clone()).collect(),
@@ -2621,6 +2665,47 @@ mod win {
                     }
                 }
 
+                if let Some(state) = host.upgrade() {
+                    let mut raw = PWSTR::null();
+                    let url = wv
+                        .as_ref()
+                        .and_then(|view| unsafe { view.Source(&mut raw) }.ok())
+                        .map(|_| take_pwstr(raw));
+                    for (id, title, scope) in &state.borrow().extension_menu {
+                        if scope.as_ref().is_some_and(|s| {
+                            url.as_ref()
+                                .is_none_or(|u| !webmcp_protocol::permissions::scope_matches(s, u))
+                        }) {
+                            continue;
+                        }
+                        let label =
+                            HSTRING::from(format!("Extension · {}", title.replace('&', "&&")));
+                        if let Ok(item) = unsafe {
+                            env9.CreateContextMenuItem(
+                                PCWSTR(label.as_ptr()),
+                                None,
+                                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+                            )
+                        } {
+                            let tx_click = tx.clone();
+                            let id = id.clone();
+                            let click =
+                                CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                                    let _ = tx_click.send(HostEvent::ContextMenuAction {
+                                        tab_id,
+                                        action: PageContextAction::Extension(id.clone()),
+                                    });
+                                    Ok(())
+                                }));
+                            let mut token = 0;
+                            unsafe {
+                                let _ = item.add_CustomItemSelected(&click, &mut token);
+                                let _ = items.InsertValueAtIndex(insert_idx, &item);
+                            }
+                            insert_idx += 1;
+                        }
+                    }
+                }
                 // Separator below AI entries
                 if insert_idx > 0 {
                     let empty = HSTRING::from("");

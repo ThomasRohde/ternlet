@@ -1,0 +1,23 @@
+<main>
+<nav><button id="estimate" aria-pressed="true">Estimate</button><button id="compare" aria-pressed="false">Shortlist <span id="count">0</span></button></nav>
+<section id="home">
+<div class="between"><div><h1 id="address">Reading listing…</h1><p id="facts"></p></div><button id="save" aria-pressed="false" disabled>+ Save</button></div>
+<div class="summary">
+<div class="between"><div><small>Estimated monthly cost</small><div class="total"><b id="monthly">—</b> kr.</div></div>
+<svg viewBox="0 0 80 80" width="72" height="72" aria-label="Monthly payment split"><circle class="track" cx="40" cy="40" r="31"/><circle id="slice" cx="40" cy="40" r="31" pathLength="100"/><path d="M28 39L40 29L52 39V51H44V42H36V51H28Z" stroke="currentColor" fill="none" stroke-width="2"/></svg></div>
+<div class="line"><i></i>Loan payment <strong id="loan">—</strong></div>
+<div class="line"><i></i>Owner expenses <strong id="dues">—</strong></div>
+</div>
+<fieldset>
+<legend>Financing</legend>
+<label for="down">Down payment <output id="cash"></output></label>
+<input aria-label="Down payment" type="range" id="down" min="5" max="80" step="1" value="20">
+<label for="rate">Annual interest <output id="percent"></output></label>
+<input aria-label="Annual interest" type="range" id="rate" min="0" max="10" step=".1" value="3.5">
+<label for="years">Term <select id="years"><option value="15">15 years</option><option value="20">20 years</option><option value="25">25 years</option><option value="30" selected>30 years</option></select></label>
+</fieldset>
+<p id="foot">Illustrative fixed-rate loan plus owner expenses. Excludes taxes, insurance and fees.</p>
+</section>
+<section id="saved" hidden><h1>Compare homes</h1><p>Monthly costs use your current financing settings.</p><div id="rows"></div><button id="ask">Discuss the shortlist with my agent</button></section>
+<p id="notice" role="status"></p>
+</main>

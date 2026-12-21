@@ -1,0 +1,13 @@
+{
+  "name": "Workspaces",
+  "description": "Group open tabs by site, save a set of pages and pick up where you left off.",
+  "permissions": [
+    "storage",
+    "tabs.read",
+    "tabs.activate",
+    "tabs.open"
+  ],
+  "toolbar": true,
+  "command": "Organize tabs with Workspaces",
+  "contextMenu": true
+}

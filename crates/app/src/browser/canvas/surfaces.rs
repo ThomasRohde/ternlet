@@ -66,6 +66,7 @@ impl BrowserApp {
         }
         match place {
             "sidebar" if self.canvas.installed("sidebar") => {
+                self.close_extension(cx);
                 let show = !self.companion_visible();
                 self.canvas.sidebar = show;
                 self.inspector_open = true;

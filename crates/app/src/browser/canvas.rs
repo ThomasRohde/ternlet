@@ -3,6 +3,7 @@
 mod handoff;
 mod library;
 mod runtime;
+pub(super) use runtime::website_result;
 mod surfaces;
 use super::{
     AgentKind, AgentTask, BrowserApp, TabExposurePolicy, TabId, TabState, ThemePreset, Uuid,
@@ -24,6 +25,24 @@ pub(super) struct CanvasHost {
     pending: HashMap<TabId, runtime::SiteCall>,
     current: HashMap<TabId, Activity>,
     recent: Vec<Activity>,
+}
+impl CanvasHost {
+    pub(super) fn placements(&self) -> Vec<(String, String)> {
+        library::SLOTS
+            .iter()
+            .filter_map(|&slot| {
+                self.library.slot(slot).map(|app| {
+                    (
+                        slot.into(),
+                        app.content["title"]
+                            .as_str()
+                            .unwrap_or("Canvas app")
+                            .to_string(),
+                    )
+                })
+            })
+            .collect()
+    }
 }
 
 pub(super) fn slot_url(slot: &str) -> String {

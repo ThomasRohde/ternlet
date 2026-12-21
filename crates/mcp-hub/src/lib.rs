@@ -1389,7 +1389,8 @@ async fn route_tool(
             let expr = format!(
                 r#"(() => {{
   const rootSel = {selector_json};
-  const root = document.querySelector(rootSel) || document.body;
+  const found = document.querySelector(rootSel);
+  const root = found || document.body;
   if (!root) return JSON.stringify({{ error: 'Root element not found for selector: ' + rootSel }});
   const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','SVG','PATH','META','LINK','TEMPLATE']);
   const interestingTags = new Set(['BUTTON','A','INPUT','SELECT','TEXTAREA','FORM','CANVAS','TABLE','H1','H2','H3','H4','MAIN','SECTION','ARTICLE','DIALOG','NAV']);
@@ -1450,6 +1451,7 @@ async fn route_tool(
     url: location.href,
     origin: location.origin,
     rootSelector: rootSel,
+    selectorMatched: !!found,
     nodeCount: elements.length,
     truncated,
     localStorageKeys: lsKeys,
@@ -1861,7 +1863,7 @@ fn builtin_browser_tools() -> Vec<Tool> {
     let mut inspect_dom = Tool::default();
     inspect_dom.name = Cow::Borrowed("browser_inspect_dom");
     inspect_dom.description = Some(Cow::Borrowed(
-        "Return a compact structured DOM snapshot (tags, ids, classes, roles, aria/data attributes, canvases, interactive controls, and localStorage key names) to analyze a site and build custom WebMCP tools.",
+        "Inspect tags, ids, classes, text, roles, aria/data attributes, controls, canvases and localStorage key names. Check selectorMatched when verifying a CSS selector for an extension or a website tool.",
     ));
     inspect_dom.input_schema = inspect_dom_schema;
     inspect_dom.annotations = Some(read_only_ann.clone());

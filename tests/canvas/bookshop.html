@@ -82,10 +82,10 @@ mc?.registerTool({
   }
 });
 mc?.registerTool({
-  name:"save_book",description:"Add one title to the reading list in this tab",
-  inputSchema:schema("bookId"),annotations:{readOnlyHint:false,destructiveHint:false},
-  async execute({bookId}) {
-    const book=Object.keys(books).flatMap(list).find(b=>b.id===bookId);
+  name:"add_to_reading_list",description:"Add one title to the reading list in this tab",
+  inputSchema:schema("titleId"),annotations:{readOnlyHint:false,destructiveHint:false},
+  async execute({titleId}) {
+    const book=Object.keys(books).flatMap(list).find(b=>b.id===titleId);
     if (!book) throw Error("Unknown book");
     saved.add(book.id);
     const message="Saved “"+book.title+"” to your reading list.";

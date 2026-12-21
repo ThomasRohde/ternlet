@@ -1,5 +1,7 @@
 # Parallel Agents
 
+An eligible built-in agent can also [build a Ternlet extension](extensions/README.md). Draft previews belong to the authoring tab. An installed companion follows the matching active page and can share the right dock with its conversation. Use **Edit with agent** to select a version for a different conversation.
+
 Give each regular tab its own agent. You can run two Codex sessions, mix providers, or use one chat at a time. Opening another tab does not launch a provider. The side panel always shows the conversation for the tab you selected.
 
 ## Try it

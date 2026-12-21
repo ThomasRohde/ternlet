@@ -1,0 +1,33 @@
+<main>
+<header>
+  <svg width="37" height="37" viewBox="0 0 36 36" aria-hidden="true">
+    <path d="M3 19 18 27 33 19V26L18 34 3 26Z" fill="#ed967a"/>
+    <path d="M3 11 18 19 33 11V18L18 26 3 18Z" fill="#8980da"/>
+    <path d="M3 10 18 2 33 10 18 18Z" fill="currentColor"/>
+  </svg>
+  <h1>Workspaces</h1>
+  <small id="sample" hidden>Sample tabs</small>
+</header>
+<nav aria-label="View">
+  <button id="now" aria-pressed="true">Open tabs <span></span></button>
+  <button id="later" aria-pressed="false">Saved <span></span></button>
+</nav>
+<div id="active">
+  <label class="search">
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" width="17" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="m12 12 6 6"/></svg>
+    <input id="filter" type="search" aria-label="Filter by title or site" placeholder="Filter by title or site">
+  </label>
+  <div class="summary"><strong id="hits"></strong><button id="select">Select all</button></div>
+  <div id="groups"></div>
+  <section class="save">
+    <div class="summary"><label for="name">Save a workspace</label><small id="count"></small></div>
+    <div class="write">
+      <input id="name" maxlength="42" placeholder="Workspace name">
+      <button id="save" class="primary">Save</button>
+    </div>
+    <small>Only page addresses and titles are saved. Links omit query strings and fragments.</small>
+  </section>
+</div>
+<section id="saved" aria-label="Saved workspaces" hidden></section>
+<p id="note" role="status"></p>
+</main>

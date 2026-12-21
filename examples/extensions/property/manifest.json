@@ -1,0 +1,15 @@
+{
+  "name":"Property Advisor",
+  "description":"Estimate monthly costs on Havnhus and compare saved homes.",
+  "scope":"http://127.0.0.1:41731/homes",
+  "fields":{
+    "address":"[data-home=address]",
+    "price":"[data-home=price]",
+    "area":"[data-home=area]",
+    "dues":"[data-home=dues]"
+  },
+  "permissions":["storage","agent.draft"],
+  "toolbar":true,
+  "contextMenu":true,
+  "command":"Compare homes in Property Advisor"
+}

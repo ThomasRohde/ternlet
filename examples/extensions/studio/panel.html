@@ -1,0 +1,52 @@
+<main>
+<header>
+  <div><small id="connected">Kinetic Studio</small><h1 id="project">Reading model…</h1></div>
+  <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v6h-6M4 18v-6h6M20 12a8 8 0 0 0-14-5M4 12a8 8 0 0 0 14 5"/></svg>Sync</button>
+</header>
+<section class="part" aria-label="Inspected selection">
+  <svg id="dial" viewBox="0 0 110 110" aria-label="Finish sample" role="img">
+    <defs>
+      <linearGradient id="grain" x1="0" x2="1" y1="0.15" y2="0.88">
+        <stop stop-color="#fff" stop-opacity=".75"/><stop offset=".26" stop-color="#fff" stop-opacity=".08"/>
+        <stop offset=".54" stop-color="#0d1125" stop-opacity=".35"/><stop offset=".57" stop-color="#fff" stop-opacity=".56"/>
+        <stop offset=".84" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#101525" stop-opacity=".52"/>
+      </linearGradient>
+      <mask id="cut"><circle cx="55" cy="55" r="44" fill="white"/><circle cx="55" cy="55" r="18" fill="black"/></mask>
+    </defs>
+    <circle cx="55" cy="55" r="51" fill="none" stroke="#9696ab" stroke-width="2" pathLength="60" stroke-dasharray=".16 .84"/>
+    <g mask="url(#cut)">
+      <rect id="metal" width="110" height="110" fill="#ce7850"/>
+      <rect width="110" height="110" fill="url(#grain)"/>
+      <circle cx="55" cy="55" r="39" stroke="#171c2d" stroke-opacity=".44" stroke-width="1" fill="none"/>
+      <circle cx="55" cy="55" r="23" stroke="#fffc" stroke-width="1" fill="none"/>
+      <circle cx="55" cy="55" r="31" pathLength="60" stroke-dasharray=".3 9.7" stroke-width="6" stroke="#1b2134" stroke-linecap="round" fill="none"/>
+    </g>
+    <path d="M55 48v14M48 55h14" stroke="#d4d7e4"/>
+  </svg>
+  <div><small id="stamp"></small><h2 id="part">Choose a part</h2><p id="spec"></p></div>
+</section>
+<p id="message" role="status">Select a solid in Studio and choose Sync.</p>
+<section class="finish">
+  <div class="row"><h3>Finish study</h3><span id="finish-name"></span></div>
+  <div id="palette" role="group" aria-label="Finish presets"></div>
+  <div class="row"><label for="rough">Roughness</label><output id="rough-value" for="rough"></output></div>
+  <input id="rough" type="range" min="0.04" max="0.90" step=".01" value=".27">
+  <button class="primary" id="apply">Apply to selection</button>
+</section>
+<section>
+  <div class="row"><h3>Camera</h3><small id="camera-state"></small></div>
+  <div class="pair">
+    <button id="frame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/><circle cx="12" cy="12" r="3"/></svg>Selection</button>
+    <button id="fit">Whole model</button>
+  </div>
+</section>
+<section>
+  <div class="row"><h3>Motion study</h3><small id="time"></small></div>
+  <div class="transport">
+    <button id="play">Play</button><button id="pause">Pause</button>
+    <select id="speed" aria-label="Play speed"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option value="1" selected>1× speed</option><option value="2">2× speed</option></select>
+  </div>
+  <div class="pair"><button id="explode">Separate parts</button><button id="reset">Reset motion</button></div>
+</section>
+<footer>Sync reads the current selection. Studio checks the revision before each change. Undo applied finishes in Studio.</footer>
+</main>

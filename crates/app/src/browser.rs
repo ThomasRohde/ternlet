@@ -1,4 +1,5 @@
 mod canvas;
+mod extensions;
 mod lifecycle;
 mod consent;
 use crate::permissions::{Area, Decision, Effect};
@@ -858,6 +859,8 @@ enum PaletteAction {
     OpenFavorites,
     OpenFile,
     Canvas(&'static str),
+    Extensions,
+    LaunchExtension(Uuid),
     NewTab,
     NewInPrivateTab,
     ReopenClosedTab,
@@ -949,6 +952,7 @@ enum UpdatePlacement {
 
 pub struct BrowserApp {
     canvas: canvas::CanvasHost,
+    extensions: extensions::Extensions,
     playground_url: String,
     /// Base URL of the separate loopback server for the Favorites page (its own origin).
     favorites_base_url: String,
@@ -1341,6 +1345,7 @@ impl BrowserApp {
             saved = SavedSession::default();
         }
         let canvas = canvas::CanvasHost::load(&settings_path);
+        let extensions = extensions::Extensions::load(&storage::profile_dir(&profile_name));
         let (mut initial_tabs, active_tab_index) =
             startup_tabs(saved, &favorites_base_url, &playground_url, &canvas);
         let next_tab_id = initial_tabs.len() as u64 + 1;
@@ -1446,6 +1451,7 @@ impl BrowserApp {
 
         let mut app = Self {
             canvas,
+            extensions,
             playground_url,
             favorites_base_url,
             runtime,
@@ -2055,6 +2061,7 @@ impl BrowserApp {
             return;
         }
         self.settings.dark_mode = dark_mode;
+        self.set_extension_theme(dark_mode);
         app_theme::apply_app_theme(self.settings.theme_preset, self.settings.dark_mode, cx);
         if let Some(host) = &self.webview_host {
             host.set_color_scheme(self.settings.dark_mode);
@@ -2104,6 +2111,11 @@ impl BrowserApp {
     }
 
     fn show_agent_panel(&mut self) {
+        if self.extensions.view == Some(extensions::View::Panel) {
+            self.extensions.split = true;
+        } else {
+            self.extensions.view = None;
+        }
         self.canvas.sidebar = false;
         self.inspector_open = true;
         self.settings_sheet_open = false;
@@ -2604,7 +2616,9 @@ impl BrowserApp {
             PaletteAction::ToggleBookmark => self.favorite_tab(self.active_tab_id, window, cx),
             PaletteAction::OpenFile => self.choose_files(window, cx),
             PaletteAction::OpenFavorites => self.open_favorites_page(window, cx),
-            PaletteAction::Canvas(place) => self.open_canvas(place,window,cx),
+            PaletteAction::Canvas(place) => self.open_canvas(place, window, cx),
+            PaletteAction::Extensions => self.extension_manager(window, cx),
+            PaletteAction::LaunchExtension(id) => self.launch_extension(id, window, cx),
             PaletteAction::NewTab => {
                 self.open_new_tab(NEW_TAB_URL.to_string(), window, cx);
             }
@@ -2686,6 +2700,9 @@ impl BrowserApp {
             self.root_focus.focus(window, cx);
             self.settings_sheet_open = false;
             cx.notify();
+            return;
+        }
+        if self.dismiss_extension_review(window, cx) {
             return;
         }
         if self.agent().busy() {
@@ -3136,6 +3153,7 @@ impl BrowserApp {
     }
 
     fn sync_public_hub(&self, skills: &mut HashMap<String, bool>) {
+        self.extensions.tabs_changed();
         self.mcp_hub
             .update_snapshot(self.snapshot_for(self.active_tab_id, None, skills));
     }
@@ -5422,9 +5440,11 @@ impl BrowserApp {
     }
 
     fn sensitive_call(&self, call_id: &str) -> bool {
-        self.agents
-            .call_owner(call_id)
-            .is_some_and(|id| self.agents[id].local.sensitive)
+        self.extensions.owns_call(call_id)
+            || self
+                .agents
+                .call_owner(call_id)
+                .is_some_and(|id| self.agents[id].local.sensitive)
     }
 
     fn finish_tool_invocation(
@@ -6137,6 +6157,12 @@ impl BrowserApp {
 
     fn handle_host_event(&mut self, event: HostEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            HostEvent::ExtensionFailure { run, message } => {
+                return self.extension_failed(run, message, cx);
+            }
+            HostEvent::ExtensionMessage { run, message } => {
+                return self.extension_message(run, message, window, cx);
+            }
             HostEvent::EnvironmentReady => {
                 self.env_ready = true;
                 let native_flag = self
@@ -6485,6 +6511,14 @@ impl BrowserApp {
                 }
             }
             HostEvent::ContextMenuAction { tab_id, action } => {
+                if let PageContextAction::Extension(id) = &action {
+                    if self.active_tab_id == tab_id
+                        && let Ok(id) = Uuid::parse_str(id)
+                    {
+                        self.launch_extension(id, window, cx);
+                    }
+                    return;
+                }
                 if !self.tabs.iter().any(|t| t.id == tab_id && t.can_attach()) {
                     return;
                 }
@@ -6518,6 +6552,7 @@ impl BrowserApp {
                         "Read and summarize the active webpage concisely with key takeaways."
                             .to_string()
                     }
+                    PageContextAction::Extension(_) => return,
                 };
                 self.send_agent_prompt(Some(prompt), window, cx);
             }
@@ -6664,6 +6699,9 @@ impl BrowserApp {
                 op,
                 args,
             } => {
+                if op == "extension.fields" {
+                    return self.extension_fields(tab_id, &source_url, &request_id, args, cx);
+                }
                 if let Some(op) = op.strip_prefix("canvas.handoff.") {
                     self.handle_handoff(tab_id, &source_url, request_id, op, args, window, cx);
                     return;
@@ -8142,6 +8180,7 @@ impl BrowserApp {
                                 )
                             }),
                     )
+                    .child(self.extension_toolbar(cx))
                     .child(
                         Button::new("btn-canvas")
                             .small().ghost().icon(IconName::Compass)
@@ -9228,6 +9267,14 @@ impl BrowserApp {
                 let private = active.is_some_and(|tab| tab.is_inprivate);
                 let can_compare = self.tabs.iter().filter(|tab| tab.can_attach()).nth(1).is_some();
                 let prompts = active.map(|tab| tab.agent_starters(can_compare)).unwrap_or_default();
+                let offer_extension = self.extensions.view.is_none()
+                    && self.extensions_available()
+                    && self.agent().local.groups(&self.settings, self.agent().kind).browser
+                    && active.is_some_and(|tab| {
+                        tab.can_attach() && !webview_host::canvas::is_canvas(&tab.url)
+                            && !self.is_favorites_tab(tab)
+                            && self.metadata_visible(Some(tab.id), tab)
+                    });
                 // Reserve the browser chrome and enough space for the composer
                 // and all three starter prompts when the split moves up.
                 let dock = self.settings.dock;
@@ -9322,7 +9369,20 @@ impl BrowserApp {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.send_agent_prompt(Some(text.into()), window, cx);
                                     }))
-                            })),
+                            }))
+                            .when(offer_extension && !compact, |d| {
+                                d.child(Button::new("agent-start-extension")
+                                    .w_full()
+                                    .small()
+                                    .outline()
+                                    .icon(IconName::Plug)
+                                    .label("Build a side panel…")
+                                    .tooltip("Describe a custom extension for this page")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.begin_extension(window, cx);
+                                    })))
+                            }),
                     )
                     .into_any_element()
             } else {
@@ -13402,6 +13462,27 @@ impl BrowserApp {
             action_matrix.push(actions);
         }
 
+        if self.extensions_available() {
+            let mut group = CommandGroup::new().label("Extensions");
+            let mut actions = vec![PaletteAction::Extensions];
+            group = group.item(
+                CommandItem::new()
+                    .label("Manage extensions")
+                    .icon(IconName::Plug)
+                    .keywords(["companions", "sidecar", "install", "create"]),
+            );
+            for (id, m) in self.extension_launchers() {
+                group = group.item(
+                    CommandItem::new()
+                        .label(m.command.clone().unwrap_or_else(|| m.name.clone()))
+                        .icon(IconName::PanelRightOpen)
+                        .keywords(["extension", "companion"]),
+                );
+                actions.push(PaletteAction::LaunchExtension(id));
+            }
+            command = command.group(group);
+            action_matrix.push(actions);
+        }
         // Section: Browser & Developer Actions
         {
             let is_dark = self.settings.dark_mode;
@@ -13672,9 +13753,13 @@ impl Render for BrowserApp {
         self.prune_card_state();
         self.refresh_location();
         self.prepare_drop_targets(window);
+        self.refresh_extension(cx);
+        let extension = self.extension_visible();
         // The settings sheet covers the agent chat, so the hidden composer must not
         // keep keyboard focus: typing or Enter there would send a prompt unseen.
-        if (self.settings_sheet_open || self.companion_visible())
+        if (self.settings_sheet_open
+            || self.companion_visible()
+            || (extension && !self.extension_shows_chat()))
             && self
                 .agent()
                 .composer
@@ -13695,8 +13780,10 @@ impl Render for BrowserApp {
         let full_screen = self.fullscreen.active() && !is_new_tab;
         let companion = !full_screen && self.companion_visible();
         self.canvas_visibility(companion);
-        if !companion {
-            if let Some(host) = &self.webview_host { host.set_companion_bounds(None); }
+        if !(companion || extension && self.extension_surface())
+            && let Some(host) = &self.webview_host
+        {
+            host.set_companion_bounds(None);
         }
         let dock_width = DockLayout::fit_width(
             self.settings.dock.width,
@@ -13928,7 +14015,10 @@ impl Render for BrowserApp {
                                 .h_full()
                                 .w(px(dock_width))
                                 .when(companion, |dock| dock.child(self.render_companion(cx)))
-                                .when(!companion, |dock| dock.child(self.render_inspector_panel(cx)))
+                                .when(extension, |dock| dock.child(self.extension_dock(cx)))
+                                .when(!companion && !extension, |dock| {
+                                    dock.child(self.render_inspector_panel(cx))
+                                })
                                 .child(
                                     resize_handle("dock-width", Axis::Horizontal)
                                         .inside(HandleEdge::Leading)

@@ -5,7 +5,8 @@ param(
     [int]$HoldSeconds = 0,
     [int]$HoldPreview = 0,
     [string]$PreviousExe,
-    [switch]$Interactive
+    [switch]$Interactive,
+    [ValidateRange(0,600)][int]$SetupSeconds = 0
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
@@ -35,7 +36,7 @@ if (!$locked) { $approved += $local }
 @{
     edgeImportDismissed=$true; restoreSession=$true; darkMode=$false
     approvedOrigins=$approved; autoApproveReadonly=(!$locked -and $Phases -notcontains 'conversation')
-    autoUpdate=@{autoCheck=$false}; approvalTimeoutSecs=20
+    autoUpdate=@{autoCheck=$false}; approvalTimeoutSecs=$(if ($Interactive) {55} else {20})
     agentAttentionSound=$false; agentAttentionTaskbar=$false
     selectedAgent='directApi'
     directApi=@{baseUrl="$local/v1";model='fixture';apiKey=''}
@@ -110,6 +111,10 @@ foreach ($phase in $Phases) {
         $runFile=Join-Path $out 'living.json'
         @{exe=$currentExe;pid=$app.Id;directory=$out;port=$port;uiPort=$uiPort;local=$local;preview=$HoldPreview} | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $runFile
         Write-Output "$out $phase PID $($app.Id)"
+        if ($Interactive -and $SetupSeconds -gt 0 -and $phase -eq 'site') {
+            Write-Output "In the temporary Harbor Books tab, allow connected Canvas edits and return to Canvas. Starting in $SetupSeconds seconds."
+            Start-Sleep -Seconds $SetupSeconds
+        }
         node (Join-Path $PSScriptRoot 'living.mjs') $phase $runFile
         if ($LASTEXITCODE) {throw "Failed $phase. See $out"}
         if ($HoldSeconds) { $null=$app.WaitForExit($HoldSeconds*1000) }
