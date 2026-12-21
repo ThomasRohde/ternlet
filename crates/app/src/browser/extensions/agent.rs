@@ -41,6 +41,7 @@ impl BrowserApp {
                         "name":{"type":"string"},"description":{"type":"string"},
                         "scope":{"type":"string","description":"Site scope from guide. Omit for browser-wide extensions."},
                         "fields":{"type":"object","additionalProperties":{"type":"string"},"description":"Field name to CSS selector, e.g. title to h1"},
+                        "articleLinks":{"type":"string","description":"Optional selector for visible article anchors on this site. See guide."},
                         "permissions":{"type":"array","items":{"type":"string","enum":["storage","agent.draft","tabs.read","tabs.activate","tabs.open"]}},
                         "tools":{"type":"array","items":{"type":"object"},"description":"See guide for WebMCP tool declarations"},
                         "toolbar":{"type":"boolean"},"contextMenu":{"type":"boolean"},"command":{"type":"string"},

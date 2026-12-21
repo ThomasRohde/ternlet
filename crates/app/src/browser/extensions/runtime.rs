@@ -203,6 +203,9 @@ impl BrowserApp {
                 Value::Null
             }
             "site.list" => self.extension_tools(p)?,
+            "article.read" | "article.open" => {
+                return self.article_request(id, op, args, confirmed, window, cx);
+            }
             "site.call" => return self.extension_call(id, args, confirmed, cx),
             "tabs.list" => {
                 p.require(Capability::Tabs)?;

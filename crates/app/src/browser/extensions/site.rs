@@ -82,7 +82,8 @@ impl BrowserApp {
     }
 
     pub(super) fn stop_fields(&self, p: &Running) {
-        if p.manifest.fields.is_empty() || p.pins.is_none() {
+        if (p.manifest.fields.is_empty() && p.manifest.article_links.is_none()) || p.pins.is_none()
+        {
             return;
         }
         if let (Some(b), Some(h)) = (p.binding, &self.webview_host) {
@@ -97,13 +98,13 @@ impl BrowserApp {
         let Some(p) = self.extensions.panel.as_ref().filter(|p| {
             p.ready
                 && p.pins.is_some()
-                && !p.manifest.fields.is_empty()
+                && (!p.manifest.fields.is_empty() || p.manifest.article_links.is_some())
                 && self.extension_current(p)
         }) else {
             return;
         };
         if let (Some(tab), Some(host)) = (self.active_tab(), &self.webview_host) {
-            let args = json!({"href":tab.url,"ticket":p.epoch,"fields":p.manifest.fields});
+            let args = json!({"href":tab.url,"ticket":p.epoch,"fields":p.manifest.fields,"articleLinks":p.manifest.article_links});
             host.execute_script(tab.id, &format!("{}({args})", include_str!("fields.js")));
         }
     }
@@ -120,7 +121,7 @@ impl BrowserApp {
             return;
         };
         if p.pins.is_none()
-            || p.manifest.fields.is_empty()
+            || (p.manifest.fields.is_empty() && p.manifest.article_links.is_none())
             || self.active_tab_id != tab
             || p.epoch.to_string() != ticket
             || !self.extension_current(p)
@@ -128,6 +129,22 @@ impl BrowserApp {
         {
             return;
         }
+        let args = if p.manifest.article_links.is_some() {
+            let links = args["links"]
+                .as_array()
+                .filter(|a| a.len() <= 100)
+                .map_or(&[][..], Vec::as_slice);
+            self.extensions
+                .panel
+                .as_mut()
+                .unwrap()
+                .articles
+                .set_links(links);
+            args["fields"].clone()
+        } else {
+            args
+        };
+        let p = self.extensions.panel.as_ref().unwrap();
         let Some(values) = args.as_object() else {
             return;
         };

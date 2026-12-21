@@ -585,6 +585,11 @@ fn manifest_summary(m: &Manifest, cx: &Context<BrowserApp>) -> Div {
     for permission in &m.permissions {
         list = list.child(div().child(format!("•  {}", permission.label())));
     }
+    if let Some(selector) = &m.article_links {
+        list = list.child(div().font_medium().child("Read linked public articles"))
+            .child(caption(format!("Links on this page matching {selector}"), cx))
+            .child("While open, this extension can contact those publishers without your cookies and read article text. Opening a new tab asks first.");
+    }
     if !m.fields.is_empty() {
         list = list.child(div().font_medium().child("Read page text when open"));
         for (k, v) in &m.fields {

@@ -1,0 +1,13 @@
+{
+  "name": "HN · Story Reader",
+  "description": "Read public articles and threaded Hacker News comments side by side with the current feed. Selecting a story contacts its publisher without browser cookies. Stores only display preferences.",
+  "scope": "https://news.ycombinator.com",
+  "permissions": ["storage"],
+  "articleLinks": "tr.athing.submission .titleline > a",
+  "tools": [
+    {"name": "list_stories", "custom": true},
+    {"name": "get_item", "custom": true}
+  ],
+  "toolbar": true,
+  "command": "Read HN stories"
+}

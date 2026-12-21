@@ -1,6 +1,6 @@
 #define MyAppName "Ternlet"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.26.3"
+  #define MyAppVersion "1.26.4"
 #endif
 #define MyAppPublisher "Ternlet"
 #define MyAppExeName "ternlet.exe"

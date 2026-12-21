@@ -77,6 +77,19 @@ test('SDK request responses are correlated, bounded and reject stale grants', as
   await Promise.all(reads)
 })
 
+test('article reading and opening the original use separate document-bound requests', async () => {
+  const {api, receive, sent} = mount()
+  const url = 'https://example.org/article'
+  const result = api.site.readArticle(url)
+  const open = api.site.openOriginal(url)
+  assert.deepEqual(sent[0],{op:'article.read',id:1,args:{url},epoch:'page-a'})
+  assert.deepEqual(sent[1],{op:'article.open',id:2,args:{url},epoch:'page-a'})
+  receive({type:'reply',id:2,code:'refused',error:'Declined'})
+  receive({type:'reply',id:1,value:{blocks:[{type:'p',text:'Sample text'}]}})
+  await assert.rejects(open,{code:'refused'})
+  assert.equal((await result).blocks[0].text,'Sample text')
+})
+
 function reader() {
   const context = mount()
   const {doc, state} = context
@@ -230,6 +243,23 @@ test('label adapter coalesces changes, suppresses repeats and ignores hidden and
   assert.equal(sent.length,0)
   events['ternlet:stop:abc']()
   assert.ok(disconnected)
+  class Anchor extends Label {
+    constructor(href, hidden) {
+      super('Story', hidden)
+      this.href=href
+      this.protocol=new URL(href).protocol
+    }
+    hasAttribute(name) {return name==='href'}
+  }
+  win.HTMLAnchorElement=Anchor
+  const links=[new Anchor('https://example.org/article'),new Anchor('https://example.org/hidden',true),
+    new Anchor('file:///story'),elements.title]
+  win.document.querySelectorAll=selector=>selector==='a.story' ? links : []
+  reader({href:location.href,ticket:'abc2',fields:{},articleLinks:'a.story'})
+  assert.deepEqual(sent.shift().args,{fields:{},links:['https://example.org/article']})
+  links.shift()
+  observe();timers.shift()()
+  assert.deepEqual(sent.shift().args,{fields:{},links:[]})
 })
 
 test('Property Advisor submits an explicit save immediately and waits for storage acknowledgement', async () => {
@@ -273,7 +303,7 @@ test('Property Advisor submits an explicit save immediately and waits for storag
 })
 
 test('distributed panels parse as standalone scripts and the SDK documentation example is valid', () => {
-  for(const name of ['property','studio','workspace']) {
+  for(const name of ['property','studio','workspace','hn-reader']) {
     const path='examples/extensions/'+name
     const manifest=JSON.parse(read(path+'/manifest.json'))
     assert.ok(manifest.name && manifest.description && manifest.command)

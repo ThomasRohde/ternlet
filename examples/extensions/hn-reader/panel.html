@@ -1,0 +1,29 @@
+<header>
+  <div class="brand"><b>Y</b> Hacker News</div>
+  <button id="load">Load stories</button>
+  <div class="spacer"></div>
+  <button id="smaller" aria-label="Smaller text">A−</button>
+  <button id="larger" aria-label="Larger text">A+</button>
+  <button id="theme" aria-label="Switch light or dark mode"></button>
+</header>
+<main>
+  <aside>
+    <div class="filter"><input type="search" id="query" placeholder="Filter stories or sites" aria-label="Filter stories or sites"><small id="count"></small></div>
+    <nav id="feed" aria-label="Stories"></nav>
+  </aside>
+  <section>
+    <div id="actions" hidden>
+      <button id="back" title="Return to the list (Escape)">‹ Feed</button>
+      <button id="story" title="Read the story (S)">Story</button>
+      <button id="discussion" title="Read comments (D)">Discussion</button>
+      <div class="spacer"></div>
+      <button id="original">Open original ↗</button>
+      <button id="focus" title="Toggle focus mode (F)">Focus</button>
+      <progress max="1" value="0" aria-label="Reading progress"></progress>
+    </div>
+    <div id="scroll" tabindex="0">
+      <article></article>
+      <div id="notice" role="status"></div>
+    </div>
+  </section>
+</main>

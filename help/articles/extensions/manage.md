@@ -22,6 +22,8 @@ In **Manage extension**, find **Trusted reads** to see which saved scripts you a
 - **Turn off auto-load** keeps the approval and stops Ternlet from running the named button when the extension opens. Choose **Turn on auto-load** to start again.
 - **Stop trusting** turns off auto-load and brings back prompts for those scripts. It leaves the extension installed and your default site view unchanged.
 
+To stop a reader from contacting publishers, close it or [revoke its access](extensions/manage#pause-or-revoke-access). **Stop trusting** only changes saved script approvals. [Reading linked articles](extensions#read-the-main-article) is part of the reader’s installation review.
+
 If **Trust reads…** is missing, check that you’ve kept the extension and opened the matching site. It appears for eligible saved read scripts, including reads with numeric story IDs and page numbers. Free text and changes need separate review. **Trust & auto-load** also needs a [load button](extensions#load-stories-automatically) that asks for a read without inputs.
 
 Trust belongs to this profile, site, installed version and reviewed scripts. A draft can’t use it. Changing a script requires a new review. Disabling, revoking, updating, rolling back or removing the installation clears trust.

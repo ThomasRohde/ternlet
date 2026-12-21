@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.4 · Read stories beside the discussion
+
+The [HN · Story Reader](extensions#read-the-main-article) extension opens public article text beside the Hacker News feed. Switch between **Story** and **Discussion**, adjust text size or choose **Focus**. For a page that needs a sign-in or scripts, choose **Open original**.
+
+The browser update leaves your existing extensions alone. If you already have the Hacker News feed and comment scripts, import **HN-Reader.json** from this release on Hacker News. Otherwise use the separate reader bundle from the release. Review **Read linked public articles** before keeping the new reader.
+
 ## 1.26.3 · One trust menu for agents and site extensions
 
 Choose [Do not trust, Balanced or YOLO](agents/permissions) from the shield beside **Send** or in an installed site extension. **Do not trust** asks before each tool call and pauses auto-load. **Balanced** uses your saved approvals. **YOLO** lets the agent and installed extensions use eligible tools and saved read scripts for the current site and chat. They can send local data or delete work. Choose **Balanced** to stop.

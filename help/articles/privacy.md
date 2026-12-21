@@ -29,6 +29,8 @@ When you ask an agent to [build an extension](extensions/build), it can inspect 
 
 [Review the panel’s access](extensions/manage#pause-or-revoke-access) separately. An extension can offer to put a draft in the agent’s message box. You decide whether to send it.
 
+With [Read linked public articles](extensions#read-the-main-article), a connected reader can request text from publishers linked on the current page. These requests go directly to publishers without your browser cookies or a proxy. Publishers see the requested URL and your IP address. Opening the original in a regular tab uses your usual browser session.
+
 [Trusted reads](extensions#load-stories-automatically) let an installed extension run reviewed scripts on a matching site. [YOLO](agents/trust) also permits the agent and installed extensions to run eligible saved read scripts in this tab. Scripts can send data or change the site. Select **Do not trust** to pause automatic calls. **Manage extension → Stop trusting** removes saved read approvals. Exports omit them.
 
 ## Private browsing

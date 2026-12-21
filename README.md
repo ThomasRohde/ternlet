@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.26.3](https://img.shields.io/badge/Version-1.26.3-22C55E)](#windows-installer--release)
+[![Version 1.26.4](https://img.shields.io/badge/Version-1.26.4-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,7 +19,7 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.26.3 · [One trust menu for agents and site extensions](#agent-permissions)**
+**New in v1.26.4 · [Read Hacker News stories and discussions side by side](examples/extensions/hn-reader/)**
 
 **[Open a reader and load stories automatically](#ternlet-extensions) · [Remember approvals and use YOLO for one app and chat](#agent-permissions)**
 

@@ -24,3 +24,7 @@ Check the address and the connection report under the site icon. Try another fam
 ## My default extension didn’t open
 
 Wait for the matching page and its site tools to finish loading. Close any other preview or access review. Choose **Extensions → Manage** and check whether the extension is enabled and still has access. A changed tool may need a new review. Ternlet keeps the website visible when it cannot verify the saved access. After an update, [choose the default again](extensions/manage#change-the-default-site-view).
+
+## I can see the discussion but the story is missing
+
+Refresh the listing and select the headline again. A [linked article reader](extensions#read-the-main-article) needs public HTTPS text. If a page relies on a login, scripts or a format such as PDF, choose **Open original**. Older readers using website scripts may also be unable to read another site. Granting YOLO won’t change what the website can load.

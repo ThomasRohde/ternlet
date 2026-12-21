@@ -74,6 +74,9 @@ pub struct Manifest {
     pub permissions: BTreeSet<Capability>,
     #[serde(default)]
     pub fields: BTreeMap<String, String>,
+    /// CSS selector for links eligible for the public article reader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub article_links: Option<String>,
     #[serde(default)]
     pub tools: Vec<Tool>,
     #[serde(default)]
@@ -165,8 +168,11 @@ impl Package {
             }) {
                 return Err("A site companion cannot request browser-wide tab access.".into());
             }
-        } else if !m.fields.is_empty() || !m.tools.is_empty() {
+        } else if !m.fields.is_empty() || !m.tools.is_empty() || m.article_links.is_some() {
             return Err("Website fields and tools need a site scope.".into());
+        }
+        if m.article_links.as_ref().is_some_and(|s| !safe_label(s, 240)) {
+            return Err("Choose a short selector for article links.".into());
         }
         if m.fields.len() > 32 || m.fields.iter().any(|(k, v)| !key(k) || !safe_label(v, 240)) {
             return Err("Use up to 32 named text fields with short CSS selectors.".into());

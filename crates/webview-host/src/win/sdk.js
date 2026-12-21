@@ -111,6 +111,8 @@
       read: () => structuredClone(fields),
       onChange: fn => on('site',fn),
       listTools: () => request('site.list'),
+      readArticle: url => request('article.read',{url}),
+      openOriginal: url => request('article.open',{url}),
       callTool
     },
     browser: {

@@ -1,0 +1,66 @@
+:root{--paper:#fffdf8;--rail:#f7f5ef;--ink:#252722;--muted:#62645e;--rule:#e4e0d6;--tint:#ffebdb;--accent:#a53a09;--orange:#f56817;--size:19px}
+:root[data-tone=dark]{--paper:#191a1c;--rail:#141516;--ink:#edece6;--muted:#afafac;--rule:#393a3a;--tint:#3a261c;--accent:#ffab75;--orange:#f97532;color-scheme:dark}
+:root[data-tone=light]{color-scheme:light}
+[hidden]{display:none!important}
+body{height:100vh;display:flex;flex-direction:column;background:var(--paper);color:var(--ink)}
+button,input{color:inherit;background:transparent;border:none;border-radius:6px;min-height:32px;padding:5px 10px}
+button{font-weight:600}
+button:hover{background:var(--rule)}
+button:disabled{opacity:.55}
+:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
+header,#actions,.filter,.brand{display:flex;align-items:center;gap:6px}
+header,#actions,.filter{min-height:56px;border-bottom:1px solid var(--rule);padding:8px 18px}
+.brand{font-size:17px;font-weight:650;gap:10px;margin-right:16px;white-space:nowrap}
+.brand b{color:white;background:#e95209;text-align:center;width:27px;line-height:27px;border-radius:5px;font-weight:500}
+.spacer{flex:1}
+#load{border:1px solid var(--rule);font-size:13px}
+#theme{font-size:20px;line-height:1}
+main{flex:1;min-height:0;display:grid;grid-template-columns:clamp(300px,30%,440px) minmax(0,1fr)}
+aside,section{display:flex;flex-direction:column;min-height:0;min-width:0}
+aside{background:var(--rail);border-right:1px solid var(--rule)}
+input{flex:1;min-width:0;background:var(--paper);border:1px solid var(--rule)}
+#count{min-width:26px;text-align:right}
+small,.meta,#notice,.hint{color:var(--muted);font:13px/1.5 "Segoe UI",sans-serif}
+#feed,#scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;flex:1}
+#feed button{display:grid;grid-template-columns:25px 1fr;width:100%;text-align:left;padding:15px 19px 16px 14px;gap:5px 9px;border-radius:0;border-bottom:1px solid var(--rule);line-height:1.35}
+#feed button[aria-pressed=true]{background:var(--tint);box-shadow:inset 4px 0 var(--orange)}
+#feed .number{grid-row:1/4;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;padding-top:2px}
+#feed strong{font-size:15px;font-weight:600}
+.domain{color:var(--accent);font:600 13px/1.4 "Segoe UI",sans-serif}
+#actions{position:relative;flex-wrap:wrap}
+#actions [aria-pressed=true]{background:var(--tint);color:var(--accent)}
+#original,.link{color:var(--accent)}
+progress{width:100%;height:2px;position:absolute;bottom:-1px;left:0;appearance:none}
+progress::-webkit-progress-bar{background:transparent}
+progress::-webkit-progress-value{background:var(--orange)}
+article,#notice{max-width:calc(65ch + 10%);margin:auto;padding:0 6%;font:var(--size)/1.72 Georgia,serif}
+article{padding-top:clamp(20px,5vh,60px);padding-bottom:60px}
+h1,h2{line-height:1.15;letter-spacing:-.02em;text-wrap:pretty}
+h1{font-size:clamp(27px,2.7vw,46px);margin:10px 0 16px}
+h2{font-size:1.3em;margin:1.5em 0 .4em}
+.meta{border-bottom:1px solid var(--rule);padding-bottom:22px;margin-bottom:26px;font-size:14px}
+p{margin:0 0 1.1em;white-space:pre-line}
+li{margin-bottom:.55em}
+pre{font: .84em/1.55 Consolas,monospace;white-space:pre-wrap;padding:16px;background:var(--rail)}
+blockquote{border-left:3px solid var(--orange);margin:1em 0;padding-left:1em;font-style:italic}
+article button,#notice,.hint{font:600 14px/1.5 "Segoe UI",sans-serif}
+.hint{padding:20px;font-weight:400}
+.thread{font: .86em/1.58 "Segoe UI",sans-serif;border-left:2px solid var(--rule);padding-left:14px;margin:1.3em 0}
+.thread small{display:block;color:var(--accent);margin-bottom:5px}
+#notice{position:sticky;bottom:0;background:var(--paper)}
+#notice:not(:empty){padding-block:14px}
+#back,.focused aside{display:none}
+.focused main{grid-template-columns:1fr}
+.focused #back{display:block}
+@media(max-width:780px){
+  main{display:flex}
+  aside,section{flex:1}
+  section,.reading aside,#focus{display:none}
+  .reading section{display:flex}
+  #back{display:block}
+  header,#actions{padding:6px;gap:2px;min-height:46px}
+  button{font-size:13px;padding:4px 6px}
+  .brand{margin-right:4px;font-size:14px}
+  article{padding-inline:5%}
+}
+@media(max-width:420px){.brand{font-size:0;gap:0}#actions .spacer{display:none}#actions{justify-content:space-between}#actions button{font-size:12px;padding:3px 4px}}

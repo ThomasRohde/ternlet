@@ -33,4 +33,6 @@ Use **Side panel** to return to the smaller layout. **Use full panel** only hide
 
 Closing a trial ends its temporary access. For future changes, use [Edit with agent](extensions/manage) to revise your installation.
 
+For a news reader, ask the agent to use Ternlet’s [linked article reader](extensions#read-the-main-article) for the visible headline links. Ask it to load an article only when you select a story and include **Open original** for pages that need the full website. Review **Read linked public articles** before connecting.
+
 A reader that uses saved scripts can offer [trusted reads](extensions#load-stories-automatically) after installation. To make automatic loading available, ask the agent for a dedicated **Load stories** button that reads the feed without inputs. You choose whether to trust the scripts yourself.

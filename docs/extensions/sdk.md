@@ -32,7 +32,7 @@ Save the following as a UTF-8 JSON file, choose **Extensions → Import**, and p
 }
 ```
 
-The [three examples](../../examples/extensions/) split the same package into `manifest.json`, `panel.html`, `panel.css` and `panel.js`. The [fixture](../../tests/extensions/fixture.py) assembles them and substitutes the current loopback origin. An imported package has a new identity and no grants. It cannot provide an installation ID, access decisions, data, host objects or executable website adapters.
+The [examples](../../examples/extensions/) split the same package into `manifest.json`, `panel.html`, `panel.css` and `panel.js`. The [fixture](../../tests/extensions/fixture.py) assembles them and substitutes the current loopback origin. An imported package has a new identity and no grants. It cannot provide an installation ID, access decisions, data, host objects or executable website adapters.
 
 ## Manifest
 
@@ -43,6 +43,7 @@ The [three examples](../../examples/extensions/) split the same package into `ma
 | `toolbar`, `contextMenu`, `command` | Two optional booleans and an optional palette label of up to 80 bytes. Ternlet chooses the native controls and placement. |
 | `permissions` | Array drawn from the names in the table below. Omit unused privileges. |
 | `fields` | For sites only, at most 32 named CSS selectors up to 240 bytes each. A field grants access to the first matched label. |
+| `articleLinks` | Optional site-only CSS selector for rendered story anchors, up to 240 bytes. Access is shown during review. |
 | `tools` | For sites only, at most 16 distinct named operations, described below. |
 | `dataVersion` | Positive integer, default 1. Keep this stable for compatible updates. A change requires a separate app. |
 
@@ -61,6 +62,8 @@ The SDK number must be 1. Unknown fields and unsupported permissions are rejecte
 | `site.read()`, `site.onChange(fn)` | Manifest fields | Latest label map or null while awaiting data. The callback receives the new row. Missing or unavailable labels have value null. |
 | `site.listTools()` | Manifest tools | Approved live descriptors with name, description, inputSchema, outputSchema, write and custom. |
 | `site.callTool(name,args={})` | Declared operation | The tool's structured result or text response. Check application-specific error codes too. |
+| `site.readArticle(url)` | `articleLinks` | Read a linked public HTTPS article. Returns `{articleTitle, blocks: [{type, text}], truncated}`. Types are `p`, `li`, `h`, `quote` and `pre`. Render as text only. |
+| `site.openOriginal(url)` | `articleLinks` | Propose opening the matching HTTP(S) link in a regular tab. Requires native confirmation. |
 | `browser.listTabs()` | `tabs.read` | Up to 256 regular, eligible, loaded web tabs. Entries have id, title, url without query or fragment, active and pinned. Url can be null for long addresses. |
 | `browser.onChange(fn)` | `tabs.read` | Invalidation event. Fetch fresh rows. Ignore replies from older requests. |
 | `browser.activateTab(id)` | `tabs.activate` | Switch to an eligible tab. Tab IDs are temporary. |
@@ -72,6 +75,8 @@ Tab grants are available to browser-wide panels only. Storage, website field and
 ## Following a page
 
 Declare e.g. `"fields":{"title":"h1","price":"[data-home=price]"}` in the scoped manifest. Read labels as text and handle nulls. The browser runs a fixed reader on the matching page, rechecks relevant DOM mutations after a short delay, suppresses duplicate rows, and returns at most 2,048 UTF-16 code units per label. It excludes inputs, editors, hidden labels and containers with form fields. There is no general DOM handle.
+
+For a [story reader](../../examples/extensions/hn-reader/), set `"articleLinks":".titleline > a"` and pass the exact absolute anchor URL from your listing tool. The host tracks up to 100 matching URLs (2,048 bytes each, 48,000 UTF-16 units total). This does not expose a link inventory. Load only on selection. A subsequent read cancels the last one. Allow 150 ms between requests. A read may fail on changed links, redirects, publisher restrictions, script-rendered content, non-UTF-8 documents or the 2 MiB / 14 second limit. Offer the original link and a retry. Discard old responses on context change.
 
 ```js
 function render(row) {

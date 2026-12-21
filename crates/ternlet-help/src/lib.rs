@@ -304,6 +304,8 @@ mod tests {
             ("extensions", "extensions"),
             ("full page extension", "extensions"),
             ("Hacker News reader", "extensions"),
+            ("Read linked public articles", "extensions"),
+            ("Open original", "extensions"),
             ("Trust reads", "extensions"),
             ("Trust & auto-load", "extensions"),
             ("load stories automatically", "extensions"),

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 mod agent;
+mod articles;
 mod read_trust;
 mod runtime;
 mod site;
@@ -63,6 +64,7 @@ struct Running {
     started: bool,
     writes: std::collections::VecDeque<Instant>,
     last_site: Option<Instant>,
+    articles: articles::Reader,
     pending_start: bool,
     approved_start: Option<crate::extensions::StartRead>,
     call: Option<String>,
@@ -457,6 +459,7 @@ impl BrowserApp {
             started: false,
             writes: Default::default(),
             last_site: None,
+            articles: Default::default(),
             trust_open: false,
             pending_start: true,
             approved_start: None,
@@ -537,7 +540,9 @@ impl BrowserApp {
         if binding.is_none() && self.can_pause_site_view(p) {
             if !p.paused {
                 self.stop_fields(p);
-                self.extensions.panel.as_mut().unwrap().paused = true;
+                let panel = self.extensions.panel.as_mut().unwrap();
+                panel.articles = Default::default();
+                panel.paused = true;
             }
             return;
         }
@@ -558,6 +563,7 @@ impl BrowserApp {
             p.approved_start = None;
             p.trust_open = false;
             p.fields = None;
+            p.articles = Default::default();
             p.inspect = None;
             if let Some(call) = p.call.take() {
                 self.cancel_tool_call(&call, "Panel target changed", cx);

@@ -1,4 +1,4 @@
-{"title":"Get started with extensions","summary":"Show a site extension across the whole tab, keep a tool beside a page or organize your open tabs.","keywords":["Ternlet extensions","extension","side panel","plug icon","custom panel","browser extension","site companion","add-on","toolbar","install","Canvas apps","full page","site view","default site view","Use by default","Show original","two-pane reader","Hacker News","replace website","Trust reads","Trust & auto-load","load stories automatically","Load stories","Run saved JavaScript","automatic discussions","read_article","main article","Always allow","YOLO"],"related":["extensions/build","extensions/manage","canvas/install","agents/setup"]}
+{"title":"Get started with extensions","summary":"Show a site extension across the whole tab, keep a tool beside a page or organize your open tabs.","keywords":["Ternlet extensions","extension","side panel","plug icon","custom panel","browser extension","site companion","add-on","toolbar","install","Canvas apps","full page","site view","default site view","Use by default","Show original","two-pane reader","Hacker News","replace website","Trust reads","Trust & auto-load","load stories automatically","Load stories","Run saved JavaScript","automatic discussions","read_article","main article","Read linked public articles","Open original","HN Story Reader","Focus mode","Always allow","YOLO"],"related":["extensions/build","extensions/manage","canvas/install","agents/setup"]}
 
 You can build an interactive tool in a conversation and keep it for later. An installed extension runs without an agent.
 
@@ -28,11 +28,21 @@ Use the extension’s own search or filter to find something in the reader. `Ctr
 
 ## Read the main article
 
+Look for **Read linked public articles** when you review a reader. Check which links it can read. While connected, the reader can contact those publishers directly. The publisher sees your IP address and the requested address. Ternlet sends no browser cookies and returns text to the extension without running the publisher’s scripts.
+
+In the **HN · Story Reader** example, open a Hacker News listing, choose **Load stories** and select a headline. Switch between **Story** and **Discussion** without losing your place. Try **Focus** in a wide window or **‹ Feed** in a narrow one. Use **A−** and **A+** to adjust the type size. With the reader focused, use J and K to move between headlines, S for the story and D for the discussion.
+
+If a story needs a login, interactive content or a different format, choose **Open original** and check the address before opening a normal tab. **Show original** in Ternlet’s header returns to the listing. Refresh the listing if a link disappears.
+
+**Balanced** lets an installed reader use its reviewed article access. A connected preview and **Do not trust** ask first. The feed and comments may use [separate saved scripts](extensions#load-stories-automatically).
+
+### Older readers
+
 When a reader asks to **Run saved JavaScript** for `read_article`, check the extension and website. Choose **Allow once** for one story or **YOLO** to run it and keep reading on this tab. YOLO also lets the agent and installed extensions use other eligible site tools. They can share data or delete work. Use the shield in the reader header or beside **Send** to return to **Balanced**.
 
 In Balanced, choose **Always allow…** to add a newly eligible script to earlier trusted reads. Inspect **Show scripts**, then choose **Always allow**. Your feed and auto-load settings stay the same. For the first set of scripts, use **Trust reads…** below. **Do not trust** pauses saved approvals and auto-load.
 
-A publisher can prevent the reader from fetching article text. If you see only the link, open the original article on the publisher’s site.
+Changing the trust level cannot make a website script read another site’s content. If you see only a link, open it directly or [ask the agent to update your reader](extensions/build).
 
 ## Load stories automatically
 

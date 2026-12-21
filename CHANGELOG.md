@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.4] - 2026-12-21
+
+### Added
+
+- Site extensions can request access to linked public articles and offer to open the original in a new tab. The Hacker News example pairs a readable story with its discussion, adjustable type and a focus view.
+
 ## [1.26.3] - 2026-12-21
 
 ### Changed

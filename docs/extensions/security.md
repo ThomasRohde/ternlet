@@ -34,6 +34,12 @@ Binding checks include active regular tab, document generation, committed applic
 3. **Saved website scripts** are separately reviewed and stored through Ternlet's existing custom-tool flow. They run in the website, where they can access data and perform actions as that page. Treat them as powerful even when described as read-only. A panel must explicitly name the custom tool. Native review shows its code, pins the cache's code identity and asks again by default. An exported panel contains only a reference. A different profile must establish its own reviewed integration. Canvas never receives this permission.
 4. **Transfers** through proposed website arguments, new addresses or the agent composer require browser-owned controls. A draft for an agent must also be sent manually. Opening web addresses can transmit information, including encoded path or query values. Inspect every destination. No permission prevents a user from deliberately sharing a secret.
 
+### Linked articles
+
+The optional site-scoped `articleLinks` selector grants an installed panel access to matching links reported by the current page. Treat this inventory as untrusted. A site can supply arbitrary links and an extension can choose among them. This can disclose the requested URL, IP and timing to publishers. The original URL needs a separate confirmation to open in a regular tab. A connected trial or Do not trust requires confirmation to read.
+
+The browser fetches public HTTPS text directly without browser credentials, referrer, proxy, JavaScript or subresources. It checks site blocks, validates DNS answers and pins addresses on each hop. IP literals, private addresses and nonstandard ports are excluded. Results are limited to extracted plain text, checked again against the binding and site blocks before delivery. This is separate from trusting saved scripts. Closing the panel or changing the binding drops pending reads.
+
 ## Trusted reads
 
 The native shield beside Send and in an installed site extension offers **Do not trust**, **Balanced** and **YOLO**. Do not trust pauses automatic tool calls and auto-load. YOLO is a temporary grant for current app tools and eligible saved read scripts, shared with the agent for the live page and chat. It does not install code, approve previews or change saved read preferences. Existing tool, input and website restrictions still apply.
