@@ -211,6 +211,18 @@ impl McpHubHandle {
     /// Called within the browser's Tokio runtime. No handoff server or profile
     /// files are shared with an embedded provider.
     pub fn agent_channel(&self) -> Result<AgentChannel> {
+        self.private_channel(false)
+    }
+
+    /// An independent single-question channel. It has no document and no
+    /// route to page, browser, local, or external tools.
+    pub fn help_channel(&self) -> Result<AgentChannel> {
+        let channel = self.private_channel(true)?;
+        channel.publish(BrowserSnapshot::default());
+        Ok(channel)
+    }
+
+    fn private_channel(&self, help_only: bool) -> Result<AgentChannel> {
         let http = bind()?;
         let tcp = bind()?;
         let token = Uuid::new_v4().simple().to_string();
@@ -218,6 +230,7 @@ impl McpHubHandle {
         let endpoint_url = format!("http://{}{route}", http.local_addr()?);
         let stdio_bridge_addr = format!("{}/{}", tcp.local_addr()?, token);
         let shared = Arc::new(SharedHubState {
+            help_only,
             tool_policy: Default::default(),
             read_reviews: Default::default(),
             snapshot: RwLock::new(BrowserSnapshot::default()),

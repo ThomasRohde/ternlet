@@ -227,6 +227,15 @@ def verify_agent(ui, directory, site):
     ui.text("Check the harbour")
     ui.click(1243, 621)
     until(lambda: "Turn waiting." in log.read_text(), "the local model request")
+    # Help must neither replace the working page nor terminate its active turn.
+    ui.click(940, 54)
+    until(lambda: ui.session()["tabs"][-1]["url"] == "ternlet://help", "Help during an agent turn")
+    assert len(ui.session()["tabs"]) == 6 and ui.session()["activeIndex"] == 5
+    assert ui.session()["tabs"][1]["conversationId"] == conversation
+    ui.click(880, 16, middle=True)
+    until(lambda: len(ui.session()["tabs"]) == 5, "close the Help tab")
+    ui.click(160, 16)
+    until(lambda: ui.session()["activeIndex"] == 1, "return to the working page")
     ui.drag(160, 16, 685)
     until(lambda: ui.session()["tabs"][3]["url"] == site, "working tab move")
     assert ui.session()["tabs"][3]["conversationId"] == conversation
@@ -273,20 +282,22 @@ def verify_chrome(ui, before, site):
         after = ui.favorites()
         assert {b["id"]: b for b in after} == {b["id"]: b for b in before}
         assert after[1] == before[1], "the off-bar slot moved"
+    # The Help button is now between downloads and the command palette.
+    star = (884, 54)
     # Save the active page and edit it through the star without deleting it.
-    ui.click(940, 54)
+    ui.click(*star)
     until(lambda: len(ui.favorites()) == len(before) + 1, "save")
     saved = ui.favorites()[-1]
     assert saved["onBar"] and saved["url"] == site + "west"
     ui.key(wc.VK_ESCAPE)
-    ui.click(940, 54)
+    ui.click(*star)
     ui.text("A walk in Vesterbro")
     ui.key(wc.VK_RETURN)
     until(lambda: ui.favorites()[-1]["title"] == "A walk in Vesterbro", "edit")
     assert ui.favorites()[-1]["id"] == saved["id"]
     # Tab through address, folder and (if present) the folder chooser.
     # The switch and the following Delete, Cancel and Save must be reachable.
-    ui.click(940, 54)
+    ui.click(*star)
     for _ in range(4 if any(f.get("folder") for f in before) else 3):
         ui.key(wc.VK_TAB)
     ui.key(wc.VK_SPACE)

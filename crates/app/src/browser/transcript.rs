@@ -572,6 +572,7 @@ impl BrowserApp {
             return;
         }
         self.shutdown = true;
+        self.help_ask = Default::default();
         if let Some(placement) = self.placement {
             placement.save(&self.profile_name);
         }

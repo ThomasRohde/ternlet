@@ -8,6 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+Follow the [repository Help policy](AGENTS.md) for every user-facing change. Run `node scripts/help.mjs impact`, update the affected built-in guides and assets, verify the experience, then run `node scripts/help.mjs check`. Document why any flagged area needs no changes. See [Help maintenance](docs/help-maintenance.md) for Git review trailers and release verification.
+
 ```powershell
 cargo test --workspace                       # what CI runs (windows-latest); must build with zero warnings
 cargo check --release --bin ternlet       # second CI step

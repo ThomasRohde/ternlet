@@ -6,7 +6,7 @@ use anyhow::Result;
 
 /// The test fixture gets a new loopback port on each launch. Only the exact
 /// built-in address gets an alias; other local servers keep their own URLs.
-pub const PLAYGROUND_ALIAS: &str = "ternlet://playground";
+pub use ternlet_help::addresses::PLAYGROUND as PLAYGROUND_ALIAS;
 
 pub fn persistent_url<'a>(url: &'a str, playground_url: &str) -> &'a str {
     if !playground_url.is_empty() && url.trim_end_matches('/') == playground_url.trim_end_matches('/') {

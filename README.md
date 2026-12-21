@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.24.0](https://img.shields.io/badge/Version-1.24.0-22C55E)](#windows-installer--release)
+[![Version 1.25.0](https://img.shields.io/badge/Version-1.25.0-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,7 +19,7 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.24.0 · [Build your own extension through conversation](#ternlet-extensions)**
+**New in v1.25.0 · [Find answers in the built-in handbook and Ask Ternlet](#built-in-help)**
 
 **[Agent permissions](docs/agent-permissions.md) · [Trust an application for one session](docs/agent-permissions.md#try-a-modelling-session-in-kinetic-studio) · [Provider compatibility](docs/agent-permission-providers.md)**
 
@@ -29,21 +29,31 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 **Parallel Agents** · [Take the tour](https://thomasrohde.github.io/ternlet/parallel-agents/) · [How it works](docs/agent-tasks.md)
 
-<img src="docs/extensions/screenshots/final-preview.png" alt="Property Advisor in preview beside a fictional listing and the conversation that created it" width="100%" />
+<img src="docs/help/handbook.png" alt="Ternlet Help on Windows with offline search, three starting guides and a topic list" width="100%" />
 
-<small>Property Advisor in Ternlet for Windows, using a local sample site and a scripted agent.</small>
+<small>Open the handbook with F1 or type <code>ternlet://help</code> in Ternlet.</small>
 
 </div>
 
 ---
 
+## Built-in Help
+
+Open the **?** button in the toolbar or type `ternlet://help`. Press **F1** for a guide to the current task, or use **Ctrl+K** to find a topic. Read the illustrated handbook and search it offline. **Ask Ternlet** sends your question and matching guides to your selected provider when you choose **Send question**.
+
+[Explore the handbook source](help/articles/getting-started.md) · [Maintain and verify Help](docs/help-maintenance.md)
+
 ## Ternlet Extensions
+
+<img src="docs/extensions/screenshots/final-preview.png" alt="Property Advisor in preview beside a fictional listing and the conversation that created it" width="100%" />
+
+<small>Property Advisor in Ternlet for Windows, using a local sample site and a scripted agent.</small>
 
 Open a website and choose **Extensions** (the plug icon) → **Create extension**. Ask your agent to build a side panel. For example, on a property listing, ask for a price per square metre that changes as you move a renovation budget slider.
 
 Try the preview, ask for changes, then choose **Review** to see what the panel can access. **Try with access** connects it temporarily. **Keep extension** makes it available when you return, even with chat closed. You can also build a browser-wide tool to organize tabs, or open your installed Canvas apps from the same menu.
 
-[Get started on Windows](docs/extensions/README.md) · [See the property shortlist](docs/extensions/screenshots/shortlist.png) · [Explore the SDK](docs/extensions/sdk.md) · [Review permissions](docs/extensions/security.md)
+[Read the Extensions guides](help/articles/extensions.md) · [Get started on Windows](docs/extensions/README.md) · [See the property shortlist](docs/extensions/screenshots/shortlist.png) · [Explore the SDK](docs/extensions/sdk.md) · [Review permissions](docs/extensions/security.md)
 
 ## Parallel Agents
 

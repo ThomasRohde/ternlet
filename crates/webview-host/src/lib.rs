@@ -6,6 +6,7 @@
 //! executor.
 
 pub mod canvas;
+pub mod help;
 #[cfg(windows)]
 pub mod local_file;
 #[cfg(windows)]
@@ -41,6 +42,7 @@ pub struct PhysicalRect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserShortcut {
     CommandPalette,
+    Help,
     OpenFile,
     FullScreen,
     FocusUrlBar,
@@ -360,7 +362,7 @@ mod win {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, SetFocus, VK_CONTROL, VK_F5, VK_F12, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT,
-        VK_F10, VK_F11, VK_NEXT, VK_PRIOR, VK_TAB,
+        VK_F1, VK_F10, VK_F11, VK_NEXT, VK_PRIOR, VK_TAB,
     };
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
@@ -444,6 +446,7 @@ mod win {
         webview: ICoreWebView2,
         in_private: bool,
         canvas: bool,
+        help: bool,
         published: Rc<RefCell<canvas::PublishedNavigation>>,
         files: Rc<RefCell<local_file::Navigation>>,
         bridge_script: Rc<RefCell<BridgeScript>>,
@@ -729,7 +732,7 @@ mod win {
         /// Query just the active document's saved site decisions, on demand.
         pub fn read_site_permissions(&self, id: TabId, request: u64, origin: String) -> bool {
             let inner = self.inner.borrow();
-            inner.tabs.get(&id).filter(|tab| !tab.canvas).is_some_and(|tab| {
+            inner.tabs.get(&id).filter(|tab| !tab.canvas && !tab.help).is_some_and(|tab| {
                 security::engine::permissions(&tab.webview, id, request, origin, inner.event_tx.clone()).is_ok()
             })
         }
@@ -895,10 +898,10 @@ mod win {
             // Never reuse a controller across the boundary, even during startup.
             let replace = {
                 let state = self.inner.borrow();
-                let previous = state.tabs.get(&tab_id).map(|t|(t.canvas,t.in_private))
+                let previous = state.tabs.get(&tab_id).map(|t|((t.canvas,t.help),t.in_private))
                     .or_else(||state.pending_tabs.iter().find(|t| t.tab_id == tab_id)
-                        .map(|t|(canvas::is_canvas(&t.initial_url.borrow()),t.in_private)));
-                previous.filter(|(was,_)| *was != canvas::is_canvas(url))
+                        .map(|t|((canvas::is_canvas(&t.initial_url.borrow()),help::is_help(&t.initial_url.borrow())),t.in_private)));
+                previous.filter(|(was,_)| *was != (canvas::is_canvas(url),help::is_help(url)))
                     .map(|(_,private)|(private,state.active_tab==Some(tab_id)))
             };
             if let Some((private,active)) = replace {
@@ -914,7 +917,7 @@ mod win {
             }
             if let Some(tab) = guard.tabs.get(&tab_id) {
                 tab.files.borrow_mut().request(url);
-                let h = HSTRING::from(url);
+                let h = HSTRING::from(help::engine(url));
                 unsafe {
                     if let Err(err) = tab.webview.Navigate(PCWSTR(h.as_ptr())) {
                         let _ = guard.event_tx.send(HostEvent::TabError {
@@ -987,7 +990,7 @@ mod win {
 
         pub fn execute_script(&self, tab_id: TabId, script: &str) {
             let guard = self.inner.borrow();
-            if let Some(tab) = guard.tabs.get(&tab_id).filter(|tab| !tab.canvas) {
+            if let Some(tab) = guard.tabs.get(&tab_id).filter(|tab| !tab.canvas && !tab.help) {
                 let h = HSTRING::from(script);
                 let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
                 unsafe {
@@ -1140,7 +1143,7 @@ mod win {
         ) {
             let guard = self.inner.borrow();
             let tx = guard.event_tx.clone();
-            let Some(tab) = guard.tabs.get(&tab_id).filter(|tab| !tab.canvas) else {
+            let Some(tab) = guard.tabs.get(&tab_id).filter(|tab| !tab.canvas && !tab.help) else {
                 let _ = tx.send(HostEvent::CdpResult {
                     tab_id,
                     request_id,
@@ -1226,6 +1229,13 @@ mod win {
             let Some(tab) = state.tabs.get(&id).filter(|t| t.canvas && !t.in_private) else {return false;};
             let mut raw = PWSTR::null();
             unsafe { tab.webview.Source(&mut raw).is_ok() && take_pwstr(raw) == canvas::RECEIVE }
+        }
+
+        pub fn is_help_document(&self, id: TabId, expected: &str) -> bool {
+            let state = self.inner.borrow();
+            let Some(tab) = state.tabs.get(&id).filter(|t|t.help) else {return false;};
+            let mut raw = PWSTR::null();
+            unsafe { tab.webview.Source(&mut raw).is_ok() && help::address(&take_pwstr(raw)).as_deref()==Some(expected) }
         }
 
         /// Send a structured `HostToBridgeMessage` to the injected JS WebMCP runtime.
@@ -1400,7 +1410,7 @@ mod win {
             let tabs: Vec<_> = {
                 let mut guard = self.inner.borrow_mut();
                 guard.config = config;
-                guard.tabs.iter().map(|(&id, tab)| {
+                guard.tabs.iter().filter(|(_,tab)| !tab.help).map(|(&id, tab)| {
                     (id, tab.webview.clone(), tab.bridge_script.clone())
                 }).collect()
             };
@@ -1496,6 +1506,12 @@ mod win {
                 let download_folder = inner_cb.borrow().download_folder.clone();
                 apply_webview_download_folder(&webview, download_folder.as_deref());
                 attach_controller_events(inner_cb.clone(), tab_id, &controller);
+                let help = help::is_help(&pending.initial_url.borrow());
+                if help && help::attach(&webview,&env_for_menu).is_err() {
+                    let _ = unsafe { controller.Close() };
+                    fail_tab_creation(&inner_cb,&pending,"Could not open Ternlet Help.".into());
+                    return Ok(());
+                }
                 let canvas = !in_private && canvas::is_canvas(&pending.initial_url.borrow());
                 if canvas && canvas::attach(&webview,&env_for_menu).is_err() {
                     let _ = unsafe { controller.Close() };
@@ -1504,7 +1520,7 @@ mod win {
                 }
                 let published = Rc::new(RefCell::new(canvas::PublishedNavigation::default()));
                 let files = Rc::new(RefCell::new(local_file::Navigation::default()));
-                attach_webview_events(inner_cb.clone(), tab_id, &webview, &env_for_menu, canvas, published.clone(), files.clone());
+                attach_webview_events(inner_cb.clone(), tab_id, &webview, &env_for_menu, canvas, help, published.clone(), files.clone());
 
                 let bridge_script = Rc::new(RefCell::new(BridgeScript::default()));
                 let (is_active, bounds, config, event_tx, pending_cookies) = {
@@ -1525,6 +1541,7 @@ mod win {
                             webview: webview.clone(),
                             in_private,
                             canvas,
+                            help,
                             published,
                             files: files.clone(),
                             bridge_script: bridge_script.clone(),
@@ -1548,7 +1565,7 @@ mod win {
                 inner_cb.borrow().arrange_planes();
                 if tab_id == TabId(0) { inner_cb.borrow().layout_tab(tab_id); }
                 // Inject the WebMCP JS bridge BEFORE navigating to the initial URL.
-                let init_script = links::init_script(&config);
+                let init_script = if help {String::from("void 0")} else {links::init_script(&config)};
                 let init_script_h = HSTRING::from(init_script.as_str());
                 let webview_for_nav = webview.clone();
                 let inner_for_nav = inner_cb.clone();
@@ -1576,7 +1593,7 @@ mod win {
                             let _ = tx_for_script.send(HostEvent::TabReady { tab_id });
                             if !url_for_nav.is_empty() {
                                 files.borrow_mut().request(&url_for_nav);
-                                let h = HSTRING::from(url_for_nav.as_str());
+                                let h = HSTRING::from(help::engine(&url_for_nav));
                                 if let Err(err) = unsafe { webview_for_nav.Navigate(PCWSTR(h.as_ptr())) } {
                                     let _ = tx_for_script.send(HostEvent::TabError {
                                         tab_id,
@@ -1922,6 +1939,9 @@ mod win {
     ) -> Option<BrowserShortcut> {
         // Function keys
         if !ctrl && !alt && !shift {
+            if vkey == VK_F1.0 as u32 {
+                return Some(BrowserShortcut::Help);
+            }
             if vkey == VK_F5.0 as u32 {
                 return Some(BrowserShortcut::Reload);
             }
@@ -2013,6 +2033,7 @@ mod win {
         webview: &ICoreWebView2,
         env: &ICoreWebView2Environment,
         canvas: bool,
+        help: bool,
         published: Rc<RefCell<canvas::PublishedNavigation>>,
         files: Rc<RefCell<local_file::Navigation>>,
     ) {
@@ -2048,6 +2069,8 @@ mod win {
                             } else {
                                 String::new()
                             };
+                            if !help::allows_message(help,&source_url,&op) {return Ok(());}
+                            let source_url = help::display(source_url, help);
                             if canvas::public_operation(&op) {
                                 if canvas || !canvas::is_published(&source_url) || request_id.len() > 80 {
                                     return Ok(());
@@ -2063,6 +2086,7 @@ mod win {
                                 args: req_args,
                             });
                         }
+                        Ok(_) if help => return Ok(()),
                         Ok(message) => {
                             let _ = tx.send(HostEvent::BridgeMessage { tab_id, message });
                         }
@@ -2101,15 +2125,16 @@ mod win {
                         let mut source = PWSTR::null();
                         let current = wv.as_ref().and_then(|view| unsafe { view.Source(&mut source) }
                             .ok().map(|_| take_pwstr(source))).unwrap_or_default();
-                        if canvas != canvas::is_canvas(&url)
+                        if help != help::address(&url).is_some()
+                            || canvas != canvas::is_canvas(&url)
                             || !files.borrow_mut().allow(&url, &current, gesture.as_bool()) {
                             unsafe { args.SetCancel(true)?; }
                             return Ok(());
                         }
                         published.borrow_mut().start(latest.get(), &url);
                         let document = observer.borrow_mut().begin(wv.as_ref());
-                        let _ = tx.send(HostEvent::NavigationStarting { tab_id, url, document });
-                    } else if canvas {
+                        let _ = tx.send(HostEvent::NavigationStarting { tab_id, url: help::display(url, help), document });
+                    } else if canvas || help {
                         unsafe { args.SetCancel(true)?; }
                     }
                 }
@@ -2143,7 +2168,7 @@ mod win {
                 published.borrow_mut().commit(committed, url.as_deref().unwrap_or(""));
                 let _ = tx.send(HostEvent::ContentLoading {
                     tab_id,
-                    source: committed.and(url),
+                    source: committed.and(url).map(|s|help::display(s,help)),
                 });
                 Ok(())
             }));
@@ -2199,9 +2224,9 @@ mod win {
                     security::engine::problem(status)
                 };
                 let _ = tx.send(HostEvent::NavigationCompleted {
-                    tab_id, success, retained_source, document, connection,
+                    tab_id, success, retained_source: retained_source.map(|s|help::display(s,help)), document, connection,
                 });
-                if !canvas && (success || canceled) {
+                if !canvas && !help && (success || canceled) {
                     if let Some(view) = wv {
                         if let Err(e) = security.borrow_mut().observe(&view, tab_id, tx.clone()) {
                             tracing::debug!("Cannot observe WebView2 connection information: {e}");
@@ -2224,7 +2249,7 @@ mod win {
                     let mut raw = PWSTR::null();
                     if unsafe { wv.Source(&mut raw) }.is_ok() {
                         let url = take_pwstr(raw);
-                        let _ = tx.send(HostEvent::SourceChanged { tab_id, url });
+                        let _ = tx.send(HostEvent::SourceChanged { tab_id, url:help::display(url,help) });
                     }
                 }
                 Ok(())
@@ -2314,6 +2339,10 @@ mod win {
                         }
                         let mut initiated = windows_core::BOOL::from(false);
                         let _ = unsafe { args.IsUserInitiated(&mut initiated) };
+                        let url = if help || canvas && help::address(&url).is_some() {
+                            let Some(alias) = help::address(&url).filter(|_| initiated.as_bool()) else {return Ok(())};
+                            alias
+                        } else {url};
                         if local_file::looks_local(&url) {
                             let mut source = PWSTR::null();
                             if !initiated.as_bool() || local_file::resolve(&url).is_err()
@@ -2571,9 +2600,10 @@ mod win {
                     || local_file::is_file(&take_pwstr(source))) {
                     return Ok(());
                 }
-                // Private selections must never enter a persisted agent conversation.
+                // Keep the standard context menu on private tabs and in the handbook.
+                // Neither supports the page-agent or extension commands appended below.
                 if !host.upgrade().is_some_and(|inner| {
-                    inner.borrow().tabs.get(&tab_id).is_some_and(|tab| !tab.in_private)
+                    inner.borrow().tabs.get(&tab_id).is_some_and(|tab| !tab.in_private && !tab.help)
                 }) {
                     return Ok(());
                 }
@@ -2973,7 +3003,7 @@ pub use win::{CaptureLease, WebViewHost, move_to_recycle_bin, system_downloads_f
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F5, VK_F12, VK_LEFT, VK_RIGHT, VK_TAB};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F5, VK_F12, VK_LEFT, VK_RIGHT, VK_TAB};
 
     #[test]
     fn shortcut_mapper_handles_browser_and_agent_keys() {
@@ -3033,6 +3063,10 @@ mod tests {
         assert_eq!(
             win::map_virtual_key_to_shortcut(VK_RIGHT.0 as u32, false, false, true),
             Some(BrowserShortcut::Forward)
+        );
+        assert_eq!(
+            win::map_virtual_key_to_shortcut(VK_F1.0 as u32, false, false, false),
+            Some(BrowserShortcut::Help)
         );
         assert_eq!(
             win::map_virtual_key_to_shortcut(VK_F5.0 as u32, false, false, false),

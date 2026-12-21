@@ -332,7 +332,7 @@ fn sensitive_diagnostics_preserve_status_and_guidance_without_response_text() {
     }
 }
 
-async fn exchange(server: &TcpListener, reply: Value) -> Value {
+pub(super) async fn exchange(server: &TcpListener, reply: Value) -> Value {
     let response = json!({"choices":[{"message":reply}]}).to_string();
     exchange_body(server, "application/json", response).await
 }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Ternlet Help</title>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/ui/help.css">
+<script defer src="/ui/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap bar">
+<a class="brand" href="/"><img src="/logo.png" width="32" height="32" alt="">Ternlet Help</a>
+<nav aria-label="Handbook">
+<a href="/shortcuts">Shortcuts</a>
+<a href="/whats-new">What’s new</a>
+<button id="ask-open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zm5 6h6m-3-3v6"/></svg>Ask Ternlet</button>
+</nav>
+</div></header>
+<main id="main" class="wrap" tabindex="-1"></main>
+<footer class="wrap"><span id="edition"></span><a href="/reference/addresses">Built-in pages</a><a href="/privacy">Privacy</a></footer>
+<dialog id="ask" aria-labelledby="ask-title">
+<div class="between"><h2 id="ask-title">Ask Ternlet</h2><button class="dismiss" aria-label="Close Ask Ternlet">×</button></div>
+<p id="disclosure" class="muted"></p>
+<form>
+<label for="question">What would you like to know?</label>
+<textarea id="question" rows="3" maxlength="2000" placeholder="How do I connect Codex?" required></textarea>
+<div class="between"><a href="/agents/setup">Provider setup</a><button type="submit" class="primary" disabled>Send question</button><button type="button" class="stop" hidden>Stop</button></div>
+</form>
+<div id="answer" aria-live="polite"></div><div id="sources"></div>
+</dialog>
+<dialog id="zoom"><button class="dismiss" aria-label="Close image">×</button><img alt=""></dialog>
+<div id="notice" role="status"></div>
+</body>
+</html>

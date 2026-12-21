@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-21
+
+### Added
+
+- Open **Ternlet Help** from the toolbar, New Tab, built-in Canvas or `ternlet://help`. Press `F1` for the current task. Find guides in `Ctrl+K` or search the handbook offline, save favorites and follow examples alongside the browser.
+- Explore illustrated guides to browsing, agents, Canvas, extensions, WebMCP, permissions and troubleshooting. Keyboard shortcuts, file formats and internal addresses come from the installed application.
+- Use **Ask Ternlet** to send a question and matching guides to the selected provider. Answers link back to local guides. Embedded agents can also search and read the installed handbook. Offline search remains available in InPrivate, where Ask is disabled.
+- Built-in Help now has [contributor instructions and release checks](docs/help-maintenance.md) to keep it aligned with changes in Ternlet.
+
 ## [1.24.0] - 2026-12-21
 
 ### Added

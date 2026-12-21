@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="280" viewBox="0 0 600 280" fill="none">
+<!-- A tern over the Øresund, in cut paper. -->
+<defs>
+ <linearGradient id="water" x1="0" x2="1" y1="0" y2=".1">
+  <stop stop-color="#69b8cb" stop-opacity="0"/><stop offset="1" stop-color="#4fa5ba"/>
+ </linearGradient>
+ <g id="bird"><path d="M0 0Q15-3 23 5Q28-1 44-1Q31 1 23 10Q14 2 0 0" fill="#32697a"/></g>
+ <style>@media(prefers-color-scheme:dark){.clouds{opacity:.15}.sun{fill:#ffb275}.island{fill:#244658}.water{opacity:.6}}</style>
+</defs>
+<circle class="sun" cx="460" cy="106" r="80" fill="#ffbe72"/>
+<g class="clouds" fill="#fff" opacity=".8"><path d="M311 126q8-11 38-10 18-21 45-4 19-1 26 14zM493 63q12-8 26-8 31-23 51-3 27-1 30 11zM66 144q20-10 37-8 19-19 47-3 33-1 54 11z"/></g>
+<use href="#bird" transform="translate(346 65) scale(.66) rotate(-8)"/><use href="#bird" transform="translate(386 90) scale(.4)"/><use href="#bird" transform="translate(377 50) scale(.33)"/>
+<path class="island" fill="#8bbec2" d="M102 201q80-14 145-12 66-21 115-8l140-8 98-30v58H102z"/>
+<path class="water" d="M0 200h600v80H0z" fill="url(#water)"/>
+<g fill="#e2f5ef"><path d="m174 213 180-2-26 3zM398 219l97-3-7 4zM369 231l47-3 41 2zM184 252l151-5-25 4zM270 266l108-2-8 2zM464 251l89-5-3 4z"/></g>
+<path fill="#377385" d="m345 206 53-18 33-1 54-22 35 3 80-36v73z"/>
+<path fill="#163e51" d="m420 208 45-20 62-2 42-16 31-7v56l-23-8z"/>
+<path fill="#498d85" d="m399 189 59-15 17-11 52-5 73-25v25l-79 22-33-4z"/>
+<path fill="#234457" d="M498 100h27v9h-27zM502 82h19v18h-19zM498 82l13-10 14 10zM510 67h2v8h-2z"/>
+<path fill="#ffeba3" d="M505 85h5v12h-5zM513 85h5v12h-5z"/>
+<path d="m502 109-7 60h34l-8-60z" fill="#fffbeb"/><path d="m499 132-2 14h29l-2-14z" fill="#e9533e"/>
+<path fill="#1e3c4d" d="M507 156h6v13h-6zM508 114h4v8h-4z"/>
+<path d="m516 109 1 60h12l-8-60z" fill="#163e51" opacity=".24"/>
+<path d="M458 160h30v18h-30z" fill="#fff3cd"/><path d="m453 160 12-10h18l10 10z" fill="#dc4f3d"/><path d="M463 165h5v13h-5zm11 0h8v6h-8z" fill="#204357"/>
+<g fill="#1b4353"><path d="M544 170l9-38 10 34zm16-5 11-43 8 38zm18-5 9-27 8 24zM406 191l6-21 7 19z"/></g>
+<g transform="translate(66 0)">
+
+ <path d="M103 123Q67 70 60 17q77 25 101 91l2 28z" fill="#142d42"/>
+ <path d="M120 133Q71 77 63 29q70 40 95 92z" fill="#aec8d4"/>
+ <path d="M106 134 14 131l65 22-67 37 110-26z" fill="#42758a"/>
+ <path d="M84 136Q111 96 172 110c24 6 35 25 56 24 24-1 34 4 43 15l-37 6c-36 19-79 17-121 2l-59 8z" fill="#fffdf3"/>
+ <path d="M215 133q27 15 56 16-11-23-56-16" fill="#132b3b"/>
+ <circle cx="250" cy="142" r="2" fill="#fff"/>
+ <path d="m266 145 41 12-42-5z" fill="#ed4930"/>
+ <path d="M91 141Q114 111 144 108L84 77q11 28 7 64" fill="#fffdf3"/>
+ <path d="M171 136Q128 105 85 105L8 76q42 91 120 86z" fill="#122d43"/>
+ <path d="M171 136Q123 103 85 105l-49-16q45 68 86 66z" fill="#d2e3e7"/>
+ <path d="M169 134Q135 107 84 104l-32-11q58 23 117 41" fill="#fff"/>
+ <path d="M173 166l-24 6 5-6-27 2 15-6z" fill="#d74525"/>
+</g>
+<path fill="#24566a" d="m522 280 78-32v32z"/><path d="M570 277q-2-24-14-35 15 8 18 23-1-26 10-37l-4 30 20-30v52z" fill="#326955"/>
+</svg>

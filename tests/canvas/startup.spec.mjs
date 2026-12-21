@@ -14,6 +14,7 @@ async function home(page, url = base) {
   await expect(page.locator("#home")).toBeVisible();
   await expect(page).toHaveTitle("Ternlet Canvas");
   await expect(page.locator(".home-brand")).toHaveText("Ternlet Canvas");
+  await expect(page.locator("#home .home-handbook")).toHaveCount(0);
   await expect(page.locator(".home-brand img")).toHaveJSProperty("complete",true);
   await expect(page.getByRole("link",{name:"Windows downloads"})).toHaveAttribute("href","https://github.com/ThomasRohde/ternlet/releases/latest");
   await expect(page).toHaveURL(/\/ternlet\/canvas\/$/);

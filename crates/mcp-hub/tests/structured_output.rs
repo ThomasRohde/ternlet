@@ -62,6 +62,37 @@ async fn connect(addr: &str) -> BufReader<TcpStream> {
 }
 
 #[tokio::test]
+async fn help_bridge_advertises_two_read_only_tools_and_returns_installed_articles() {
+    let (hub, mut commands) = start_mcp_hub().await.unwrap();
+    let ask = hub.help_channel().unwrap();
+    let mut stream = connect(ask.hub().stdio_bridge_addr()).await;
+    send(&mut stream, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    let list = response(&mut stream, 2).await;
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    for (n, (name, args)) in [
+        ("ternlet_help_search", json!({"query":"permissions"})),
+        ("ternlet_help_read", json!({"article":"agents/permissions"})),
+    ].into_iter().enumerate() {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        let id = n as u64 + 3;
+        send(&mut stream, json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":name,"arguments":args}})).await;
+        let result = response(&mut stream, id).await;
+        let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(result["structuredContent"], text);
+        assert_eq!(text["version"], env!("CARGO_PKG_VERSION"));
+        if n == 0 {
+            assert!(text["results"][0]["url"].as_str().unwrap().starts_with("ternlet://help/"));
+        } else {
+            assert_eq!(text["url"], "ternlet://help/agents/permissions");
+        }
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn advertised_schema_has_structured_content_on_active_and_namespaced_tabs() {
     let (hub, mut commands) = start_mcp_hub().await.unwrap();
     let schema =

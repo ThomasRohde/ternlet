@@ -52,7 +52,7 @@ pub(super) fn reserved(mut name: &str) -> bool {
     while let Some((_, inner)) = parse_namespaced_tool(name) {
         name = inner;
     }
-    name.starts_with("ternlet_local_")
+    name.starts_with("ternlet_local_") || name.starts_with("ternlet_help_")
 }
 
 #[test]
@@ -99,6 +99,9 @@ impl SharedHubState {
     }
 
     pub(super) fn exposed_tools(&self, snap: &BrowserSnapshot) -> Vec<Tool> {
+        if self.help_only {
+            return help::tools();
+        }
         let embedded = self.agent.is_some();
         let policy = self.tool_policy.read().expect("agent tools");
         let mut tools = collect_exposed_rmcp_tools(snap, embedded);
@@ -136,6 +139,9 @@ impl SharedHubState {
             shot.description = Some(Cow::Borrowed(
                 "Capture a tab viewport as a PNG image. For Canvas use canvas_capture. No local file is saved.",
             ));
+        }
+        if policy.browser {
+            tools.extend(help::tools());
         }
         tools.extend(
             policy

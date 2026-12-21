@@ -136,6 +136,10 @@ body[data-mode=home] #stage {
   .home-section-title p { margin-top:4px; }
   #home .gallery { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+@media (max-width:640px) {
+  #home .home-handbook span { display:none; }
+  #home .home-handbook svg { display:block; }
+}
 @media (max-width:500px) {
   #home .home-about span { display:none; }
   #home .home-about { padding-inline:5px; }

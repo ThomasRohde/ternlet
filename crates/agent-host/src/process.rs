@@ -98,9 +98,12 @@ mod win {
     }
 
     impl AcpProcess {
-        pub fn start(config: &AcpAgentConfig) -> io::Result<(Self, Transport)> {
+        pub fn start(config: &AcpAgentConfig, cwd: &std::path::Path) -> io::Result<(Self, Transport)> {
             let mut command = Command::new(config.command());
             command
+                // Match session/new even during adapter initialization. A
+                // Help adapter must start in its own empty working directory.
+                .current_dir(cwd)
                 .args(config.arguments())
                 .envs(config.environment())
                 .stdin(Stdio::piped())

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 mod codex;
+pub mod help;
 mod message;
 #[cfg(test)]
 mod multimodal_tests;
@@ -602,7 +603,7 @@ pub fn spawn_agent_session_with_preferences(
         #[cfg(not(windows))]
         let agent = AcpAgent::new(config);
         #[cfg(windows)]
-        let (mut process, agent) = match process::AcpProcess::start(&config) {
+        let (mut process, agent) = match process::AcpProcess::start(&config, &cwd) {
             Ok(started) => started,
             Err(error) => {
                 let _ = ev_tx.send(AgentEvent::Error(format!(

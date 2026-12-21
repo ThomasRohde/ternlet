@@ -33,6 +33,12 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut launch = Vec::new();
     if let Some(flag) = args.next() {
+        if flag == "--verify-help" {
+            if !args.next().is_some_and(|version| ternlet_help::verify(&version)) {
+                std::process::exit(1);
+            }
+            return;
+        }
         if flag == "--mcp-stdio-bridge" {
             if let Some(addr) = args.next() {
                 let rt = tokio::runtime::Builder::new_current_thread()
