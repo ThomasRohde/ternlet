@@ -2,6 +2,8 @@
 
 Press `F11` to fill the display with the current page. The toolbar and agent panel move out of view. Press `F11` again to return to the previous layout.
 
+If a [site extension fills the tab](extensions#fill-the-tab-with-a-site-extension), its name and **Show original** stay visible in browser fullscreen. Choose **Side panel** to leave fullscreen and dock it beside the site.
+
 ## Watch a video
 
 Use the fullscreen button in the video player to fill the display with the video. Leave video fullscreen using the player’s control. If you started in browser fullscreen, you’ll return to that view. Press `F11` again to see the browser controls.

@@ -1,14 +1,19 @@
-//! The dock owns one foreground execution, independent of chat and Canvas.
+//! One foreground execution, shown beside or in place of its website.
 //! The durable library never knows about controllers, tabs or agent turns.
 use super::*;
-use crate::extensions::{Capability, Data, Library, Manifest, Package, Pins, Result as ExtResult};
+use crate::extensions::{
+    Capability, Data, Library, Manifest, Package, Pins, Result as ExtResult, SiteView,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 mod agent;
 mod runtime;
 mod site;
+mod site_view;
 mod ui;
+
+pub(super) use site_view::Visit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum View {
@@ -44,6 +49,8 @@ struct Running {
     version: u64,
     manifest: Manifest,
     preview: Option<TabId>,
+    page: bool,
+    paused: bool,
     pins: Option<Pins>,
     binding: Option<Binding>,
     epoch: Uuid,
@@ -61,6 +68,12 @@ struct Running {
 }
 
 impl Running {
+    fn key(&self) -> SiteView {
+        SiteView {
+            id: self.id,
+            version: self.version,
+        }
+    }
     fn context(&self) -> Value {
         json!({"sdk":1,"id":self.id,"version":self.version,"epoch":self.epoch,
             "preview":self.preview.is_some(),"connected":self.pins.is_some() && self.binding.is_some(),
@@ -114,17 +127,23 @@ impl BrowserApp {
     pub(super) fn extensions_available(&self) -> bool {
         self.active_tab().is_some_and(TabState::agent_visible) && !self.settings.load_failed
     }
-    fn extension_base(&self) -> bool {
+    fn extension_chrome_ready(&self) -> bool {
         self.extensions_available()
-            && self.inspector_open
             && !self.settings_sheet_open
-            && !self.fullscreen.active()
+            && (!self.fullscreen.active()
+                || (!self.fullscreen.has_page()
+                    && self.extensions.view == Some(View::Panel)
+                    && self.page_panel().is_some()))
             && !self.canvas.sidebar
             && !self.command_palette_open
             && !self.overview.is_open()
-            && !self.omnibox.open
+            // Both WebView planes already clip around the address popup.
+            && (!self.omnibox.open || self.page_panel().is_some())
             && !self.permission_manager_open()
             && self.can_maximize_drawer()
+    }
+    fn extension_base(&self) -> bool {
+        (self.inspector_open || self.page_panel().is_some()) && self.extension_chrome_ready()
     }
     fn extension_matches(&self, m: &Manifest, tab: &TabState) -> bool {
         tab.agent_visible()
@@ -146,6 +165,8 @@ impl BrowserApp {
     }
     fn extension_current(&self, p: &Running) -> bool {
         if p.fatal
+            || p.paused
+            || (p.page && !self.page_is_active(p))
             || !self.extension_base()
             || self.extensions.view != Some(View::Panel)
             || p.preview.is_some_and(|id| id != self.active_tab_id)
@@ -186,6 +207,7 @@ impl BrowserApp {
                 self.extension_base()
                     && self.extensions.panel.as_ref().is_some_and(|p| {
                         p.preview.is_none_or(|owner| owner == self.active_tab_id)
+                            && (!p.page || self.page_panel().is_some())
                             && self.extension_binding(&p.manifest).is_some()
                     })
             }
@@ -194,11 +216,13 @@ impl BrowserApp {
     }
     pub(super) fn extension_surface(&self) -> bool {
         self.extensions.view == Some(View::Panel)
-            && self
-                .extensions
-                .panel
-                .as_ref()
-                .is_some_and(|p| p.ready && !p.fatal && p.confirm.is_none())
+            && self.extensions.panel.as_ref().is_some_and(|p| {
+                p.ready
+                    && !p.paused
+                    && !p.fatal
+                    && p.confirm.is_none()
+                    && (!p.page || self.page_is_active(p))
+            })
     }
     pub(super) fn extension_shows_chat(&self) -> bool {
         self.extensions.view == Some(View::Panel)
@@ -210,6 +234,11 @@ impl BrowserApp {
                 .is_some_and(|p| p.confirm.is_none())
     }
     pub(super) fn close_extension(&mut self, cx: &mut Context<Self>) {
+        if self.page_panel().is_some()
+            && let Some(tab) = self.active_tab_mut()
+        {
+            tab.site_view = Visit::Website;
+        }
         if let Some(mut p) = self.extensions.panel.take() {
             self.stop_fields(&p);
             if let Some(call) = p.call.take() {
@@ -241,6 +270,11 @@ impl BrowserApp {
         else {
             return;
         };
+        if p.page {
+            self.close_extension(cx);
+            self.set_status_toast(format!("Returned to the website. {message}"), true, cx);
+            return;
+        }
         self.stop_fields(p);
         let p = self.extensions.panel.as_mut().unwrap();
         p.problem = Some(message);
@@ -299,6 +333,25 @@ impl BrowserApp {
             self.open_extension_view(View::Details(id), window, cx);
             return;
         }
+        // A toolbar click on the original page should bring the existing
+        // reader back without resetting its scroll position or selection.
+        if self.page_panel().is_some_and(|p| {
+            p.id == id
+                && p.version == version
+                && !p.fatal
+                && p.preview.is_none()
+                && self
+                    .extensions
+                    .library
+                    .items
+                    .get(&id)
+                    .is_some_and(|r| r.grant == p.pins)
+                && self.extension_binding(&p.manifest).is_some()
+        }) && self.place_extension(true).is_ok()
+        {
+            self.open_extension_view(View::Panel, window, cx);
+            return;
+        }
         if let Err(e) = self.start_extension(id, version, false, None, window, cx) {
             self.open_extension_view(View::Details(id), window, cx);
             self.extension_problem(e, cx);
@@ -311,6 +364,29 @@ impl BrowserApp {
         preview: bool,
         access: Option<Pins>,
         window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ExtResult<()> {
+        let keep_page = self.page_panel().is_some_and(|p| p.id == id)
+            && self
+                .extensions
+                .library
+                .get(id)?
+                .find(version)?
+                .package
+                .manifest
+                .scope
+                .is_some();
+        self.mount_extension(id, version, preview, access, cx)?;
+        self.open_extension_view(View::Panel, window, cx);
+        self.place_extension(keep_page)?;
+        Ok(())
+    }
+    fn mount_extension(
+        &mut self,
+        id: Uuid,
+        version: u64,
+        preview: bool,
+        access: Option<Pins>,
         cx: &mut Context<Self>,
     ) -> ExtResult<()> {
         if !self.extensions_available() {
@@ -356,6 +432,8 @@ impl BrowserApp {
             version,
             manifest,
             preview: preview.then_some(binding.tab),
+            page: false,
+            paused: false,
             pins,
             binding: Some(binding),
             epoch: Uuid::new_v4(),
@@ -372,7 +450,7 @@ impl BrowserApp {
             fatal: false,
         });
         self.extensions.split = preview;
-        self.open_extension_view(View::Panel, window, cx);
+        self.extensions.view = Some(View::Panel);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(12))
@@ -411,6 +489,16 @@ impl BrowserApp {
         }
         if self.extensions.view.is_none() && self.extensions.panel.is_some() {
             self.close_extension(cx);
+        }
+        self.restore_site_view(cx);
+        // A page presentation belongs to a document. Drop its controller
+        // once no tab can return to it, including on navigation or tab close.
+        if self.extensions.view == Some(View::Panel)
+            && self.extensions.panel.as_ref().is_some_and(|p| {
+                p.page && !self.tabs.iter().any(|tab| tab.site_view.accepts(p, tab.id))
+            })
+        {
+            self.close_extension(cx);
             return;
         }
         let Some(p) = self.extensions.panel.as_ref() else {
@@ -421,10 +509,26 @@ impl BrowserApp {
         }
         let active = self.extension_base()
             && self.extensions.view == Some(View::Panel)
+            && (!p.page || self.page_is_active(p))
             && p.preview.is_none_or(|id| id == self.active_tab_id);
         let binding = active
             .then(|| self.extension_binding(&p.manifest))
             .flatten();
+        // Keep the frame and selection while viewing the original or browser
+        // chrome. A hidden panel has no live SDK access, even if suspension
+        // of the WebView itself is delayed. Never carry pending work across.
+        if binding.is_none() && self.can_pause_site_view(p) {
+            if !p.paused {
+                self.stop_fields(p);
+                self.extensions.panel.as_mut().unwrap().paused = true;
+            }
+            return;
+        }
+        let resumed = p.paused;
+        if resumed {
+            self.extensions.panel.as_mut().unwrap().paused = false;
+        }
+        let p = self.extensions.panel.as_ref().unwrap();
         if binding != p.binding {
             let mut p = self.extensions.panel.take().unwrap();
             self.stop_fields(&p);
@@ -442,6 +546,8 @@ impl BrowserApp {
                 self.post_panel(p.run, json!({"type":"context","state":p.context()}));
             }
             self.extensions.panel = Some(p);
+            self.watch_fields();
+        } else if resumed {
             self.watch_fields();
         }
         if self.extensions.tabs_dirty.replace(false)

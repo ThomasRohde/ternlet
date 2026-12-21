@@ -200,6 +200,101 @@ def property_resume(ui,server,hwnd_ms):
     s.shot("revoked")
 
 
+def wait_for_page(ui):
+    with Frames(ui) as frames:
+        frames.until(lambda f: f.near(620,282,(7,87,79)) and f.near(159,302,(251,253,252)),
+                     "the full-width Property Advisor")
+
+
+def page_create(ui,server,hwnd_ms):
+    s=Session(ui)
+    name="Property Advisor"
+    prefs=s.library/"preferences"/"site-views.json"
+    report=s.ask("reader")
+    assert "4.2%" in report["text"] and not report["overflow"]
+    wait_for_page(ui)
+    assert not prefs.exists() and not s.record(name)["installed"]
+    s.shot("page-preview")
+    s.click(1020,96)  # Review the draft, then keep it.
+    time.sleep(.8)
+    s.click(1146,562)
+    native.wait(lambda: s.record(name)["installed"])
+    wait_for_page(ui)
+    s.web(920,205)
+    native.wait(lambda: s.data(name).get("advisor",{}).get("shortlist"))
+    data=s.data(name)["advisor"]
+    assert data["shortlist"][0]["address"]=="Strandgade 42"
+    assert not prefs.exists(), "Installation alone must not change a default"
+    s.web(496,141)  # Shortlist is local UI state. A remount loses it.
+    s.shot("page-selected")
+    with Frames(ui) as frames:
+        region=(400,170,960,407)
+        selected=frames.capture().crop(region)
+        s.click(1112,95)
+        frames.until(lambda f: f.near(159,302,(242,232,209)), "the original listing")
+        s.shot("page-original")
+        s.click(1112,95)
+        frames.until(lambda f:not changed(selected,f.crop(region)), "the same open shortlist")
+        s.click(1211,96)  # Move to the dock, then back.
+        time.sleep(.5)
+        s.shot("page-docked")
+        assert changed(selected,frames.capture().crop(region))
+        s.click(1193,96)
+        frames.until(lambda f:not changed(selected,f.crop(region)), "undocking without restarting")
+        s.web(417,141)
+    wait_for_page(ui)
+    s.click(991,95)
+    scope=server.origin+"/homes"
+    saved=native.wait(lambda: native.read(prefs).get(scope) if prefs.exists() else None)
+    assert saved["view"]==dict(id=s.record(name)["id"],version=1)
+    s.click(1339,95)  # A single-visit dismissal.
+    with Frames(ui) as frames:
+        frames.until(lambda f:f.near(159,302,(209,139,112)), "the website after dismissal")
+        s.click(335,17)
+        wait_for_page(ui)
+        s.shot("page-second-tab")
+        s.click(779,17)
+        frames.until(lambda f:f.near(106,461,(181,41,24)) and f.near(1120,220,(255,213,97)),
+                     "the Canvas button and illustration without a site view")
+        s.click(123,17)
+        frames.until(lambda f:f.near(159,302,(209,139,112)), "the first tab still dismissed")
+    s.click(79,54)
+    wait_for_page(ui)
+    assert native.read(prefs)=={scope:saved}
+
+
+def page_resume(ui,server,hwnd_ms):
+    s=Session(ui)
+    prefs=s.library/"preferences"/"site-views.json"
+    wait_for_page(ui)
+    assert server.serial==0, "Opening a default must not call the agent"
+    s.shot("page-restart")
+    s.click(993,95)
+    native.wait(lambda: native.read(prefs)=={})
+    s.click(1339,95)
+    s.click(79,54)
+    time.sleep(1)
+    with Frames(ui) as frames:
+        frames.until(lambda f:f.near(159,302,(209,139,112)), "the unpinned website")
+    s.click(1115,54)
+    time.sleep(.5)
+    s.shot("page-library")
+    s.click(1114,410)
+    wait_for_page(ui)
+    assert native.read(prefs)=={}
+    s.click(991,95)
+    native.wait(lambda: native.read(prefs))
+    s.click(1308,95)
+    time.sleep(.6)
+    s.shot("page-manage")
+    s.click(1122,495)
+    native.wait(lambda: not s.record("Property Advisor")["enabled"])
+    assert s.record("Property Advisor")["grant"] is None
+    assert native.read(prefs)=={}
+    assert server.serial==0
+    s.shot("page-revoked")
+
+
 def workspace(ui,server,hwnd_ms):
     s=Session(ui)
     s.ask("workspace")
@@ -257,6 +352,9 @@ def run(name,case,release):
     if case=="site":
         launch(first,property_create)
         launch(options(name,release,resume=True),property_resume)
+    elif case=="page":
+        launch(first,page_create)
+        launch(options(name,release,resume=True),page_resume)
     elif case=="tabs":
         launch(first,workspace)
         session=native.read(native.profile(native.folder(name))/"session.json")
@@ -270,7 +368,7 @@ def run(name,case,release):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    parser.add_argument("case",choices=("site","tabs","diagnostics"))
+    parser.add_argument("case",choices=("site","page","tabs","diagnostics"))
     parser.add_argument("--release",action="store_true")
     args=parser.parse_args()
     run(args.name,args.case,args.release)

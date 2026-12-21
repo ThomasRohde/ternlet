@@ -10,7 +10,8 @@ Profiles/Default/
 ├── session.json
 ├── chats.json
 ├── extensions/              # Per-ID draft, installed source, grant and history
-│   └── data/                # Separate per-ID application values
+│   ├── data/                # Separate per-ID application values
+│   └── preferences/site-views.json  # Optional default site views by approved scope
 ├── attachments/              # Opaque snapshot files
 ├── artifacts/                # One output directory per generating chat session
 ├── webview-userdata/

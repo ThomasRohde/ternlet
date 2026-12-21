@@ -7,6 +7,10 @@ enum Action {
     Close,
     Back,
     Split,
+    Place(u64, bool),
+    Original(u64),
+    Default(SiteView, bool),
+    FullPage(SiteView),
     Import,
     Create,
     Convert,
@@ -163,8 +167,13 @@ impl BrowserApp {
                 let Some(p) = &self.extensions.panel else {
                     return false;
                 };
-                let Some(c) = &p.confirm else { return false };
-                Action::Answer(p.run, c.id, false)
+                if let Some(c) = &p.confirm {
+                    Action::Answer(p.run, c.id, false)
+                } else if self.site_view_replaces_page() && !self.extension_shows_chat() {
+                    Action::Original(p.run)
+                } else {
+                    return false;
+                }
             }
             Some(View::Remove(id, _) | View::Source(id, _) | View::Review(id, ..)) => {
                 Action::View(View::Details(id))
@@ -293,6 +302,14 @@ impl BrowserApp {
         if !self.extensions_available() {
             return;
         }
+        if self.fullscreen.active()
+            && !matches!(
+                action,
+                Action::Original(_) | Action::Default(..) | Action::Answer(..)
+            )
+        {
+            self.leave_fullscreen(false, win, cx);
+        }
         self.extensions.note = None;
         if let Err(e) = self.do_extension_action(action, win, cx) {
             self.extension_problem(e, cx)
@@ -319,6 +336,52 @@ impl BrowserApp {
                 self.close_extension(cx);
                 self.inspector_open = chat;
                 self.root_focus.focus(win, cx);
+            }
+            Action::Place(run, in_page) => {
+                if !self.extension_visible()
+                    || self.extensions.view != Some(View::Panel)
+                    || self.extensions.panel.as_ref().is_none_or(|p| p.run != run)
+                {
+                    return Err("The extension changed. Reopen it first.".into());
+                }
+                self.place_extension(in_page)?;
+                self.root_focus.focus(win, cx);
+            }
+            Action::Original(run) => {
+                self.toggle_original(run)?;
+                self.root_focus.focus(win, cx);
+            }
+            Action::FullPage(view) => {
+                let installed = self
+                    .extensions
+                    .library
+                    .get(view.id)?
+                    .installed
+                    .as_ref()
+                    .filter(|s| s.revision == view.version && s.package.manifest.scope.is_some())
+                    .ok_or("The installed version changed.")?;
+                if self
+                    .extensions
+                    .panel
+                    .as_ref()
+                    .is_none_or(|p| p.key() != view || p.preview.is_some() || p.fatal)
+                {
+                    self.start_extension(view.id, installed.revision, false, None, win, cx)?;
+                }
+                self.place_extension(true)?;
+                self.open_extension_view(View::Panel, win, cx);
+            }
+            Action::Default(view, enable) => {
+                self.choose_default(view, enable)?;
+                self.set_status_toast(
+                    if enable {
+                        "This extension will open automatically on matching pages"
+                    } else {
+                        "Automatic opening is off"
+                    },
+                    false,
+                    cx,
+                );
             }
             Action::Split => {
                 self.extensions.split = !self.extensions.split;
@@ -400,6 +463,8 @@ impl BrowserApp {
                             .manifest
                             .permissions
                             .contains(&Capability::Storage);
+                    let replaces = r.installed.as_ref().is_some_and(|s| s.revision != version)
+                        || r.grant.as_ref().is_some_and(|pins| pins != &current.1);
                     self.extensions
                         .library
                         .install(id, rev, version, current.1)?;
@@ -417,6 +482,11 @@ impl BrowserApp {
                         warning = self.extensions.library.store(id, &p.data).err();
                     }
                     self.launch_extension(id, win, cx);
+                    if replaces {
+                        // Retain this deliberate installation in the current
+                        // tab, but never resurrect old views via rollback.
+                        self.forget_site_visits(id, true);
+                    }
                     if let Some(e) = warning {
                         self.extension_problem(e, cx)
                     } else {
@@ -426,6 +496,7 @@ impl BrowserApp {
             }
             Action::Access(id, rev, enabled, revoke) => {
                 self.extensions.library.access(id, rev, enabled, revoke)?;
+                self.forget_site_visits(id, false);
                 self.extensions.menu_dirty = true;
                 if self.extensions.panel.as_ref().is_some_and(|p| p.id == id) {
                     self.close_extension(cx)
@@ -444,6 +515,7 @@ impl BrowserApp {
                 self.extensions.authors.retain(|_, (a, _)| *a != id);
                 self.extensions.menu_dirty = true;
                 self.extensions.library.remove(id, rev, erase)?;
+                self.forget_site_visits(id, false);
                 self.extension_manager(win, cx);
             }
             Action::Answer(run, id, allow) => self.answer_extension(run, id, allow, win, cx),
@@ -514,6 +586,12 @@ impl BrowserApp {
         if self.extensions.library.damaged > 0 {
             list = list.child(caption(
                 "Some extensions could not be read. Their files were left untouched.",
+                cx,
+            ));
+        }
+        if self.extensions.library.damaged_views {
+            list = list.child(caption(
+                "Could not read the default site views. Automatic opening is off.",
                 cx,
             ));
         }
@@ -599,7 +677,23 @@ impl BrowserApp {
                                     cx,
                                 ))
                             })
-                            .child(button("Manage", Action::View(View::Details(id)), false, cx)),
+                            .child(button("Manage", Action::View(View::Details(id)), false, cx))
+                            .when_some(
+                                r.installed
+                                    .as_ref()
+                                    .filter(|s| open && s.package.manifest.scope.is_some()),
+                                |d, s| {
+                                    d.child(button(
+                                        "Full page",
+                                        Action::FullPage(SiteView {
+                                            id,
+                                            version: s.revision,
+                                        }),
+                                        false,
+                                        cx,
+                                    ))
+                                },
+                            ),
                     ),
             );
         }
@@ -707,6 +801,21 @@ impl BrowserApp {
                                 false,
                                 cx,
                             )),
+                    )
+                    .when_some(
+                        s.package.manifest.scope.as_deref().filter(|scope| {
+                            self.extensions.library.default_for(scope)
+                                == Some(SiteView { id, version: v })
+                        }),
+                        |d, _| {
+                            d.child(caption("Opens automatically as the default site view.", cx))
+                                .child(row().child(button(
+                                    "Stop opening automatically",
+                                    Action::Default(SiteView { id, version: v }, false),
+                                    false,
+                                    cx,
+                                )))
+                        },
                     ),
             );
         }
@@ -859,6 +968,23 @@ impl BrowserApp {
                     .font_semibold()
                     .child(p.manifest.name.clone()),
             );
+        if p.manifest.scope.is_some() && !p.fatal && p.confirm.is_none() {
+            header = header.child(
+                Button::new("extension-use-page")
+                    .small()
+                    .outline()
+                    .icon(IconName::ArrowUpRight)
+                    .when(self.settings.dock.width >= 395., |b| b.label("Full page"))
+                    .tooltip("Use full page")
+                    .accessibility_label("Use full page")
+                    .on_click(cx.listener({
+                        let run = p.run;
+                        move |app, _, win, cx| {
+                            app.extension_action(Action::Place(run, true), win, cx)
+                        }
+                    })),
+            );
+        }
         if p.preview.is_some() {
             if let Ok(r) = self.extensions.library.get(p.id) {
                 header = header.child(button(
@@ -899,6 +1025,11 @@ impl BrowserApp {
             ))
             .child(icon(IconName::X, "Close extension", Action::Close, cx));
         pane = pane.child(header);
+        self.extension_body(p, pane, cx)
+    }
+
+    fn extension_body(&self, p: &Running, mut pane: Div, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
         if let Some(c) = &p.confirm {
             return pane.child(
                 div()
@@ -906,8 +1037,12 @@ impl BrowserApp {
                     .overflow_y_scroll()
                     .flex_1()
                     .p_3()
+                    .when(p.page, |d| {
+                        d.flex().flex_col().items_center().pt_8().bg(theme.sidebar)
+                    })
                     .child(
                         card(cx)
+                            .when(p.page, |d| d.w_full().max_w(px(580.)).flex_none().p_5())
                             .child(caption("TERNLET  /  REVIEW REQUEST", cx))
                             .child(div().font_semibold().child(c.title.clone()))
                             .child(
@@ -976,6 +1111,170 @@ impl BrowserApp {
             );
         }
         pane
+    }
+
+    /// The identity strip and the route back to the real website stay in
+    /// native chrome. No part of this row can be covered by extension HTML.
+    pub(in crate::browser) fn extension_page(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let Some(p) = self.page_panel() else {
+            return div();
+        };
+        let theme = cx.theme().clone();
+        let site = p.manifest.scope.as_deref().unwrap_or_default();
+        let current = self.extensions.library.default_for(site);
+        let pinned = current == Some(p.key());
+        let reader = self.page_is_active(p);
+        let run = p.run;
+        let key = p.key();
+        let mut header = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .h(px(40.))
+            .px_2()
+            .gap_2()
+            .text_sm()
+            .bg(theme.sidebar)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(icon(
+                IconName::Plug,
+                "All extensions",
+                Action::View(View::Library),
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_semibold()
+                            .child(p.manifest.name.clone()),
+                    )
+                    .when(width >= 810., |d| {
+                        d.child(
+                            caption(if reader { "Site view" } else { "Original page" }, cx)
+                                .flex_none(),
+                        )
+                    })
+                    .when(width >= 1060., |d| {
+                        d.child(
+                            caption(site.trim_start_matches("https://").to_owned(), cx)
+                                .min_w_0()
+                                .truncate(),
+                        )
+                    }),
+            );
+        if p.preview.is_some() {
+            if let Ok(r) = self.extensions.library.get(p.id) {
+                header = header.child(button(
+                    "Review",
+                    Action::View(View::Review(p.id, r.revision, p.version)),
+                    true,
+                    cx,
+                ));
+            }
+        } else if (reader || pinned) && p.confirm.is_none() && p.ready {
+            let label = if pinned {
+                "Default view"
+            } else {
+                "Use by default"
+            };
+            let hint = if pinned {
+                format!("Stop opening automatically on {site}")
+            } else if let Some(other) = current
+                .and_then(|v| self.extensions.library.get(v.id).ok())
+                .and_then(|r| r.installed.as_ref())
+            {
+                format!(
+                    "Replace {} as the default view for {site}",
+                    other.package.manifest.name
+                )
+            } else {
+                format!("Always open this extension on {site}")
+            };
+            header = header.child(
+                Button::new("site-view-default")
+                    .small()
+                    .when(pinned, |b| b.outline())
+                    .when(!pinned, |b| b.ghost())
+                    .icon(if pinned {
+                        IconName::CircleCheck
+                    } else {
+                        IconName::Pin
+                    })
+                    .when(width >= 685., |b| b.label(label))
+                    .tooltip(hint.clone())
+                    .accessibility_label(hint)
+                    .on_click(cx.listener(move |app, _, win, cx| {
+                        app.extension_action(Action::Default(key, !pinned), win, cx)
+                    })),
+            );
+        }
+        header = header
+            .child(button(
+                if reader {
+                    "Show original"
+                } else {
+                    "Show extension"
+                },
+                Action::Original(run),
+                !reader,
+                cx,
+            ))
+            .when(width >= 570., |d| {
+                d.child(button("Side panel", Action::Place(run, false), false, cx))
+            })
+            .when(width < 570., |d| {
+                d.child(icon(
+                    IconName::PanelRightOpen,
+                    "Side panel",
+                    Action::Place(run, false),
+                    cx,
+                ))
+            })
+            .when(width >= 745., |d| {
+                d.child(icon(
+                    IconName::Pencil,
+                    "Edit with agent",
+                    Action::Edit(p.id),
+                    cx,
+                ))
+            })
+            .child(icon(
+                IconName::Ellipsis,
+                "Manage extension",
+                Action::View(View::Details(p.id)),
+                cx,
+            ))
+            .child(icon(IconName::X, "Close extension", Action::Close, cx));
+        let mut pane = column().gap_0().size_full().overflow_hidden().child(header);
+        if let Some(note) = &self.extensions.note {
+            pane = pane.child(
+                div()
+                    .p_2()
+                    .text_xs()
+                    .bg(theme.warning.opacity(0.1))
+                    .child(note.clone()),
+            );
+        }
+        if reader {
+            self.extension_body(p, pane, cx)
+        } else {
+            pane.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(WebViewViewport::new(self.webview_host.clone())),
+            )
+        }
     }
 
     pub(in crate::browser) fn extension_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1047,7 +1346,12 @@ impl BrowserApp {
             })
             .child(div().flex_1().text_base().font_semibold().child(title))
             .when(self.extensions.panel.is_some(), |d| {
-                d.child(button("Return to panel", Action::Back, false, cx))
+                let label = if self.page_panel().is_some() {
+                    "Return to page"
+                } else {
+                    "Return to panel"
+                };
+                d.child(button(label, Action::Back, false, cx))
             })
             .child(icon(IconName::X, "Close extensions", Action::Close, cx));
         let body = self

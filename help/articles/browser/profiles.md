@@ -12,7 +12,7 @@ Check the profile name after restarting, especially before importing bookmarks o
 
 ## Open an InPrivate tab
 
-Press `Ctrl+Shift+N` or choose **New InPrivate Tab** from the profile menu. InPrivate tabs stay out of regular history, session restore, recently closed pages and agent page access. Installed Canvas placements and [extension panels](extensions) stay out of these tabs too.
+Press `Ctrl+Shift+N` or choose **New InPrivate Tab** from the profile menu. InPrivate tabs stay out of regular history, session restore, recently closed pages and agent page access. Installed Canvas placements, [extension panels and default site views](extensions) stay out of these tabs too.
 
 Your open tab title can still be visible on screen. Downloads and favorites you deliberately save can persist.
 

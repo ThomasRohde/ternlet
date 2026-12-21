@@ -235,6 +235,7 @@ struct TabState {
     evidence: chrome::Evidence,
     binding_epoch: Uuid,
     document_epoch: Uuid,
+    site_view: extensions::Visit,
     committed_url: Option<String>,
     bridge_id: Option<String>,
     // The address can change while WebView2 is still rendering the old file.
@@ -299,6 +300,7 @@ impl TabState {
             native_tools: Vec::new(),
             binding_epoch: Uuid::new_v4(),
             document_epoch: Uuid::new_v4(),
+            site_view: extensions::Visit::Automatic,
             committed_url: None,
             bridge_id: None,
             departing_local: false,
@@ -481,6 +483,7 @@ impl TabState {
     }
 
     fn reset_tools(&mut self) {
+        self.site_view = extensions::Visit::Automatic;
         self.document_epoch = Uuid::new_v4();
         self.binding_epoch = Uuid::new_v4();
         self.native_tools.clear();
@@ -2385,6 +2388,13 @@ impl BrowserApp {
     }
 
     fn toggle_side_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.site_view_visible() {
+            self.extensions.split = !self.extensions.split;
+            self.inspector_open = true;
+            self.root_focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         self.inspector_open = !self.inspector_open;
         if !self.inspector_open {
             self.root_focus.focus(window, cx);
@@ -2457,6 +2467,7 @@ impl BrowserApp {
     fn sync_viewport_visibility(&self) {
         if let Some(host) = &self.webview_host {
             let visible = !self.command_palette_open
+                && !self.site_view_replaces_page()
                 && (!self.overview.is_open()
                     || self.inspector_open
                     || self.overview_reserve().is_some())
@@ -2956,6 +2967,16 @@ impl BrowserApp {
         if self.active_tab_is_new_tab() {
             return;
         }
+        if self.site_view_replaces_page() {
+            // Find targets the tab's website. Show its matches at the point
+            // where the user starts searching, never in the hidden document.
+            if let Some(tab) = self.active_tab_mut()
+                && let extensions::Visit::Page(view) = tab.site_view
+            {
+                tab.site_view = extensions::Visit::Original(view);
+            }
+            self.set_status_toast("Searching the original website", false, cx);
+        }
         if let Some(host) = &self.webview_host {
             host.focus_host_window();
         }
@@ -2981,6 +3002,9 @@ impl BrowserApp {
     }
 
     fn run_find_in_page(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        if self.site_view_replaces_page() {
+            return;
+        }
         let query = self.find_input.read(cx).value().to_string();
         if query.is_empty() {
             return;
@@ -8049,7 +8073,8 @@ impl BrowserApp {
             .unwrap_or(100);
         let is_bookmarked = self.is_url_bookmarked(&active_url);
         let active_id = self.active_tab_id;
-        let inspector_open = self.inspector_open;
+        let inspector_open =
+            self.inspector_open && (!self.site_view_visible() || self.extension_shows_chat());
         let active_downloads = self
             .downloads
             .iter()
@@ -13875,6 +13900,9 @@ impl Render for BrowserApp {
         self.prepare_drop_targets(window);
         self.refresh_extension(cx);
         let extension = self.extension_visible();
+        let site_view = self.site_view_visible();
+        let dock_visible = self.inspector_open && (!site_view || self.extension_shows_chat());
+        self.sync_viewport_visibility();
         // The settings sheet covers the agent chat, so the hidden composer must not
         // keep keyboard focus: typing or Enter there would send a prompt unseen.
         if (self.settings_sheet_open
@@ -13915,7 +13943,12 @@ impl Render for BrowserApp {
             .min_w_0()
             .h_full()
             .bg(theme.background)
-            .child(WebViewViewport::new(webview_host))
+            .when(!site_view, |d| d.child(WebViewViewport::new(webview_host)))
+            .when(site_view, |d| {
+                let width = f32::from(window.viewport_size().width)
+                    - if dock_visible && !full_screen { dock_width } else { 0. };
+                d.child(self.extension_page(width, cx))
+            })
             .when(is_new_tab, |this| {
                 this.child(self.render_new_tab_page(cx))
             })
@@ -14123,7 +14156,7 @@ impl Render for BrowserApp {
                     .when_some(self.overview_reserve().filter(|_| !full_screen), |row, width| {
                         row.child(div().flex_none().h_full().w(width).bg(theme.background))
                     })
-                    .when(!full_screen && self.inspector_open, |row| {
+                    .when(!full_screen && dock_visible, |row| {
                         row.on_drag_move(cx.listener(|this, event: &DragMoveEvent<ResizeDock>, _, cx| {
                             this.settings.dock.width = DockLayout::fit_width(
                                 (event.bounds.right() - event.event.position.x).into(),
@@ -14138,8 +14171,8 @@ impl Render for BrowserApp {
                                 .h_full()
                                 .w(px(dock_width))
                                 .when(companion, |dock| dock.child(self.render_companion(cx)))
-                                .when(extension, |dock| dock.child(self.extension_dock(cx)))
-                                .when(!companion && !extension, |dock| {
+                                .when(extension && !site_view, |dock| dock.child(self.extension_dock(cx)))
+                                .when(!companion && (!extension || site_view), |dock| {
                                     dock.child(self.render_inspector_panel(cx))
                                 })
                                 .child(

@@ -8,15 +8,17 @@ cargo test --locked --workspace
 node --test tests/extensions/sdk.test.mjs tests/webmcp/bridge.test.mjs tests/webmcp/local.test.mjs tests/parallel/fixture.test.mjs
 
 python -B tests/extensions/acceptance.py check-site site --release
+python -B tests/extensions/acceptance.py check-page page --release
 python -B tests/extensions/acceptance.py check-tabs tabs --release
 python -B tests/extensions/acceptance.py check-errors diagnostics --release
 .\Try-Extensions.cmd --smoke check-launcher
 .\Try-Extensions-With-Agent.cmd --smoke check-agent-launcher
 ```
 
-All five runs use disposable copies under `target/extension-runs/<name>`. The driver checks the process creation time, executable path, window owner and renderer before targeting input. The tests use Windows messages, PrintWindow and the real native controls. They do not require a debugging port. The launcher smoke tests use separate names and do not send a live prompt. The normal demo launchers have their own two persistent profiles under `target/try-extensions`.
+All six runs use disposable copies under `target/extension-runs/<name>`. The driver checks the process creation time, executable path, window owner and renderer before targeting input. The tests use Windows messages, PrintWindow and the real native controls. They do not require a debugging port. The launcher smoke tests use separate names and do not send a live prompt. The normal demo launchers have their own two persistent profiles under `target/try-extensions`.
 
 - **site** exercises the Direct API conversation, a disconnected test and sample row, a connected trial, retention of the first shortlist, two tabs, navigation, restart, a conversational edit, a live price change, a missing field, repair, rollback and revocation. It compares stored values between steps.
+- **page** asks the scripted agent to move a running preview across the tab. It checks live data, selection through original and side panel switches, opt-in defaults, dismissal, tab scope, reload, restart without an agent, the library shortcut and revocation.
 - **tabs** saves the three normal pages, revisits a tab, closes another and restores only that address after a native confirmation. It checks the resulting session file after exit.
 - **diagnostics** checks six sandbox and access expectations in a running renderer, catches a deliberate exception and opens a healthy panel in the same browser.
 

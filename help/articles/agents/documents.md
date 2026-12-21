@@ -2,6 +2,8 @@
 
 Viewing a local file in Ternlet gives an agent no automatic access to it. To request feedback on a report, you can share its text. For feedback on the layout, let the agent see the rendered page.
 
+Even when you share a local HTML file, it remains a document tab. [Full-page site extensions](extensions#fill-the-tab-with-a-site-extension) only open on matching websites.
+
 ## Choose a document
 
 1. Open a supported file with `Ctrl+O`.

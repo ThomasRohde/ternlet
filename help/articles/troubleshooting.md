@@ -8,6 +8,7 @@ Start with the part of Ternlet where the problem appeared. Before refreshing a p
 - [A website has missing tools, a stale result or a loading problem](troubleshooting/websites).
 - [A canvas is missing, disconnected or showing an older design](troubleshooting/canvas).
 - [An extension is missing](extensions#find-a-missing-panel) or [a site panel needs repair](extensions/manage#edit-or-repair-a-panel).
+- **A reader opens instead of the website.** Click **Show original** above the reader. To change future visits, [turn off the default site view](extensions/manage#change-the-default-site-view).
 - [A file won’t open, attach or refresh](troubleshooting/files).
 - [A tab or draft disappeared](browser/history) or [a conversation needs restoring](agents/conversations).
 

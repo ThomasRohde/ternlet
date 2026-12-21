@@ -18,7 +18,7 @@ Ternlet is a Windows browser where you can work with an AI assistant called an *
 
 - **Moving browsers?** [Bring your favorites and history from Edge](getting-started/edge).
 - **Working with files?** [Open a local file](browser/local-files) or [attach a copy to a conversation](agents/attachments).
-- **Want a tool beside a website?** [Build a reading list extension](extensions/build) with an agent.
+- **Want a different view of a website?** [Build a reading list](extensions/build) with an agent or [fill the tab with a site extension](extensions#fill-the-tab-with-a-site-extension).
 - **Curious about access?** Find out [what your agent can see](privacy) before sharing anything.
 - **Prefer the keyboard?** Use the [shortcut reference](shortcuts) to move between tabs and panels.
 

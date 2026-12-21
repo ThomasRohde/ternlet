@@ -9,6 +9,7 @@ In Windows Explorer, enter `%LOCALAPPDATA%\Ternlet\Profiles` and choose your pro
 - `history.json` contains browsing history. `webview-userdata` contains browser data.
 - `attachments` holds retained copies of files shared with chats. `artifacts` contains generated output grouped by session.
 - `tools/sites` and `skills/sites` hold saved site tools and guidance.
+- `extensions` holds extension source, versions and permissions. Its `data` folder holds saved values. The `preferences` folder stores your [default site views](extensions/manage#change-the-default-site-view). Exporting a design leaves those preferences behind.
 
 > **Privacy** Treat the whole profile and any backups as private. Chat text is readable on disk. A backup can retain material you removed later.
 

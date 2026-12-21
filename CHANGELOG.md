@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-21
+
+### Added
+
+- Open an existing site extension across the whole tab with **Full page**. Switch back to the original website or dock the extension in the side panel without losing your place on the same page. Its permissions stay the same.
+- Choose **Use by default** to open a reviewed extension on matching pages in this profile. An agent can move the selected extension for one visit. Only you can set the default.
+- Find [full-page instructions](help/articles/extensions.md#fill-the-tab-with-a-site-extension) and an illustrated example in the offline handbook. Press `F1` from the site view to open the guide.
+
 ## [1.25.0] - 2026-12-21
 
 ### Added

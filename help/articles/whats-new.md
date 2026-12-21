@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.0 · Full-page site extensions
+
+Give your existing site extension [the whole tab](extensions#fill-the-tab-with-a-site-extension). For example, a Hacker News reader can show the story list on the left and the selected discussion on the right. Visit the site and choose **Extensions → Full page** beside the extension. **Show original** reveals the website, and **Side panel** puts the reader beside it again.
+
+An agent can [switch the view for this visit](extensions/build#verify-the-draft). Only you can choose **Use by default** to open an installed extension automatically on matching pages in this profile. The extension keeps its existing permissions. [Change the default site view](extensions/manage#change-the-default-site-view).
+
 ## 1.25.0 · Built-in Help
 
 Choose **?** on the toolbar, select **Explore Ternlet Help** on New Tab or type `ternlet://help`. Press `F1` for the current task. Search the handbook offline or find a guide in the [Command Palette](browser/command-palette). Save a guide to Favorites to keep the steps handy.

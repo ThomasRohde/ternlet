@@ -46,6 +46,9 @@ impl BrowserApp {
             return "browser/downloads";
         }
         if self.extension_visible() {
+            if self.site_view_visible() {
+                return "extensions";
+            }
             use extensions::View;
             return match self.extensions.view {
                 Some(View::Review(..) | View::Panel) => "extensions/build",

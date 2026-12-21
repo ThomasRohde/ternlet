@@ -176,7 +176,7 @@ impl BrowserApp {
                 t.id == owner && self.metadata_visible(Some(owner), t) && t.agent_visible()
             })
         {
-            instructions.push_str("\nTo build, keep or change an extension, companion or interactive side panel, first call ternlet_local_extension with {\"action\":\"guide\"}. For websites inspect browser_get_page_info and browser_inspect_dom before creating. Use actual selectors for manifest.fields. Implement both live and sample behavior. Use ternlet_local_extension to create or edit and test. Avoid custom scripts for simple reads. No file writes or shell for extensions. Only the user can connect or install.");
+            instructions.push_str("\nTo build, keep or change an extension, companion, interactive side panel or full-page site view, first call ternlet_local_extension with {\"action\":\"guide\"}. For an open selected site extension use action present with view page or panel when the user asks to change its placement. Only the user can choose Use by default. For websites inspect browser_get_page_info and browser_inspect_dom before creating. Use actual selectors for manifest.fields. Implement both live and sample behavior. Use ternlet_local_extension to create or edit and test. Avoid custom scripts for simple reads. No file writes or shell for extensions. Only the user can connect or install.");
             context.push_str(&self.extension_author_context(owner));
         }
         if local.files.messages.contains_key(&pending.entry_id) {

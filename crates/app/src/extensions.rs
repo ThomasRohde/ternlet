@@ -329,11 +329,50 @@ fn valid_grant(package: &Package, pins: &Pins) -> bool {
             .all(|t| pins.get(&t.name).is_some_and(|s| !s.is_empty()))
 }
 
+/// A presentation preference, never a grant. Only native UI can write it.
+/// Keep it out of package sources, exported data and old installation records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteView {
+    pub id: Uuid,
+    pub version: u64,
+}
+
+// Bind to the record as well as the installed version. If a preference write
+// fails after a revoke or a rollback, its stale file cannot re-enable startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedView {
+    view: SiteView,
+    revision: u64,
+}
+
+impl Record {
+    fn site_view(&self) -> Option<(&str, SavedView)> {
+        let installed = self.installed.as_ref()?;
+        if !self.enabled || self.grant.is_none() {
+            return None;
+        }
+        Some((
+            installed.package.manifest.scope.as_deref()?,
+            SavedView {
+                view: SiteView {
+                    id: self.id,
+                    version: installed.revision,
+                },
+                revision: self.revision,
+            },
+        ))
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
     root: PathBuf,
     pub items: BTreeMap<Uuid, Record>,
     pub damaged: usize,
+    site_views: BTreeMap<String, SavedView>,
+    pub damaged_views: bool,
 }
 
 fn load_json<T: serde::de::DeserializeOwned>(path: &Path, limit: usize) -> Result<T> {
@@ -369,7 +408,61 @@ impl Library {
                 }
             }
         }
+        let path = lib.site_views_path();
+        if path.try_exists().unwrap_or(true) {
+            match load_json::<BTreeMap<String, SavedView>>(&path, 64 * 1024) {
+                Ok(mut views) if views.len() <= MAX_APPS => {
+                    // A missing installation, stale revision or scope mismatch
+                    // must never start an extension on a different document.
+                    views.retain(|scope, saved| {
+                        lib.items.get(&saved.view.id).and_then(Record::site_view)
+                            == Some((scope.as_str(), *saved))
+                    });
+                    lib.site_views = views;
+                }
+                _ => lib.damaged_views = true,
+            }
+        }
         lib
+    }
+    fn site_views_path(&self) -> PathBuf {
+        self.root.join("preferences").join("site-views.json")
+    }
+    pub fn default_for(&self, scope: &str) -> Option<SiteView> {
+        self.site_views.get(scope).map(|saved| saved.view)
+    }
+    pub fn matching_view(&self, matches: impl Fn(&str) -> bool) -> Option<SiteView> {
+        self.site_views
+            .iter()
+            .filter(|(scope, _)| matches(scope))
+            .max_by_key(|(scope, _)| scope.len())
+            .map(|(_, saved)| saved.view)
+    }
+    fn save_views(&mut self, views: BTreeMap<String, SavedView>) -> Result<()> {
+        if self.damaged_views {
+            return Err(
+                "Cannot read the site view preferences. The original file is untouched.".into(),
+            );
+        }
+        let bytes = serde_json::to_vec(&views).map_err(|_| "Cannot save site views.")?;
+        storage::write_profile_file(&self.site_views_path(), bytes)
+            .map_err(|_| "Could not save your site view preference.")?;
+        self.site_views = views;
+        Ok(())
+    }
+    pub fn set_default(&mut self, view: SiteView, enable: bool) -> Result<()> {
+        let (scope, saved) = self
+            .get(view.id)?
+            .site_view()
+            .filter(|(_, current)| current.view == view)
+            .ok_or("Open an enabled, installed site extension first.")?;
+        let mut next = self.site_views.clone();
+        if enable {
+            next.insert(scope.into(), saved);
+        } else if next.remove(scope) != Some(saved) {
+            return Err("The default changed. Reopen this extension.".into());
+        }
+        self.save_views(next)
     }
     fn path(&self, id: Uuid) -> PathBuf {
         self.root.join(format!("{id}.json"))
@@ -391,6 +484,24 @@ impl Library {
         }
         storage::write_profile_file(&path, bytes)
             .map_err(|_| "Could not save this change. Your previous version is intact.")?;
+        // Never block a disable, revoke or removal on writing preferences.
+        // Editing a draft leaves the installed version and grant unchanged.
+        if self.site_views.values().any(|v| v.view.id == record.id) {
+            let mut next = self.site_views.clone();
+            next.retain(|_, v| v.view.id != record.id);
+            if let Some((scope, saved)) = record.site_view()
+                && self.default_for(scope) == Some(saved.view)
+                && self
+                    .items
+                    .get(&record.id)
+                    .is_some_and(|r| r.grant == record.grant)
+            {
+                next.insert(scope.to_owned(), saved);
+            }
+            if self.save_views(next).is_err() {
+                self.site_views.retain(|_, v| v.view.id != record.id);
+            }
+        }
         self.items.insert(record.id, record);
         Ok(())
     }

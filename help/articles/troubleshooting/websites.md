@@ -20,3 +20,7 @@ Read the result and **Trace**. For arrays and objects, inspect the **JSON** argu
 ## The page itself won’t load
 
 Check the address and the connection report under the site icon. Try another familiar page to narrow down a connection problem. Save any work before pressing `Ctrl+R`. Capture the precise message if you need to report it.
+
+## My default extension didn’t open
+
+Wait for the matching page and its site tools to finish loading. Close any other preview or access review. Choose **Extensions → Manage** and check whether the extension is enabled and still has access. A changed tool may need a new review. Ternlet keeps the website visible when it cannot verify the saved access. After an update, [choose the default again](extensions/manage#change-the-default-site-view).

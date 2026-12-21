@@ -19,6 +19,7 @@ from kinetic import NativeHandler
 TOOL = "ternlet_local_extension"
 PROMPTS = {
     "property": "Build a property advisor for this page with a mortgage estimate, adjustable rate and down payment, and a shortlist to compare homes.",
+    "reader": "Build a property advisor for this page, then show that same preview across the entire tab.",
     "renovation": "Add renovation costs to the loan and show the total price per square metre in the shortlist.",
     "repair": "Repair the advisor for this changed layout. Keep the old selectors working too.",
     "workspace": "Build a browser extension to organize my tabs by site and save workspaces for later.",
@@ -51,6 +52,17 @@ def scenario(name, origin):
         return "Finished checking the listing."
     guide = yield author("guide")
     identity = guide.get("selected") or {}
+    if name == "reader":
+        assert "present" in guide["guide"]
+        version = yield author("create",package=package("property",origin),separate=bool(identity))
+        target = dict(id=version["id"],revision=version["revision"])
+        report = yield author("test",**target,step={"selector":"#rate","action":"input","value":"4.2"})
+        assert "4.2%" in report["text"]
+        moved = yield author("present",**target,view="page")
+        assert moved["view"]=="page" and moved["temporary"] and not moved["defaultChanged"]
+        report = yield author("test",**target)
+        assert "4.2%" in report["text"] and not report["diagnostics"] and not report["overflow"]
+        return "The same preview now fills the tab. Choose Review to connect or install it."
     if name in ("renovation","repair"):
         old = yield author("inspect", id=identity["id"])
         target = dict(id=old["id"], revision=old["revision"])
@@ -180,7 +192,7 @@ class Server(ThreadingHTTPServer):
                     name=next((k for k,v in PROMPTS.items() if text.endswith(v) or
                                text.lower().endswith(" "+k) or text.lower().splitlines()[-1]==k),None)
                     if not name or name=="live":
-                        return model.reply({"text":"This demo uses a local script. Send property, renovation, repair, workspace or studio. For open-ended prompts, launch Try-Extensions.cmd --agent."},index,record)
+                        return model.reply({"text":"This demo uses a local script. Send property, reader, renovation, repair, workspace or studio. For open-ended prompts, launch Try-Extensions.cmd --agent."},index,record)
                     task=scenario(name,self.origin)
                     output=None
                 else:

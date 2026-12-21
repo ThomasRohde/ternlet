@@ -16,6 +16,14 @@ Keep the original tab selected while the agent builds and tests. The agent can i
 
 Try saving the same sample twice. You should see a single entry. Remove it and check the empty list. Ask for changes in the same conversation if the controls behave differently.
 
+Choose **Full page** to check the layout at the width of the tab. You can also ask the agent to move the selected site extension for this visit.
+
+```prompt
+Show this same extension across the whole page. Keep the current selection and leave my default unchanged.
+```
+
+Use **Side panel** to return to the smaller layout. **Use full panel** only hides the conversation in the side panel.
+
 ## Try it on your page
 
 1. Choose **Review** in the preview header. Check the site, page field and storage request. This example only needs the visible heading and storage. If you see website tools or other access you didn’t expect, ask for a narrower draft.

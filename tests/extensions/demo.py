@@ -102,7 +102,7 @@ def main():
             print(PROMPTS["live"])
         else:
             print("Local scripted provider. Send one of these words to Direct API.")
-            for key in ["property","renovation","repair","workspace"]+(["studio"] if studio else []):
+            for key in ["property","reader","renovation","repair","workspace"]+(["studio"] if studio else []):
                 print("  "+key.ljust(13)+PROMPTS[key])
             print("For open-ended conversation launch Try-Extensions.cmd --agent")
         print("Leave this window open until the demo browser exits.",flush=True)

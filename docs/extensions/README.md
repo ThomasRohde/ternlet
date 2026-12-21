@@ -1,6 +1,6 @@
 # Build your own Ternlet extension
 
-Ask the agent for an interactive panel. Try it beside your page, change it in the same conversation, then keep the version you like. A kept panel works when the agent is offline.
+Ask the agent for an interactive panel. Try it beside your page or across the whole tab, change it in the same conversation, then keep the version you like. An installed extension works when the agent is offline.
 
 ![Property Advisor beside a listing](screenshots/repaired.png)
 
@@ -16,6 +16,14 @@ Ask the agent for an interactive panel. Try it beside your page, change it in th
 
 For a browser-wide tool, try asking for a searchable list of open tabs grouped by website. Use **Make this an extension** to start with a result from an existing conversation.
 
+## Use the whole tab
+
+Visit the site and choose **Extensions → Full page** on an installed site extension. From an open panel, click **Full page** or the diagonal arrow. This works with existing packages. A two-pane reader can put the feed on one side and the selected discussion on the other. The site remains open at its original address. **Show original** and **Show extension** switch between them. **Side panel** docks the same extension again.
+
+Select **Use by default** to open that version on matching pages in this profile. Choose **Default view** to turn it off, or open **Manage → Stop opening automatically**. Closing with **×** skips the extension for this page. The next matching document can open it again. A new version needs a fresh choice.
+
+![Full-page Property Advisor with the browser's return controls](../../help/assets/site-view.png)
+
 ## Run the optional demos from source
 
 Run **[Try-Extensions.cmd](../../Try-Extensions.cmd)** from this checkout. Leave its console open while using the browser. The launcher needs Python 3.10 or later and the local release build. If you are starting from source, follow the [Windows build instructions](../../README.md) and run `cargo build --locked --release --bin ternlet` first.
@@ -28,6 +36,8 @@ Choose one of two separate profiles.
 - **Open-ended authoring** — Run `Try-Extensions.cmd --agent` or double-click [Try-Extensions-With-Agent.cmd](../../Try-Extensions-With-Agent.cmd). Select a tool-capable provider in Ternlet. If the launcher inherits an OpenAI API key it selects Direct API with GPT-4.1 on first launch. Otherwise use the normal provider controls. The new profile does not copy saved keys or conversations. Sending a prompt can use provider credentials, page content and billable tokens. The browser has ordinary network access in this mode.
 
 ### Five minutes on Havnhus
+
+For a quick full-page demo, start on a fresh home tab and send **reader**. The script creates Property Advisor, changes a test value, then moves the running preview across the tab. Check **Show original**, **Show extension** and **Side panel**. After **Review → Keep extension**, choose **Full page → Use by default** and reload. For the longer walkthrough, start in a fresh conversation.
 
 1. On the first home, send **property** in the agent composer. Watch the agent inspect the listing, create a preview and exercise it. Adjust the sliders. This first preview uses fictional sample values.
 2. Select **Review**. Check the site, page fields, local storage and optional agent prompt permission. Choose **Try with access** for a temporary connection. Save the home. Select **Review** again and **Keep extension** to install it. The panel now occupies the full dock. The first connected trial's saved data follows it into the first installation.

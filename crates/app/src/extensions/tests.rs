@@ -4,6 +4,130 @@ fn sample() -> Package {
     serde_json::from_value(json!({"sdk":1,"manifest":{"name":"Atlas","description":"An organizer","permissions":["storage"]},"files":{"html":"<main>Reader</main>"}})).unwrap()
 }
 
+fn install_for_site(lib: &mut Library, scope: &str) -> SiteView {
+    let mut pkg = sample();
+    pkg.manifest.scope = Some(scope.into());
+    let id = lib.create(pkg).unwrap();
+    let view = SiteView { id, version: 1 };
+    assert!(
+        lib.set_default(view, true).is_err(),
+        "drafts cannot auto-start"
+    );
+    lib.install(id, 1, 1, Pins::new()).unwrap();
+    view
+}
+
+#[test]
+fn site_views_are_native_profile_choices_and_scopes_do_not_expand() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut lib = Library::load(profile.path());
+    let browser = lib.create(sample()).unwrap();
+    lib.install(browser, 1, 1, Pins::new()).unwrap();
+    assert!(
+        lib.set_default(
+            SiteView {
+                id: browser,
+                version: 1
+            },
+            true
+        )
+        .is_err()
+    );
+    let root = "https://example.org";
+    let section = "https://example.org/read";
+    let first = install_for_site(&mut lib, root);
+    let another = install_for_site(&mut lib, root);
+    let nested = install_for_site(&mut lib, section);
+    let source = fs::read(lib.path(first.id)).unwrap();
+    assert!(lib.matching_view(|_| true).is_none());
+    lib.set_default(first, true).unwrap();
+    lib.set_default(nested, true).unwrap();
+    assert_eq!(fs::read(lib.path(first.id)).unwrap(), source);
+    let mut lib = Library::load(profile.path());
+    let lookup = |url: &str| lib.matching_view(|s| scope_matches(s, url));
+    assert_eq!(
+        lookup("https://example.org/read/22?mode=test"),
+        Some(nested)
+    );
+    assert_eq!(lookup("https://example.org/reader"), Some(first));
+    assert_eq!(lookup("https://example.org.example.com/read"), None);
+    assert_eq!(lookup("http://example.org/read"), None);
+    lib.set_default(another, true).unwrap();
+    assert!(lib.set_default(first, false).is_err());
+    assert_eq!(lib.default_for(root), Some(another));
+    lib.set_default(another, false).unwrap();
+    let lib = Library::load(profile.path());
+    assert_eq!(lib.default_for(root), None);
+    assert_eq!(lib.default_for(section), Some(nested));
+    let other = tempfile::tempdir().unwrap();
+    assert!(
+        Library::load(other.path())
+            .matching_view(|_| true)
+            .is_none()
+    );
+}
+
+#[test]
+fn drafts_keep_the_installed_view_but_rollback_and_reenabling_do_not_revive_it() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut lib = Library::load(profile.path());
+    let scope = "https://news.ycombinator.com";
+    let view = install_for_site(&mut lib, scope);
+    let id = view.id;
+    lib.set_default(view, true).unwrap();
+    let mut next = lib.get(id).unwrap().find(1).unwrap().package.clone();
+    next.files.html.push_str("<footer>Version two</footer>");
+    lib.edit(id, 2, next).unwrap();
+    let mut lib = Library::load(profile.path());
+    assert_eq!(lib.default_for(scope), Some(view));
+    assert!(lib.set_default(SiteView { id, version: 3 }, true).is_err());
+    lib.install(id, 3, 3, Pins::new()).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    assert!(lib.set_default(view, true).is_err());
+    lib.install(id, 4, 1, Pins::new()).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    lib.set_default(view, true).unwrap();
+    lib.access(id, 5, false, false).unwrap();
+    assert!(lib.set_default(view, true).is_err());
+    lib.access(id, 6, true, false).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    lib.set_default(view, true).unwrap();
+    lib.access(id, 7, false, true).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    lib.install(id, 8, 1, Pins::new()).unwrap();
+    lib.set_default(view, true).unwrap();
+    lib.remove(id, 9, true).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    assert_eq!(Library::load(profile.path()).default_for(scope), None);
+}
+
+#[test]
+fn stale_or_unwritable_site_view_preferences_never_block_revocation() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut lib = Library::load(profile.path());
+    let scope = "https://example.org";
+    let view = install_for_site(&mut lib, scope);
+    lib.set_default(view, true).unwrap();
+    let path = lib.site_views_path();
+    let stale = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(lib.set_default(view, false).is_err());
+    lib.access(view.id, 2, false, true).unwrap();
+    assert_eq!(lib.default_for(scope), None);
+    lib.install(view.id, 3, 1, Pins::new()).unwrap();
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, stale).unwrap();
+    assert_eq!(Library::load(profile.path()).default_for(scope), None);
+    fs::write(&path, "{").unwrap();
+    let mut lib = Library::load(profile.path());
+    assert!(lib.damaged_views);
+    assert_eq!(lib.damaged, 0);
+    assert!(lib.set_default(view, true).is_err());
+    lib.access(view.id, 4, false, true).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "{");
+}
+
 #[test]
 fn scoped_packages_validate_sources_and_capabilities() {
     let mut p = sample();

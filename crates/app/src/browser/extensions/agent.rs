@@ -30,9 +30,10 @@ impl BrowserApp {
         }
     }
     pub(in crate::browser) fn extension_author_tool() -> EffectiveToolSpec {
-        EffectiveToolSpec{name:"ternlet_local_extension".into(),description:"Ternlet Extension SDK guide and editor. Build or change a browser extension or custom interactive side panel. Start with action guide. Read page text using manifest.fields without custom scripts. Create opens a preview. Only the user can connect and keep it.".into(),
+        EffectiveToolSpec{name:"ternlet_local_extension".into(),description:"Build or change a browser extension, interactive side panel or full-page site view. Start with action guide. Create opens a preview. Use present to move the selected open site extension between page and panel on request. Only the user can connect, install or choose a default.".into(),
             parameters:json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["guide","inspect","create","edit","validate","preview","test","review"]},
+                "action":{"type":"string","enum":["guide","inspect","create","edit","validate","preview","test","review","present"]},
+                "view":{"type":"string","enum":["page","panel"],"description":"For present only. Changes the open site extension in this tab for this visit."},
                 "id":{"type":"string"},"revision":{"type":"integer"},
                 "package":{"type":"object","properties":{
                     "sdk":{"type":"integer","enum":[1]},
@@ -90,6 +91,7 @@ impl BrowserApp {
                 Some("test") => "Test preview",
                 Some("inspect") => "Read extension source",
                 Some("preview") => "Open preview",
+                Some("present") => "Change extension view",
                 Some("review") => "Request access review",
                 _ => "Work on extension",
             }
@@ -252,6 +254,25 @@ impl BrowserApp {
                     return Ok(None);
                 }
                 "preview" => {}
+                "present" => {
+                    let in_page = match args["view"].as_str() {
+                        Some("page") => true,
+                        Some("panel") => false,
+                        _ => return Err("Choose page or panel for this visit.".into()),
+                    };
+                    if !self.extensions.panel.as_ref().is_some_and(|p| {
+                        p.id == id
+                            && p.version == s.revision
+                            && p.manifest.scope.is_some()
+                            && self.extension_current(p)
+                    }) {
+                        return Err("Open the selected site extension on its website first.".into());
+                    }
+                    self.place_extension(in_page)?;
+                    cx.notify();
+                    return Ok(Some(json!({"id":id,"tabId":owner.0,"view":args["view"],
+                        "temporary":true,"defaultChanged":false})));
+                }
                 "review" => {
                     let view = View::Review(id, r.revision, s.revision);
                     self.open_extension_view(view, win, cx);
@@ -287,6 +308,15 @@ mod tests {
     fn authoring_uses_private_channel_and_explicit_revisions() {
         let tool = BrowserApp::extension_author_tool();
         assert_eq!(tool.name, "ternlet_local_extension");
+        let schema = &tool.parameters["properties"];
+        assert_eq!(schema["view"]["enum"], json!(["page", "panel"]));
+        assert!(
+            schema["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("present"))
+        );
+        assert!(schema.get("default").is_none());
         assert!(identity(&json!({"revision":2})).is_err());
         assert!(identity(&json!({"id":Uuid::new_v4()})).is_err());
         let id = Uuid::new_v4();

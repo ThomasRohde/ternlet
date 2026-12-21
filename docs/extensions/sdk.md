@@ -1,6 +1,12 @@
 # Ternlet Extension SDK v1
 
-The browser loads one local application into a dedicated side panel. The files are ordinary HTML, CSS and JavaScript. The browser supplies a `ternlet` global before evaluating the JavaScript. There is no build step or external package loader.
+The browser loads one local application into an isolated view. Browser-wide extensions use a side panel. A site extension can also fill the page. The files are ordinary HTML, CSS and JavaScript. The browser supplies a `ternlet` global before evaluating the JavaScript. There is no build step or external package loader.
+
+## Design for both layouts
+
+Existing site packages work in **Full page** without a new permission, SDK version or manifest field. Resize with CSS media queries or grid and keep selection and scroll state during resize. For a reader, try two independently scrolling columns in wide windows and a compact layout in the dock. **Show original** pauses access to the site. Handle a new document through `context.onChange` and refresh the available fields through `site.onChange`.
+
+In the embedded agent's authoring tool, `present` accepts the selected extension's `id`, current `revision` and `view` of `page` or `panel`. It moves the already open site extension for this visit. A successful response includes `temporary: true` and `defaultChanged: false`. There is no presentation or default-setting method in package JavaScript. Users choose **Use by default** in Ternlet after installation.
 
 ## A complete package
 

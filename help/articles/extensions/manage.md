@@ -15,6 +15,12 @@ Test the revised preview. Its temporary storage starts separately from your save
 
 While connected, a panel can run an approved website read automatically for the exact inputs you reviewed. Website changes and calls to saved site scripts require confirmation each time. Check any addresses or proposed messages on the review screen. You decide whether to send a draft.
 
+## Change the default site view
+
+Choose **Stop opening automatically** under **Manage** to keep the extension available on demand. To switch to a different extension, open it in [Full page](extensions#fill-the-tab-with-a-site-extension) and choose **Use by default**. Only one default applies to each approved site and path. The most specific matching path wins.
+
+This choice belongs to the current profile and installed version. Editing a draft leaves it in place. Disabling, revoking, removing, updating or rolling back clears it. After enabling or reviewing another version, choose the default again.
+
 ## Move a design or remove it
 
 **Source → Export JSON** saves the design. **Import** and **Duplicate** each make a new draft without grants or saved data. Check unfamiliar source before allowing access.
