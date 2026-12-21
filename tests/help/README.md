@@ -9,6 +9,7 @@ node scripts/help.mjs check
 cargo build --release --locked --bin ternlet
 python -B tests/help/entries.py --build release
 python -B tests/help/contexts.py --build release
+python -B tests/help/actions.py --build release
 python -B tests/help/reading.py --build release --all
 python -B tests/help/native.py --build release --dark
 python -B tests/chrome/native.py --agent --bar 11
@@ -16,6 +17,7 @@ python -B tests/chrome/native.py --agent --bar 11
 
 - `entries.py` opens Help from New Tab, the toolbar, a command palette result and Page tools with F1. It saves a guide, reopens a different guide from Favorites and restarts the isolated application.
 - `contexts.py` presses F1 in Canvas, provider settings, the Access, Rules and Activity pages, and a disposable local text file. It checks that an InPrivate Help tab remains searchable with Ask disabled and stays out of session restore.
+- `actions.py` exercises all eight guide actions with real clicks, checks each destination and verifies that script-generated clicks leave the active tab unchanged.
 - `reading.py` uses the address bar, keyboard search, deep links, wide and narrow layouts, inline screenshots, a missing article and the Topics button. It verifies the text passed to copy commands using a page-local clipboard substitute. `--all` opens every article from the built-in navigation and writes `inventory.json` with the rendered titles, sections, actions, prompts and images.
 - `native.py` launches a [local model fixture](ask-provider.md) and checks that browsing Help and opening Ask send nothing. It tests success with the two read-only tools, cancellation, failure, retry, Back and Forward, a round trip through Canvas and session restoration. Omit `--dark` for the light theme.
 - The Chrome agent test opens and closes Help during an active turn. The original task must keep the same working page, conversation and attachment.
