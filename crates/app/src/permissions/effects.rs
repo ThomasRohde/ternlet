@@ -163,7 +163,7 @@ impl Evidence {
         }
     }
 
-    fn scan(&mut self, args: &Value, schema: &Value, depth: usize, patch: bool) {
+    fn scan(&mut self, args: &Value, schema: &Value, depth: usize, patch: bool, field: &str) {
         if depth > 32 || self.visited >= 50_000 {
             self.uncertain = true;
             return;
@@ -177,7 +177,7 @@ impl Evidence {
         }
         if let Some(array) = args.as_array() {
             for item in array {
-                self.scan(item, &schema["items"], depth + 1, patch);
+                self.scan(item, &schema["items"], depth + 1, patch, "");
             }
         }
         let Some(map) = args.as_object() else { return };
@@ -210,9 +210,28 @@ impl Evidence {
                     }
                 }
                 "commands" | "actions" | "operations" | "ops" | "batch" => {
+                    // A geometry modifier list describes the shape being edited.
+                    // Keep scanning each item below, including nested commands.
+                    let modifiers = field == "geometry" && key == "operations";
                     self.uncertain |= value.as_array().is_none_or(|items| {
-                        items.is_empty()
+                        (items.is_empty() && !modifiers)
                             || items.iter().any(|item| {
+                                if modifiers
+                                    && matches!(
+                                        item["kind"].as_str(),
+                                        Some(
+                                            "bevel"
+                                                | "linear"
+                                                | "radial"
+                                                | "union"
+                                                | "subtract"
+                                                | "intersect"
+                                        )
+                                    )
+                                {
+                                    self.edit = true;
+                                    return false;
+                                }
                                 !["op", "action", "operation", "method", "command", "verb"]
                                     .iter()
                                     .any(|k| item[*k].is_string())
@@ -226,7 +245,7 @@ impl Evidence {
                     }
                 }
             }
-            self.scan(value, prop, depth + 1, patch || name == "patch");
+            self.scan(value, prop, depth + 1, patch || name == "patch", key);
         }
     }
 }
@@ -250,7 +269,10 @@ fn matches_type(schema: &Value, value: &Value) -> bool {
         "null" => value.is_null(),
         "boolean" => value.is_boolean(),
         "number" => value.is_number(),
-        "integer" => value.is_u64() || value.is_i64(),
+        // JSON Schema integers include whole numbers serialized as e.g. 3.0.
+        "integer" => {
+            value.is_u64() || value.is_i64() || value.as_f64().is_some_and(|n| n.fract() == 0.0)
+        }
         _ => false,
     };
     match &schema["type"] {
@@ -274,7 +296,7 @@ pub fn classify(tool: &ToolDescriptor, args: &Value) -> Effect {
     let mut clues = Evidence::default();
     clues.verb(&tool.name, false);
     clues.uncertain = !args.is_object();
-    clues.scan(args, &tool.input_schema, 0, false);
+    clues.scan(args, &tool.input_schema, 0, false, "");
     effect(tool, clues)
 }
 

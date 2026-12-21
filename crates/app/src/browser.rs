@@ -11,6 +11,7 @@ mod scheduler;
 mod sessions;
 mod chrome;
 mod files;
+mod fullscreen;
 use webview_host::local_file;
 mod task;
 mod tool_card;
@@ -1076,6 +1077,8 @@ pub struct BrowserApp {
     update_banner_dismissed: bool,
 
     // Window maximize / resize settle tracking for WebView2 & canvas SPAs
+    placement: Option<crate::placement::Placement>,
+    fullscreen: fullscreen::Fullscreen,
     last_window_maximized: bool,
     last_window_viewport_size: Size<Pixels>,
     resize_settle_gen: u64,
@@ -1573,6 +1576,8 @@ impl BrowserApp {
             downloaded_update: None,
             update_banner_dismissed: false,
             last_window_maximized: initial_window_maximized,
+            placement: crate::placement::Placement::capture(window, cx),
+            fullscreen: Default::default(),
             last_window_viewport_size: initial_window_viewport_size,
             resize_settle_gen: 0,
             last_attention_chime_at: None,
@@ -1720,6 +1725,9 @@ impl BrowserApp {
     }
 
     fn on_window_bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(placement) = crate::placement::Placement::capture(window, cx) {
+            self.placement = Some(placement);
+        }
         if let Some(host) = &self.webview_host {
             host.notify_parent_window_position_changed();
         }
@@ -2648,6 +2656,10 @@ impl BrowserApp {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen.active() {
+            self.leave_fullscreen(self.fullscreen.has_page(), window, cx);
+            return;
+        }
         if self.permission_manager_open() && !self.settings_sheet_open && !self.overview.is_open() {
             self.close_permission_manager(window, cx);
             return;
@@ -2688,6 +2700,14 @@ impl BrowserApp {
         cx: &mut Context<Self>,
     ) {
         let active_id = self.active_tab_id;
+        if self.fullscreen.active() && matches!(shortcut,
+            BrowserShortcut::Agents | BrowserShortcut::FocusAgent | BrowserShortcut::OpenTools
+            | BrowserShortcut::FocusUrlBar | BrowserShortcut::FocusFavorites | BrowserShortcut::ToggleDock
+            | BrowserShortcut::FindInPage | BrowserShortcut::Downloads | BrowserShortcut::CommandPalette
+            | BrowserShortcut::AddFavorite | BrowserShortcut::SearchTabs | BrowserShortcut::TabContext)
+        {
+            self.leave_fullscreen(false, window, cx);
+        }
         if shortcut == BrowserShortcut::Agents {
             self.toggle_agents_overview(window, cx);
             return;
@@ -2698,7 +2718,7 @@ impl BrowserApp {
             BrowserShortcut::Agents => unreachable!(),
             BrowserShortcut::AddFavorite => self.favorite_tab(active_id, window, cx),
             BrowserShortcut::OpenFile => self.choose_files(window, cx),
-            BrowserShortcut::FullScreen => window.toggle_fullscreen(),
+            BrowserShortcut::FullScreen => self.toggle_fullscreen(window, cx),
             BrowserShortcut::ManageFavorites => self.open_favorites_page(window, cx),
             BrowserShortcut::FocusFavorites => self.focus_favorites(window, cx),
             BrowserShortcut::CommandPalette => {
@@ -2853,6 +2873,7 @@ impl BrowserApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_fullscreen(true, window, cx);
         self.dismiss_site(cx);
         self.clear_hint(cx);
         self.dismiss_panel(window, cx);
@@ -6165,6 +6186,7 @@ impl BrowserApp {
                 url,
                 document,
             } => {
+                self.page_fullscreen(tab_id, false, window, cx);
                 self.retire_document(tab_id, window, cx);
                 self.handoff_navigation(tab_id, &url);
                 if tab_id == self.active_tab_id {
@@ -6589,6 +6611,10 @@ impl BrowserApp {
                 self.reveal_close_dialog(id, window, cx);
                 return;
             }
+            HostEvent::FullscreenChanged { tab_id, active } => {
+                self.page_fullscreen(tab_id, active, window, cx);
+                return;
+            }
             HostEvent::WebViewFocused => {
                 self.close_agents_overview(window, cx);
                 self.dismiss_panel(window, cx);
@@ -6608,6 +6634,11 @@ impl BrowserApp {
                 kind,
                 exit_code,
             } => {
+                if kind == ProcessFailureKind::BrowserProcessExited {
+                    self.page_fullscreen(self.active_tab_id, false, window, cx);
+                } else if kind == ProcessFailureKind::RenderProcessExited {
+                    self.page_fullscreen(tab_id, false, window, cx);
+                }
                 self.handle_process_failure(tab_id, kind, exit_code, cx);
             }
             HostEvent::TabError { tab_id, message } => {
@@ -13661,7 +13692,8 @@ impl Render for BrowserApp {
         let env_ready = self.env_ready;
 
         let is_new_tab = self.active_tab_is_new_tab();
-        let companion = self.companion_visible();
+        let full_screen = self.fullscreen.active() && !is_new_tab;
+        let companion = !full_screen && self.companion_visible();
         self.canvas_visibility(companion);
         if !companion {
             if let Some(host) = &self.webview_host { host.set_companion_bounds(None); }
@@ -13670,7 +13702,6 @@ impl Render for BrowserApp {
             self.settings.dock.width,
             window.viewport_size().width.into(),
         );
-        let full_screen = window.is_fullscreen() && !is_new_tab && !self.address_focused(window, cx);
         let viewport_panel = div()
             .relative()
             .flex_1()
@@ -13861,13 +13892,13 @@ impl Render for BrowserApp {
                 |d| d.child(self.render_bookmarks_bar(window, cx)),
             )
             .when(
-                self.available_update.is_some() && !self.update_banner_dismissed,
+                !full_screen && self.available_update.is_some() && !self.update_banner_dismissed,
                 |d| d.child(self.render_update_bar(cx)),
             )
-            .when(self.find_bar_open, |d| {
+            .when(!full_screen && self.find_bar_open, |d| {
                 d.child(self.render_find_bar(cx))
             })
-            .when(self.downloads_open, |d| {
+            .when(!full_screen && self.downloads_open, |d| {
                 d.child(self.render_downloads_bar(cx))
             })
             .child(
@@ -13879,10 +13910,10 @@ impl Render for BrowserApp {
                     .min_h_0()
                     .overflow_hidden()
                     .child(viewport_panel)
-                    .when_some(self.overview_reserve(), |row, width| {
+                    .when_some(self.overview_reserve().filter(|_| !full_screen), |row, width| {
                         row.child(div().flex_none().h_full().w(width).bg(theme.background))
                     })
-                    .when(self.inspector_open, |row| {
+                    .when(!full_screen && self.inspector_open, |row| {
                         row.on_drag_move(cx.listener(|this, event: &DragMoveEvent<ResizeDock>, _, cx| {
                             this.settings.dock.width = DockLayout::fit_width(
                                 (event.bounds.right() - event.event.position.x).into(),

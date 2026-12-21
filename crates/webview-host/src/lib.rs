@@ -286,6 +286,7 @@ pub enum HostEvent {
     },
     /// The native WebView2 child took keyboard focus from the browser controls.
     WebViewFocused,
+    FullscreenChanged { tab_id: TabId, active: bool },
     CloseDialog(TabId),
     AcceleratorShortcut(BrowserShortcut),
     /// A WebView2 process for this tab failed (crash, hang, or GPU reset).
@@ -324,7 +325,8 @@ mod win {
     use webview2_com::{
         AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
         BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
-        ContentLoadingEventHandler, ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
+        ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
+        ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
         CreateCoreWebView2ControllerCompletedHandler,
         CreateCoreWebView2EnvironmentCompletedHandler, CustomItemSelectedEventHandler,
         DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
@@ -2186,6 +2188,24 @@ mod win {
             let mut token = 0i64;
             unsafe {
                 let _ = webview.add_SourceChanged(&handler, &mut token);
+            }
+        }
+
+        // Fullscreen is native controller state, independent of the WebMCP bridge.
+        {
+            let tx = tx.clone();
+            let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |wv, _| {
+                if let Some(wv) = wv {
+                    let mut active = windows_core::BOOL::default();
+                    if unsafe { wv.ContainsFullScreenElement(&mut active) }.is_ok() {
+                        let _ = tx.send(HostEvent::FullscreenChanged { tab_id, active: active.as_bool() });
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            unsafe {
+                let _ = webview.add_ContainsFullScreenElementChanged(&handler, &mut token);
             }
         }
 

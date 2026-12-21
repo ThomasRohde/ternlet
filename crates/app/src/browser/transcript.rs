@@ -572,6 +572,9 @@ impl BrowserApp {
             return;
         }
         self.shutdown = true;
+        if let Some(placement) = self.placement {
+            placement.save(&self.profile_name);
+        }
         // Persist the interrupted state before revoking any live capabilities.
         self.flush_chat_history(cx);
         for session in self.agents.sessions.values_mut() {

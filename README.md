@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.23.1](https://img.shields.io/badge/Version-1.23.1-22C55E)](#windows-installer--release)
+[![Version 1.23.2](https://img.shields.io/badge/Version-1.23.2-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -19,7 +19,7 @@ Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** 
 
 <br />
 
-**New in v1.23.1 · [Faster typing during agent work and smoother scrolling through long replies](docs/responsiveness.md)**
+**New in v1.23.2 · [Full-screen video, remembered window placement and fewer approval prompts for trusted edits](#window-and-fullscreen)**
 
 **[Agent permissions](docs/agent-permissions.md) · [Trust an application for one session](docs/agent-permissions.md#try-a-modelling-session-in-kinetic-studio) · [Provider compatibility](docs/agent-permission-providers.md)**
 
@@ -80,6 +80,10 @@ Fuzzy-search open tabs, bookmarks, browsing history, saved AI chats, WebMCP tool
     </td>
   </tr>
 </table>
+
+### Window and fullscreen
+
+Ternlet remembers the window size, position, display and maximized state for each profile. Press **F11** to fill the screen with the current page and hide the browser controls and agent panel. Press **F11** again to restore the layout. A video's fullscreen button also fills the display. If you started in F11 mode, leaving video fullscreen returns to that mode.
 
 ### Developer-Grade WebMCP Tools Inspector & Schema Form Runner
 Open **Page tools** with `Ctrl+Shift+I`. Drag the left edge of the right panel to change its width. Drag the divider above **Page tools** and **Trace** to give the drawer more room. Double-click the divider or use the maximize button to fill the panel, then repeat to restore chat. Each profile remembers the panel width, drawer height, selected tab and whether the drawer was open. Maximizing is temporary.

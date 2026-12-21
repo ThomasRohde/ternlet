@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "agent-host"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "edge-import"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4463,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-hub"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -7244,7 +7244,7 @@ dependencies = [
 
 [[package]]
 name = "ternlet"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "agent-host",
  "anyhow",
@@ -7274,7 +7274,7 @@ dependencies = [
 
 [[package]]
 name = "ternlet-documents"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "image",
  "lopdf",
@@ -8257,7 +8257,7 @@ dependencies = [
 
 [[package]]
 name = "webmcp-bridge-js"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "serde_json",
  "webmcp-protocol",
@@ -8265,7 +8265,7 @@ dependencies = [
 
 [[package]]
 name = "webmcp-protocol"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "chrono",
  "serde",
@@ -8286,7 +8286,7 @@ dependencies = [
 
 [[package]]
 name = "webview-host"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -9125,7 +9125,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workspace-files"
-version = "1.23.1"
+version = "1.23.2"
 dependencies = [
  "serde",
  "serde_json",

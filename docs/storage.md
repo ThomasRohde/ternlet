@@ -5,6 +5,7 @@ Ternlet uses `%LOCALAPPDATA%\Ternlet\Profiles\<profile>\`. If the older `%LOCALA
 ```text
 Profiles/Default/
 ├── settings.json
+├── window.json               # Display, restore bounds and maximized state
 ├── history.json
 ├── session.json
 ├── chats.json

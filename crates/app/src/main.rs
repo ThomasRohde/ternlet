@@ -5,6 +5,7 @@ mod favicon_cache;
 mod favorites;
 mod omnibox;
 mod permissions;
+mod placement;
 mod playground_server;
 mod report;
 mod settings;
@@ -95,11 +96,12 @@ fn main() {
             );
 
             let bounds = Bounds::centered(None, size(px(1480.0), px(920.0)), cx);
-            let options = WindowOptions {
+            let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(800.0), px(500.0))),
                 ..TitleBar::window_options()
             };
+            placement::Placement::restore(&profile, &mut options, cx);
 
             let initial_url = playground_url.clone();
             let favorites_base = favorites_base_url.clone();

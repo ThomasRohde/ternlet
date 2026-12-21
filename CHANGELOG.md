@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.23.2] - 2026-12-21
+
+### Fixed
+
+- Trusted modelling edits can include geometry operations such as bevels and radial patterns without an extra approval. Ternlet still checks each command in the batch.
+- Each profile restores its window position, size and maximized state on startup.
+- F11 and video fullscreen use the entire display, including the space normally occupied by the agent panel.
+
 ## [1.23.1] - 2026-12-20
 
 ### Fixed

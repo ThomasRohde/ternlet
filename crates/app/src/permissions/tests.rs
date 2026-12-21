@@ -330,6 +330,58 @@ fn all_operations_are_inspected_even_on_trusted_or_read_only_tools() {
 }
 
 #[test]
+fn trusted_scene_edits_accept_geometry_modifiers_and_still_check_every_command() {
+    let mut scene = tool(false);
+    scene.name = "scene_apply".into();
+    scene.input_schema["properties"]["revision"] = json!({"type":"integer"});
+    scene.input_schema["properties"]["commands"]["items"]["properties"]["op"]["enum"] =
+        json!(["create", "motion", "removeMotion"]);
+    let mut commands = Vec::new();
+    for kind in ["bevel", "linear", "radial", "union"] {
+        commands.push(json!({"op":"create","node":{"geometry":{"kind":"box",
+            "operations":[{"kind":kind}]}}}));
+    }
+    for i in 0..14 {
+        commands.push(json!({"op":"motion","motion":{"id":format!("spin-{i}"),"kind":"spin"}}));
+    }
+    let mut args = json!({"commands":commands,"revision":3.0});
+    let who = caller();
+    let mut profile = Profile::default();
+    profile
+        .rules
+        .push(Rule::capture(actor(), site(), APP, Access::Trust, None, &[scene.clone()]).unwrap());
+    let policy = Policy {
+        mode: Mode::Trusted,
+        profile: &profile,
+        leases: &[],
+        denied: &BTreeSet::new(),
+    };
+    let evaluate = |args: &serde_json::Value| {
+        let mut req = page(who, &scene);
+        req.effect = classify(&scene, args);
+        policy.decide(req).automatic()
+    };
+    assert!(evaluate(&args));
+    args["revision"] = json!(3.5);
+    assert!(!evaluate(&args));
+    args["revision"] = json!(3);
+    for item in [
+        json!({"kind":"mystery"}),
+        json!({"kind":"linear","action":"upload"}),
+        json!({"kind":"bevel","shape":{"op":"remove"}}),
+        json!({"kind":"radial","op":"unknown"}),
+    ] {
+        args["commands"][3]["node"]["geometry"]["operations"][0] = item;
+        assert!(!evaluate(&args));
+    }
+    args["commands"][3]["node"]["geometry"]["operations"] = json!([]);
+    assert!(evaluate(&args));
+    args["commands"][17]["op"] = json!("removeMotion");
+    assert!(!evaluate(&args));
+    assert!(!evaluate(&json!({"operations":[{"kind":"bevel"}]})));
+}
+
+#[test]
 fn imports_resets_and_null_patches_are_never_ordinary_edits() {
     let mut reg = tool(false);
     reg.name = "asset_import".into();
