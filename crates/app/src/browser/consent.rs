@@ -6,7 +6,7 @@ mod cards;
 mod manager;
 use crate::permissions::{
     Access, Actor, Area, Caller, Decision, Effect, Lease, Lifetime, Mode, Policy, Request, Rule,
-    Site,
+    Site, chat_tool,
 };
 use std::collections::VecDeque;
 use webmcp_protocol::permissions::{application_scope, origin_scope};
@@ -310,6 +310,10 @@ impl BrowserApp {
                 Choice::Deny => "Declined",
                 Choice::Once => "Allowed once",
                 Choice::Remember {
+                    access: Access::Yolo,
+                    ..
+                } => "YOLO for this app and chat",
+                Choice::Remember {
                     access: Access::Block,
                     ..
                 } => "Blocked by you",
@@ -463,6 +467,9 @@ impl BrowserApp {
         lifetime: Lifetime,
         binding: Option<Uuid>,
     ) -> bool {
+        if rule.access.live_only() && (lifetime != Lifetime::Conversation || binding.is_none()) {
+            return false;
+        }
         let same = |other: &Rule| {
             rule.actor == other.actor
                 && rule.scope == other.scope
@@ -501,6 +508,25 @@ impl BrowserApp {
         true
     }
 
+    fn can_automate(&self, who: Caller, tab: &TabState) -> bool {
+        who.actor.identified()
+            && self.permission_policy(Some(who.owner)).mode != Mode::Ask
+            && !self.is_favorites_tab(tab)
+            && !webview_host::canvas::is_canvas(&tab.url)
+            && tab.permission_site().key().is_some()
+            && tab.tools.iter().any(chat_tool)
+    }
+
+    fn live_choice_available(&self, req: &PendingApproval, tab: &TabState) -> bool {
+        req.review.area == Area::Website
+            && !matches!(req.review.effect, Effect::Mandatory(_))
+            && req
+                .review
+                .caller
+                .is_some_and(|who| self.can_automate(who, tab))
+            && matches!(&req.action, PendingApprovalAction::WebMcp { registration, .. } if chat_tool(registration))
+    }
+
     pub(super) fn remember_choice(
         &mut self,
         req: &PendingApproval,
@@ -524,11 +550,23 @@ impl BrowserApp {
         let PendingApprovalAction::WebMcp { registration, .. } = &req.action else {
             return false;
         };
-        if !tab.tools.contains(registration)
+        let eligible = match access {
+            Access::Block => true,
+            Access::Yolo => !one_tool && self.live_choice_available(req, tab),
+            Access::Share(effect) => {
+                one_tool
+                    && req.review.sensitive
+                    && effect == req.review.effect
+                    && effect.can_share()
+                    && self.live_choice_available(req, tab)
+            }
+            _ => req.review.reusable() && self.permission_policy(Some(who.owner)).mode != Mode::Ask,
+        };
+        if !eligible
+            || !tab.tools.contains(registration)
             || self.caller(who.owner) != who
             || tab.binding_epoch != req.review.binding.unwrap_or_default()
             || tab.loading
-            || (access != Access::Block && !req.review.reusable())
         {
             return false;
         }

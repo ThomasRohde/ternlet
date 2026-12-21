@@ -21,6 +21,8 @@ Choosing **Send question** in [Ask Ternlet](getting-started#ask-ternlet) sends t
 - **Share an open document** to grant a particular conversation access to selected capabilities on the live page.
 - **Add a workspace folder** to let a chat work with files there at the access level you choose.
 
+After handling local information, a chat normally asks before sending arguments to websites, including trusted apps. [Always · chat](agents/reviews) and [YOLO](agents/trust) can send data from this chat, including information shared later, without another prompt. Start a fresh chat for unrelated work.
+
 ## Extension panels
 
 When you ask an agent to [build an extension](extensions/build), it can inspect the page through its permitted browser tools. **Edit with agent** lets the selected conversation inspect the extension’s source. The authoring tool can test a disconnected draft without reading the installed panel’s saved data.

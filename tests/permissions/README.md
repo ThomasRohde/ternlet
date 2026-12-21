@@ -20,6 +20,8 @@ Use a normal absolute long path for the temporary directory. Windows short names
 ```powershell
 python -B tests/permissions/scenarios.py perm_lease lifetimes
 python -B tests/permissions/scenarios.py perm_private disclosure
+python -B tests/permissions/scenarios.py perm_followups followups
+python -B tests/permissions/scenarios.py perm_yolo yolo
 python -B tests/permissions/scenarios.py perm_clip clipboard
 python -B tests/permissions/scenarios.py perm_restart restart
 python -B tests/permissions/scenarios.py perm_write save_failure
@@ -31,6 +33,8 @@ python -B tests/permissions/scenarios.py perm_reads browser_reads
 | --- | --- |
 | lifetimes | The second ordinary change in a task proceeds. The next turn asks. A conversation rule spans subsequent turns, requires review for removal and expires on a new chat. A tool block stops a retry. |
 | disclosure | Session trust allows an ordinary public edit. A local Word attachment then forces a review of a read payload. Declining keeps the marker out of the web page and the stored conversation. |
+| followups | After a local attachment, Always · chat allows another geometry_eval call but leaves a sibling tool pending. YOLO covers a simulated removal until revoked. No sharing rule reaches the settings file. |
+| yolo | Enable YOLO from the shield before sending a prompt. A simulated removal runs automatically. A fresh chat asks before an ordinary edit. |
 | clipboard | The tool starts absent. Two requests in an enabled Trusted test profile each require fresh approval. Both are declined. The test never sets or checks clipboard contents. |
 | restart | Three browser instances share one synthetic profile and one live loopback site. Session trust expires, a saved tool rule persists and revoking it restores review. |
 | save_failure | Keep a handle open on the synthetic settings file to prevent replacement. A failed grant cannot authorize an edit. A failed block still takes effect in memory. |

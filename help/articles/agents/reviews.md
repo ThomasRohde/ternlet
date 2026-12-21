@@ -1,4 +1,4 @@
-{"title":"Review an agent request","summary":"Check the destination, proposed action and duration of an approval before you decide.","keywords":["Allow once","Deny","approval card","provider request","waiting","block","Continue","permission prompt","Activity"],"related":["agents/permissions","agents/trust","agents/parallel-agents","agents/documents"]}
+{"title":"Review an agent request","summary":"Check the destination, proposed action and duration of an approval before you decide.","keywords":["Allow once","Always","Always chat","Send arguments","local information","geometry_eval","Deny","approval card","provider request","waiting","block","Continue","permission prompt","Activity"],"related":["agents/permissions","agents/trust","agents/parallel-agents","agents/documents"]}
 
 Press `Ctrl+I` to reach a waiting review. For a request in another conversation, press `Ctrl+Shift+K` and choose **Review**. A request can affect a different tab from the one where the chat started.
 
@@ -11,12 +11,20 @@ Press `Ctrl+I` to reach a waiting review. For a request in another conversation,
 
 ## Decide how long
 
-On eligible cards, **Allow reads** or **Allow edits** offers more choices. Check whether the option covers one tool or the application’s registered tools.
+On an ordinary website review, **Always** saves permission for this agent to use this tool for the same kind of action in this app. **Allow reads** or **Allow edits** offers more choices. Check whether the option covers one tool or the application’s registered tools.
 
 - **This task** ends when the current prompt finishes.
 - **Conversation** ends with the live chat. Restoring saved text does not restore this grant.
 - **Browser session** ends when this Ternlet instance closes.
 - **Always** remains until you revoke it. Changes to tool definitions or the provider can require new approval.
+
+## Send arguments after handling local information
+
+Even a read can send data to a website. After a chat handles local information, Ternlet asks about outgoing arguments on later prompts too. Check **Data to send** before deciding.
+
+On eligible requests, **Always · chat** lets this agent send future arguments, including local information, to this tool for the same kind of operation. For example, approving a read with `geometry_eval` leaves other Kinetic Studio tools subject to review. A new chat, reload or change to the registered tools ends that permission.
+
+To allow the app’s other website tools too, review the risks of [YOLO](agents/trust). Revoke either choice in **Manage permissions… → Rules**.
 
 ## Recognize other questions
 

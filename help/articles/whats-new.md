@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.1 · Fewer repeat approvals
+
+When a trusted app keeps asking **Send arguments**, the conversation has handled local information. Choose [Always · chat](agents/reviews#send-arguments-after-handling-local-information) to let this agent share future arguments with one tool for the same kind of action. For ordinary website reads or edits, **Always** saves the permission across sessions.
+
+To run the app’s current website tools across follow-up prompts, open the shield beside **Send** or choose [YOLO](agents/trust#use-yolo-for-one-app-and-chat) on an eligible review card. Those tools can send local information, delete data or publish changes without another prompt. Choose **Turn off YOLO** in the shield to end the grant early. It expires with the live chat, document or registered tool set.
+
 ## 1.26.0 · Full-page site extensions
 
 Give your existing site extension [the whole tab](extensions#fill-the-tab-with-a-site-extension). For example, a Hacker News reader can show the story list on the left and the selected discussion on the right. Visit the site and choose **Extensions → Full page** beside the extension. **Show original** reveals the website, and **Side panel** puts the reader beside it again.

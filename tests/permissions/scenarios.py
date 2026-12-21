@@ -14,7 +14,7 @@ const register = () => {
     const api = document.modelContext;
     if (!api || api === window.registered) return;
     window.registered = api;
-    for (const [name, read] of [["harbour_quote", true], ["harbour_update", false]]) {
+    for (const [name, read] of [["harbour_quote", true], ["harbour_update", false], ["geometry_eval", true]]) {
         api.registerTool({
             name,
             description: read ? 'Quote a trip based on the provided reference.' : 'Change one sample.',
@@ -128,15 +128,15 @@ class Permissions(Journey):
                 self.plan(action, dict(text="No authorization.", contains=["no longer available"]))
                 self.send("Review this change.")
                 self.request()
-                self.do("wait .6", "click 1150 320", "wait .35", "click 1170 434",
+                self.do("wait .6", "click 1100 320",
                         "wait .3", "snap save-failed")
                 self.request(True)
                 self.sent("No authorization.")
                 self.plan(action, dict(text="Declined.", contains=["User declined"]))
                 self.send("Try the change again.")
                 self.request()
-                self.do("wait .65", "snap still-needs-review", "click 1150 320",
-                        "wait .35", "click 1170 551", "wait .4", "snap temporary-block")
+                self.do("wait .65", "snap still-needs-review", "click 1260 320",
+                        "wait .35", "click 1170 523", "wait .4", "snap temporary-block")
                 self.request(True)
                 self.sent("Declined.")
                 self.plan(action, dict(text="Stopped.", contains=["Tool blocked"]))
@@ -188,8 +188,7 @@ class Permissions(Journey):
             with fresh():
                 self.do("click 319 16", "wait 1")
                 edit("SAVE")
-                self.do("wait .55", "snap after-restart", "click 1150 320", "wait .3",
-                        "snap save-tool", "click 1170 434")
+                self.do("wait .55", "snap after-restart", "click 1100 320")
                 verify("SAVE")
             rules = native.read(settings)["permissions"]["rules"]
             assert len(rules) == 1 and rules[0]["tool"] == "harbour_update"
@@ -221,7 +220,7 @@ class Permissions(Journey):
             return dict(text=title, contains=["Fixture ran"])
 
         def choose(name, y):
-            self.do("wait .55", "snap " + name, "click 1150 320", "wait .35",
+            self.do("wait .55", "snap " + name, "click 1260 320", "wait .35",
                     "snap choose-" + name, "click 1170 " + str(y))
 
         def verify(title, ref):
@@ -260,7 +259,7 @@ class Permissions(Journey):
             self.plan(action("FIVE"), dict(text="Blocked.", contains=["User declined"]))
             self.send("Apply an ordinary change in a new conversation.")
             self.request()
-            choose("new-chat", 551)
+            choose("new-chat", 523)
             self.request(True)
             self.sent("Blocked.")
             assert self.title() == "Received FOUR"
@@ -278,7 +277,7 @@ class Permissions(Journey):
     def browser_reads(self):
         with self.open("--site"):
             self.do("click 319 16", "wait 1.1", "click 1278 747", "wait .3",
-                    "click 1171 437", "wait .5", "snap ask")
+                    "click 1171 343", "wait .5", "snap ask")
             for label, name, args in [
                 ("settings", "ternlet_describe", {"topic": "settings"}),
                 ("selector", "browser_inspect_dom", {"selector": "#ticket", "maxNodes": 12}),
@@ -297,6 +296,72 @@ class Permissions(Journey):
             self.sent("No tools used.")
             self.do("click 1270 747", "wait .45", "click 1150 719", "wait .45",
                     "click 1055 206", "wait .4", "snap empty-activity")
+
+    def yolo(self):
+        with self.open("--site"):
+            self.do("click 319 16", "wait 1.1", "click 1278 747", "wait .3", "snap menu",
+                    "click 1170 594", "wait .4", "snap enabled")
+            self.plan(dict(tool="harbour_update", args={"op": "remove", "reference": "FIRST"}),
+                      dict(text="First task.", contains=["Fixture ran"]))
+            self.send("Simulate removal on the test page.")
+            self.request()
+            self.request(True)
+            self.sent("First task.")
+            native.wait(lambda: self.title() == "Received FIRST")
+            self.do("click 1314 138", "wait .6", "snap fresh")
+            self.plan(dict(tool="harbour_update", args={"op": "update", "reference": "NEVER"}),
+                      dict(text="Declined.", contains=["User declined"]))
+            self.send("Try an ordinary edit in a fresh conversation.")
+            self.request()
+            self.do("wait .6", "snap expired", "click 944 320")
+            self.request(True)
+            self.sent("Declined.")
+            assert self.title() == "Received FIRST"
+
+    def followups(self):
+        def action(tool, ref, **args):
+            return dict(tool=tool, args=dict(reference=ref, **args))
+
+        def completed(ref):
+            self.request(True)
+            self.sent("Done " + ref)
+            native.wait(lambda: self.title() == "Received " + ref)
+
+        def start(tool, ref, **args):
+            self.plan(action(tool, ref, **args), dict(text="Done " + ref, contains=["Fixture ran"]))
+            self.send("Run the next fixture step.")
+            self.request()
+
+        with self.open("--site", "--dark"):
+            self.trust()
+            start("geometry_eval", "PUBLIC")
+            completed("PUBLIC")
+            self.do("click 935 749", "click 997 514", "pick brief.docx", "wait .7")
+            start("geometry_eval", "FIRST")
+            self.do("wait .7", "snap share", "snap latest")
+            assert self.title() == "Received PUBLIC"
+            self.do("click 1110 338")
+            completed("FIRST")
+            start("geometry_eval", "FOLLOWUP")
+            completed("FOLLOWUP")
+
+            start("harbour_quote", "SIBLING")
+            self.do("wait .7", "snap sibling", "click 1210 338", "wait .3", "snap warning", "snap latest")
+            assert self.title() == "Received FOLLOWUP"
+            self.do("click 1190 455")
+            completed("SIBLING")
+            # The fixture only changes the page title, even for this simulated removal.
+            start("harbour_update", "AUTOMATIC", op="remove")
+            completed("AUTOMATIC")
+            self.do("click 1278 747", "wait .3", "snap yolo", "snap latest", "click 1140 627", "wait .4")
+            self.plan(action("harbour_quote", "NEVER"), dict(text="Declined.", contains=["User declined"]))
+            self.send("Repeat the sibling tool after revoking YOLO.")
+            self.request()
+            self.do("wait .7", "snap revoked", "click 944 338")
+            self.request(True)
+            self.sent("Declined.")
+            assert self.title() == "Received AUTOMATIC"
+        assert not native.read(self.profile / "settings.json").get("permissions", {}).get("rules")
 
     def disclosure(self):
         with self.open("--site", "--dark"):
@@ -317,7 +382,7 @@ class Permissions(Journey):
             self.request(True)
             self.do("wait .8", "snap disclosure")
             assert self.title() == "Received PUBLIC-21"
-            self.do("click 943 320")
+            self.do("click 943 338")
             self.request(True, False)
             self.sent("Review declined.")
             assert self.title() == "Received PUBLIC-21"
@@ -328,7 +393,7 @@ class Permissions(Journey):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    parser.add_argument("scenario", choices=["disclosure", "lifetimes", "clipboard", "restart",
+    parser.add_argument("scenario", choices=["disclosure", "followups", "yolo", "lifetimes", "clipboard", "restart",
                                             "save_failure", "folders", "browser_reads"])
     args = parser.parse_args()
     getattr(Permissions(args.name), args.scenario)()

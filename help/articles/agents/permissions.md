@@ -22,11 +22,13 @@ Open **Manage permissions… → Access**. The conversation can have its own mod
 ## Check three controls
 
 1. **Tools** in the message box determines what the agent can request. The page, document or folder must also be available.
-2. **Agent permissions** determines which of those calls need your approval. Changing the mode leaves existing grants in place.
+2. **Agent permissions** determines which of those calls need your approval. Choosing a chat mode turns off YOLO. Other grants stay in place.
 3. **Provider mode**, when available in the model menu, controls the external agent’s own behavior. An agent may have independent tools and permissions.
 
 ## Why am I being asked to approve this?
 
 Open **Manage permissions… → Activity** in that conversation and check the latest task. If Ternlet keeps asking you to approve edits, check the target application, selected provider and tool definitions. A new tool or changed destination can need fresh approval. Read [how application trust works](agents/trust) before granting ongoing access.
+
+If a follow-up prompt starts asking **Send arguments** even in Trusted mode, the chat has handled local information. You can [allow one tool for the chat](agents/reviews) or [enable YOLO for this app and chat](agents/trust). Both choices can send local data without another prompt. They are unavailable in Ask mode.
 
 An agent can search the bundled Help articles without a browser access prompt. These read-only lookups have no access to personal data.

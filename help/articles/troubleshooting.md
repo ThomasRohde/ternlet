@@ -4,7 +4,8 @@ Start with the part of Ternlet where the problem appeared. Before refreshing a p
 
 ## Choose a symptom
 
-- [The agent won’t connect, respond or stop asking for approval](troubleshooting/agents).
+- [The agent won’t connect or respond](troubleshooting/agents).
+- [A trusted app keeps asking to send arguments](agents/reviews#send-arguments-after-handling-local-information).
 - [A website has missing tools, a stale result or a loading problem](troubleshooting/websites).
 - [A canvas is missing, disconnected or showing an older design](troubleshooting/canvas).
 - [An extension is missing](extensions#find-a-missing-panel) or [a site panel needs repair](extensions/manage#edit-or-repair-a-panel).

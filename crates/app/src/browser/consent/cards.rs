@@ -53,6 +53,8 @@ struct Card {
     diff: bool,
     warning: bool,
     once: bool,
+    always: Option<Choice>,
+    yolo: bool,
     choices: Vec<(&'static str, Choice)>,
     provider: Vec<(String, agent_host::PermissionReply)>,
     more: &'static str,
@@ -204,6 +206,8 @@ impl BrowserApp {
             diff: false,
             warning: matches!(p.decision, Decision::Confirm(_)),
             once: true,
+            always: None,
+            yolo: false,
             choices: Vec::new(),
             provider: Vec::new(),
             more: "Provider options",
@@ -339,6 +343,8 @@ impl BrowserApp {
             _ => format!("{}?", plain(&req.tool_name)),
         };
         let mut choices = Vec::new();
+        let mut always = None;
+        let yolo = tab.is_some_and(|tab| self.live_choice_available(req, tab));
         let reusable = review.reusable()
             && self.permission_policy(review.caller.map(|c| c.owner)).mode != Mode::Ask;
         if review.caller.is_some_and(|c| c.actor.identified())
@@ -346,7 +352,22 @@ impl BrowserApp {
             && review.area == Area::Website
         {
             let access = if read { Access::Reads } else { Access::Edits };
+            if yolo && disclosure && review.effect.can_share() {
+                why.push_str(
+                    " Always · chat lets this tool receive future arguments, including local data.",
+                );
+                always = Some(Choice::Remember {
+                    access: Access::Share(review.effect),
+                    lifetime: Lifetime::Conversation,
+                    one_tool: true,
+                });
+            }
             if reusable {
+                always = Some(Choice::Remember {
+                    access,
+                    lifetime: Lifetime::Profile,
+                    one_tool: true,
+                });
                 choices.push((
                     "This tool · This task",
                     Choice::Remember {
@@ -360,14 +381,6 @@ impl BrowserApp {
                     Choice::Remember {
                         access,
                         lifetime: Lifetime::Conversation,
-                        one_tool: true,
-                    },
-                ));
-                choices.push((
-                    "This tool · Always",
-                    Choice::Remember {
-                        access,
-                        lifetime: Lifetime::Profile,
                         one_tool: true,
                     },
                 ));
@@ -436,6 +449,8 @@ impl BrowserApp {
             warning: matches!(review.decision, Decision::Confirm(_)),
             diff: false,
             once: true,
+            always,
+            yolo,
             choices,
             provider: Vec::new(),
             more: if !reusable {
@@ -536,6 +551,77 @@ impl BrowserApp {
                     .label("Allow once")
                     .accessibility_label(format!("Allow once · {}", card.title))
                     .on_click(cx.listener(move |app, _, win, cx| allow.answer(app, true, win, cx))),
+            );
+        }
+        if let (Some(choice), Key::Browser(cid)) = (card.always, &key) {
+            let cid = cid.clone();
+            let (label, hint) = if matches!(
+                choice,
+                Choice::Remember {
+                    access: Access::Share(_),
+                    ..
+                }
+            ) {
+                (
+                    "Always · chat",
+                    "Allow this agent to send future arguments, including local data, to this tool for this kind of action in this chat.",
+                )
+            } else {
+                (
+                    "Always",
+                    "Save permission for this agent, app, tool and kind of action. Local data still needs review.",
+                )
+            };
+            actions = actions.child(
+                Button::new(SharedString::from(format!("always-{id}")))
+                    .small()
+                    .outline()
+                    .label(label)
+                    .tooltip(hint)
+                    .accessibility_label(format!("{label} · {} · {hint}", card.title))
+                    .on_click(cx.listener(move |app, _, win, cx| {
+                        app.centre.expanded.remove(&cid);
+                        app.resolve_approval(&cid, choice, win, cx);
+                    })),
+            );
+        }
+        if card.yolo
+            && let Key::Browser(cid) = &key
+        {
+            let cid = cid.clone();
+            let entity = handle.clone();
+            actions = actions.child(
+                Button::new(SharedString::from(format!("yolo-{id}")))
+                    .small()
+                    .ghost()
+                    .label("YOLO")
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        let entity = entity.clone();
+                        let cid = cid.clone();
+                        menu.min_w(px(266.))
+                            .label("This agent, app and chat")
+                            .label("Current tools can send local data")
+                            .label("and delete or publish without asking.")
+                            .separator()
+                            .item(PopupMenuItem::new("Allow and enable YOLO").on_click(
+                                move |_, win, cx| {
+                                    entity.update(cx, |app, cx| {
+                                        app.centre.expanded.remove(&cid);
+                                        app.resolve_approval(
+                                            &cid,
+                                            Choice::Remember {
+                                                access: Access::Yolo,
+                                                lifetime: Lifetime::Conversation,
+                                                one_tool: false,
+                                            },
+                                            win,
+                                            cx,
+                                        );
+                                    })
+                                },
+                            ))
+                    }),
             );
         }
         if more {

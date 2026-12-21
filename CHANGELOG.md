@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-21
+
+### Added
+
+- Website reviews now offer **Always** for ordinary tool permissions and **Always · chat** for repeated sharing with one tool. Opt into **YOLO** for one app and chat to let its current tools send local data or make destructive and external changes without repeated prompts.
+
 ## [1.26.0] - 2026-12-21
 
 ### Added

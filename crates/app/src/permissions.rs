@@ -129,6 +129,12 @@ pub enum Access {
     Edits,
     Trust,
     Block,
+    // Outgoing local data and broad automation need a live conversation.
+    // Neither can be restored or imported from a settings file.
+    #[serde(skip)]
+    Share(Effect),
+    #[serde(skip)]
+    Yolo,
 }
 
 impl Access {
@@ -138,8 +144,22 @@ impl Access {
             Self::Edits => "Ordinary edits",
             Self::Trust => "Trusted app",
             Self::Block => "Blocked",
+            Self::Share(Effect::Read) => "Share arguments for reads",
+            Self::Share(Effect::Edit) => "Share arguments for edits",
+            Self::Share(_) => "Share arguments for uncertain actions",
+            Self::Yolo => "YOLO",
         }
     }
+
+    pub fn live_only(self) -> bool {
+        matches!(self, Self::Share(_) | Self::Yolo)
+    }
+}
+
+pub fn chat_tool(tool: &ToolDescriptor) -> bool {
+    !tool.source.is_custom()
+        && !tool.auto_submit
+        && !matches!(tool.source, webmcp_protocol::ToolSource::DeclarativeForm)
 }
 
 /// A block follows a name even if the page re-registers it. A positive
@@ -180,6 +200,7 @@ impl Rule {
         let definitions: BTreeMap<_, _> = registered
             .iter()
             .filter(|t| tool.is_none_or(|name| name == t.name) && access != Access::Block)
+            .filter(|t| !access.live_only() || chat_tool(t))
             .map(|t| (t.name.clone(), signature(t)))
             .collect();
         if access != Access::Block && definitions.is_empty() {
@@ -335,6 +356,10 @@ pub enum Effect {
 }
 
 impl Effect {
+    pub fn can_share(self) -> bool {
+        matches!(self, Self::Read | Self::Edit | Self::Uncertain)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Read => "Read",
@@ -449,6 +474,7 @@ impl Policy<'_> {
             return decision;
         }
         let mut grant = None;
+        let mut live_grant = None;
         let mut changed = false;
         if let Some(site) = request.site {
             if self
@@ -505,6 +531,25 @@ impl Policy<'_> {
                         changed |= rule.definitions.contains_key(&reg.name);
                         continue;
                     }
+                    // Finish scanning for blocks even after finding a grant.
+                    if rule.access.live_only() {
+                        if lifetime == Lifetime::Conversation && chat_tool(reg) {
+                            match rule.access {
+                                Access::Yolo => live_grant = Some("YOLO for this app and chat"),
+                                Access::Share(effect)
+                                    if rule.tool.is_some()
+                                        && request.sensitive
+                                        && request.effect == effect
+                                        && effect.can_share() =>
+                                {
+                                    live_grant
+                                        .get_or_insert("Sharing approved for this tool and chat");
+                                }
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
                     let allowed = match (rule.access, request.effect) {
                         (Access::Trust | Access::Reads, Effect::Read)
                         | (Access::Edits, Effect::Edit) => true,
@@ -530,6 +575,14 @@ impl Policy<'_> {
                     }
                 }
             }
+        }
+        if let Some(reason) = live_grant
+            && self.mode != Mode::Ask
+            && request.restriction.is_none()
+            && !matches!(request.effect, Effect::Mandatory(_))
+            && request.site.and_then(Site::key).is_some()
+        {
+            return Allow(reason);
         }
         if request.sensitive && matches!(request.area, Area::Website | Area::Navigation) {
             return Confirm("Local information may be shared");

@@ -22,7 +22,8 @@ Select a mode in the shield menu to change the current conversation. Under **Man
 | Create or patch inside a user folder set to **Allow changes** | Review | Review | Automatic for eligible changes | Folder edits switch |
 | Changes in **Ask before changes** | Review | Review | Review | Review |
 | Changes in **Read only**, unavailable capabilities or matching blocks | Block | Block | Block | Block |
-| Navigation, destructive, sensitive, external, privileged or uncertain operations | Review or refuse | Review or refuse | Review or refuse | Review or refuse |
+| Destructive, sensitive, external or uncertain website tools | Review or refuse | Review unless covered by a live exception | Same as Balanced | Same as Balanced |
+| Navigation and privileged operations | Review or refuse | Review or refuse | Review or refuse | Review or refuse |
 
 Custom switches are profile preferences for chats using Custom. An explicit read rule or application trust can enable ordinary reads when the general website reads switch is off. Review the saved exceptions under **Rules**. Changing mode does not delete a grant. Choose **Revoke** if you no longer want it.
 
@@ -31,9 +32,13 @@ Custom switches are profile preferences for chats using Custom. An explicit read
 Press **Ctrl+I** to focus the first waiting review, then use **Tab** and **Enter** to inspect details or choose an action. Otherwise Ctrl+I focuses the composer. For another conversation, use **Ctrl+Shift+K → Review**. The card belongs to the requesting conversation and names the actual target tab. A tab title, description or provider label can be supplied by an untrusted source. Check the address and proposed data.
 
 - **Deny** or **Allow once** answers one outstanding request. The details show arguments, the proposed script or the file path and diff as applicable. Page through long proposals. If a provider or the file engine marks its own preview as partial, request smaller steps before approving.
-- **Allow reads** or **Allow edits** appears on eligible website cards outside Ask. Pick this tool for this task, this conversation or always. Alternatively allow ordinary reads or edits for the registered application tools for this browser session or always. The menu labels distinguish one tool from the application.
+- **Always** saves a one-tool rule for ordinary reads or edits. **Allow reads** or **Allow edits** offers task and conversation choices for one tool and session or saved rules for the application.
+- **Always · chat** on a local information review allows future arguments to the same tool for the same effect (read, edit or uncertain). This can include information the agent obtains later.
+- **YOLO → Allow and enable YOLO** approves the pending call and the current application tools for this agent and live chat. The shield also offers **Enable YOLO for this app and chat** for short application addresses. This includes local data, destructive operations, external actions and uncertain effects. Check the destination first. Use **Turn off YOLO** in the shield, choose a chat mode or revoke the grant in **Rules**. Other grants remain in effect.
 - **Block tool** and **Block application** save a restriction for this agent. To block the site across providers, external MCP and built-in Canvas, use **Access → Block for all**. An existing grant can remain underneath a block. Check **Rules** before unblocking.
 - A separate **Provider request** means the provider controls that operation. Ternlet cannot verify its destination as a local tool. Choices depend on the adapter. A provider-session choice belongs to that provider connection and can end when the connection restarts. See [Provider permissions](agent-permission-providers.md).
+
+Both live exceptions require an identified agent, a verified application, the same target binding and matching registered definitions. Neither applies in Ask, to declarative or auto-submit forms, custom tools, built-in Favorites or Canvas, navigation, independent provider requests or local operations.
 
 ### How long does a choice last?
 
@@ -86,7 +91,7 @@ Studio 2.0 can name a shared material with `shareAs`. Ternlet treats this as a p
 
 1. **Capability and ownership.** The private turn gate checks the requesting agent, tab access, live document and enabled groups. Ternlet resolves the destination before deciding. A tool name, provider summary or visible tab cannot grant access. Private file and document tools never appear on the public endpoint. A profile setting controls public browser reviews separately from any chat override.
 2. **Restrictions.** Unavailable capabilities and denials take precedence. Site-wide and agent-specific blocks win over grants. Built-in tool, folder and document checks can further restrict an operation.
-3. **Required review.** Sensitive outgoing website arguments and navigation always require a decision. Tool metadata, destructive or external effects, ambiguous requests and specialized checks can require confirmation. Ask cannot weaken a block. Neither a user-approved tool definition nor a read hint proves what a website will do.
+3. **Required review.** Sensitive outgoing arguments need review unless covered by explicit live sharing or YOLO permission. Navigation keeps its own review. Tool metadata, destructive or external effects, ambiguous requests and specialized checks can require confirmation. Ask cannot weaken a block. Neither a user-approved tool definition nor a read hint proves what a website will do.
 4. **Mode and rules.** After those checks, Ask reviews each operation. Eligible explicit grants apply within their scope in the other modes. Changes to a saved definition require a fresh decision. Mode defaults apply to remaining ordinary calls.
 5. **Execution.** Only the pending operation receives its answer. The scheduler checks ownership, capabilities, document and registration again when it can dispatch. File version, digest and confinement checks run at the file boundary. A forwarded ACP question carries no approval to this step.
 

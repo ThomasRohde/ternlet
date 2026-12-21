@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 pub(super) struct Badge {
     pub app: Option<(String, Uuid, String, bool)>,
     pub trusted: bool,
+    pub yolo: Option<Uuid>,
+    pub available_yolo: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +131,14 @@ impl BrowserApp {
                             .iter()
                             .any(|d| r.covers(d) && self.preview_tool(tab, d).decision.automatic())
                 });
-            Badge { app, trusted }
+            Badge {
+                app,
+                trusted,
+                yolo: self.yolo_rule(who, tab),
+                available_yolo: inputs.groups.websites
+                    && !tab.needs_site_access()
+                    && self.can_automate(who, tab),
+            }
         })
     }
 }
@@ -180,7 +189,7 @@ mod tests {
                         calls.set(calls.get() + 1);
                         Badge {
                             trusted: inputs.mode == Mode::Trusted && !leases.is_empty(),
-                            app: None,
+                            ..Badge::default()
                         }
                     },
                 )

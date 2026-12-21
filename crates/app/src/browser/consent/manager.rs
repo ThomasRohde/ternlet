@@ -83,6 +83,9 @@ impl BrowserApp {
             return;
         }
         self.agents[who.owner].consent.mode = mode;
+        self.centre
+            .leases
+            .retain(|l| l.rule.access != Access::Yolo || !l.applies(who));
         cx.notify();
     }
 
@@ -119,6 +122,9 @@ impl BrowserApp {
             return;
         };
         let site = tab.permission_site();
+        if access == Access::Yolo && !self.can_automate(who, tab) {
+            return;
+        }
         let Some(scope) = self.selected_scope(tab) else {
             return;
         };
@@ -198,11 +204,22 @@ impl BrowserApp {
         {
             return "Website tools are off".into();
         }
-        if self.agent().local.sensitive {
-            return "Check outgoing data on every call".into();
-        }
         if policy.mode == Mode::Ask {
             return "Ask before every operation".into();
+        }
+        if self.yolo_rule(who, tab).is_some() {
+            return "YOLO · May share local data".into();
+        }
+        if self.agent().local.sensitive {
+            return if policy
+                .rules(who, Some(tab.binding_epoch))
+                .any(|(r, _)| matches!(r.access, Access::Share(_)) && site.includes(&r.scope))
+            {
+                "Sharing allowed for selected tools"
+            } else {
+                "Review outgoing data"
+            }
+            .into();
         }
         if site.key().is_none() {
             return "Review every call until the site is verified".into();
@@ -235,14 +252,35 @@ impl BrowserApp {
         }
     }
 
+    pub(super) fn yolo_rule(&self, who: Caller, tab: &TabState) -> Option<Uuid> {
+        self.centre
+            .leases
+            .iter()
+            .find(|l| {
+                l.rule.access == Access::Yolo
+                    && l.applies_to(who, Some(tab.binding_epoch))
+                    && l.rule.targets(who.actor, tab.permission_site(), None)
+            })
+            .map(|l| l.rule.id)
+    }
+
     pub(in crate::browser) fn permission_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity().clone();
         let who = self.caller(self.active_tab_id);
         let p = self.permission_policy(Some(who.owner));
         let mode = p.mode;
         let inherited = self.agent().consent.mode.is_none();
-        let badge::Badge { app, trusted } = self.composer_badge(who, &p);
-        let label = mode.label();
+        let badge::Badge {
+            app,
+            trusted,
+            yolo,
+            available_yolo,
+        } = self.composer_badge(who, &p);
+        let label = if yolo.is_some() && mode != Mode::Ask {
+            "YOLO"
+        } else {
+            mode.label()
+        };
         let tooltip = app.as_ref().map_or_else(
             || format!("Agent permissions · {label}"),
             |(key, _, status, _)| format!("Agent permissions · {label}\n{key}\n{status}"),
@@ -275,19 +313,23 @@ impl BrowserApp {
                         Mode::Custom => "Custom…",
                         _ => v.label(),
                     };
-                    m = m.item(PopupMenuItem::new(text).checked(v == mode).on_click(
-                        move |_, win, cx| {
-                            e.update(cx, |app, cx| {
-                                if app.active_tab_id != who.owner || app.caller(who.owner) != who {
-                                    return;
-                                }
-                                app.set_chat_mode(who, Some(v), cx);
-                                if v == Mode::Custom {
-                                    app.open_permission_manager(win, cx);
-                                }
-                            })
-                        },
-                    ));
+                    m = m.item(
+                        PopupMenuItem::new(text)
+                            .checked(v == mode && (yolo.is_none() || mode == Mode::Ask))
+                            .on_click(move |_, win, cx| {
+                                e.update(cx, |app, cx| {
+                                    if app.active_tab_id != who.owner
+                                        || app.caller(who.owner) != who
+                                    {
+                                        return;
+                                    }
+                                    app.set_chat_mode(who, Some(v), cx);
+                                    if v == Mode::Custom {
+                                        app.open_permission_manager(win, cx);
+                                    }
+                                })
+                            }),
+                    );
                 }
                 if !inherited {
                     let e = entity.clone();
@@ -302,6 +344,37 @@ impl BrowserApp {
                         .label("Current application")
                         .label(scope.strip_prefix("https://").unwrap_or(scope).to_string())
                         .label(status.clone());
+                    if let Some(id) = yolo {
+                        let e = entity.clone();
+                        m = m.item(PopupMenuItem::new("Turn off YOLO").on_click(
+                            move |_, win, cx| e.update(cx, |app, cx| app.revoke_rule(id, win, cx)),
+                        ));
+                    } else if *available
+                        && available_yolo
+                        && scope.strip_prefix("https://").unwrap_or(scope).len() <= 38
+                    {
+                        let e = entity.clone();
+                        m =
+                            m.separator()
+                                .label("Current tools can send local data")
+                                .label("and delete or publish without asking.")
+                                .item(
+                                    PopupMenuItem::new("Enable YOLO for this app and chat")
+                                        .on_click(move |_, _, cx| {
+                                            e.update(cx, |app, cx| {
+                                                app.trust_current(
+                                                    who,
+                                                    epoch,
+                                                    Lifetime::Conversation,
+                                                    Access::Yolo,
+                                                    None,
+                                                    cx,
+                                                );
+                                            })
+                                        }),
+                                )
+                                .separator();
+                    }
                     if *available
                         && who.actor.identified()
                         && scope.strip_prefix("https://").unwrap_or(scope).len() <= 38

@@ -19,6 +19,8 @@ For Direct API, verify the base URL, model and provider settings. If a text ques
 
 Open **Manage permissions… → Activity** for the latest decisions. Check whether a tool changed, a rule expired, a different provider is active or a new site is involved. A separate **Provider request** follows that provider’s controls.
 
+If you see **Send arguments** on every follow-up, the chat has handled local information. Even a trusted site can receive private data through a tool call. Review [Always · chat](agents/reviews#send-arguments-after-handling-local-information) for a single tool or [YOLO](agents/trust#use-yolo-for-one-app-and-chat) for the application.
+
 ## Ask Ternlet is unavailable
 
 Use a regular Help tab. **Ask Ternlet** uses the provider selected for that tab. Changing another tab or the default for new chats leaves this choice in place.

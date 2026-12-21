@@ -51,6 +51,242 @@ fn rule(access: Access) -> Rule {
 }
 
 #[test]
+fn sensitive_follow_up_needs_explicit_tool_and_effect_permission() {
+    let owner = caller();
+    let next = Caller {
+        task: Some(Uuid::new_v4()),
+        ..owner
+    };
+    let binding = Some(Uuid::new_v4());
+    let read = tool(true);
+    let edit = tool(false);
+    let mut profile = Profile::default();
+    profile.rules.push(rule(Access::Trust));
+    let denied = BTreeSet::new();
+    let policy = Policy {
+        mode: Mode::Trusted,
+        profile: &profile,
+        leases: &[],
+        denied: &denied,
+    };
+    let mut r = Request {
+        binding,
+        ..page(next, &read)
+    };
+    assert!(policy.decide(r).automatic());
+    r.sensitive = true;
+    assert_eq!(
+        policy.decide(r),
+        Decision::Confirm("Local information may be shared")
+    );
+    for effect in [Effect::Read, Effect::Edit, Effect::Uncertain] {
+        let lease = Lease {
+            lifetime: Lifetime::Conversation,
+            owner,
+            binding,
+            rule: Rule::capture(
+                actor(),
+                site(),
+                APP,
+                Access::Share(effect),
+                Some(&read.name),
+                &[read.clone(), edit.clone()],
+            )
+            .unwrap(),
+        };
+        assert!(serde_json::to_string(&lease.rule).is_err());
+        let p = Policy {
+            leases: &[lease],
+            ..policy
+        };
+        let approved = Request { effect, ..r };
+        assert!(p.decide(approved).automatic());
+        assert!(
+            !p.decide(Request {
+                registration: Some(&edit),
+                ..approved
+            })
+            .automatic()
+        );
+        for other in [
+            Effect::Read,
+            Effect::Edit,
+            Effect::Uncertain,
+            Effect::External,
+            Effect::Destructive,
+        ] {
+            assert_eq!(
+                p.decide(Request { effect: other, ..r }).automatic(),
+                effect == other
+            );
+        }
+    }
+}
+
+#[test]
+fn yolo_only_covers_the_live_app_and_respects_blocks_and_mandatory_checks() {
+    let owner = caller();
+    let next = Caller {
+        task: Some(Uuid::new_v4()),
+        ..owner
+    };
+    let binding = Some(Uuid::new_v4());
+    let read = tool(true);
+    let edit = tool(false);
+    let profile = Profile::default();
+    let denied = BTreeSet::new();
+    let lease = Lease {
+        lifetime: Lifetime::Conversation,
+        owner,
+        binding,
+        rule: rule(Access::Yolo),
+    };
+    assert!(serde_json::to_string(&lease.rule).is_err());
+    let p = Policy {
+        mode: Mode::Balanced,
+        profile: &profile,
+        leases: std::slice::from_ref(&lease),
+        denied: &denied,
+    };
+    let r = Request {
+        sensitive: true,
+        binding,
+        ..page(next, &edit)
+    };
+    for effect in [
+        Effect::Read,
+        Effect::Edit,
+        Effect::Uncertain,
+        Effect::Destructive,
+        Effect::External,
+    ] {
+        assert!(p.decide(Request { effect, ..r }).automatic());
+    }
+    assert!(
+        p.decide(Request {
+            registration: Some(&read),
+            effect: Effect::Read,
+            ..r
+        })
+        .automatic()
+    );
+    assert!(
+        p.decide(Request {
+            sensitive: false,
+            ..r
+        })
+        .automatic()
+    );
+    let changed = ToolDescriptor {
+        description: "different".into(),
+        ..edit.clone()
+    };
+    let other = "https://team.github.io/music/";
+    for outside in [
+        Request {
+            binding: Some(Uuid::new_v4()),
+            ..r
+        },
+        Request {
+            caller: Some(caller()),
+            ..r
+        },
+        Request {
+            caller: Some(Caller {
+                owner: TabId(2),
+                ..next
+            }),
+            ..r
+        },
+        Request {
+            caller: Some(Caller {
+                actor: Actor {
+                    kind: AgentKind::DirectApi,
+                    generation: Some(Uuid::new_v4()),
+                },
+                ..next
+            }),
+            ..r
+        },
+        Request { caller: None, ..r },
+        Request {
+            site: Some(Site {
+                current: other,
+                committed: Some(other),
+            }),
+            ..r
+        },
+        Request {
+            registration: Some(&changed),
+            ..r
+        },
+        Request {
+            area: Area::Provider,
+            ..r
+        },
+        Request {
+            area: Area::Navigation,
+            ..r
+        },
+        Request {
+            effect: Effect::Mandatory("Review"),
+            ..r
+        },
+        Request {
+            restriction: Some(Decision::Confirm("Built-in application change")),
+            ..r
+        },
+    ] {
+        assert!(!p.decide(outside).automatic());
+    }
+    assert!(
+        !(Policy {
+            mode: Mode::Ask,
+            ..p
+        })
+        .decide(r)
+        .automatic()
+    );
+    let mut blocked = Profile::default();
+    blocked.rules.push(rule(Access::Block));
+    assert!(
+        (Policy {
+            profile: &blocked,
+            ..p
+        })
+        .decide(r)
+        .blocked()
+    );
+    for lifetime in [Lifetime::Session, Lifetime::Task] {
+        let wrong = Lease {
+            lifetime,
+            ..lease.clone()
+        };
+        assert!(
+            !(Policy {
+                leases: &[wrong],
+                ..p
+            })
+            .decide(Request {
+                caller: Some(owner),
+                ..r
+            })
+            .automatic()
+        );
+    }
+    for source in [
+        webmcp_protocol::ToolSource::CustomCached,
+        webmcp_protocol::ToolSource::DeclarativeForm,
+    ] {
+        let excluded = ToolDescriptor {
+            source,
+            ..edit.clone()
+        };
+        assert!(Rule::capture(actor(), site(), APP, Access::Yolo, None, &[excluded]).is_none());
+    }
+}
+
+#[test]
 fn modes_require_a_grant_and_custom_exceptions_are_explicit() {
     let who = caller();
     let mut profile = Profile::default();
