@@ -94,6 +94,8 @@ impl Location {
                 value.address = raw.into();
             }
             return value;
+        } else if webview_host::help::is_help(raw) {
+            Some((Kind::Internal, "Ternlet Help", raw.to_owned()))
         } else if webview_host::canvas::is_canvas(raw) {
             Some((Kind::Canvas, "Built-in Canvas", canvas::address(raw)))
         } else if favorites::is_favorites_url(raw, favorites_base) {
@@ -858,6 +860,17 @@ impl BrowserApp {
                                 app.show_agent_panel();
                                 app.agents[tab_id].local.view = local::View::Tools;
                                 cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("local-share-help")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::CircleQuestionMark)
+                            .accessibility_label("Learn about sharing a document")
+                            .tooltip("Learn about sharing a document")
+                            .on_click(cx.listener(|app, _, win, cx| {
+                                app.open_help("agents/documents", win, cx)
                             })),
                     )
                     .when_some(parent, |row, dir| {

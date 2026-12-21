@@ -72,6 +72,7 @@ export function home(ui) {
   $("#home").replaceChildren(
     el("header",{class:"home-bar"},
       el("div",{class:"home-brand"},el("img",{src:"mark.svg",alt:"",width:42,height:42}),el("strong",{text:"Ternlet"})," Canvas"),
+      ...(native ? [button("files","Open Canvas guides in Ternlet Help",()=>window.open("https://help.ternlet.invalid/canvas","_blank","noopener"),"Ternlet Help","home-about home-handbook")] : []),
       button("help","How it works",()=>introduction(ui),"How it works","home-about"),
       button("files","Your canvases","files","Your canvases","home-files")),
     el("div",{class:"home-hero"},

@@ -87,7 +87,7 @@ impl BrowserApp {
                     self.toggle_pin_tab(self.active_tab_id, cx);
                 }
             }
-            "search" => self.open_new_tab("ternlet://search".into(), window, cx),
+            "search" => self.open_new_tab(ternlet_help::addresses::SEARCH.into(), window, cx),
             "canvas" => self.open_new_tab(CANVAS.to_string(), window, cx),
             "newTab" => self.open_new_tab(NEW_TAB_URL.into(), window, cx),
             _ => self.open_new_tab(format!("{CANVAS}#manage"), window, cx),

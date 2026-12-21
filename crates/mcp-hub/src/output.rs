@@ -12,6 +12,14 @@ pub(super) struct ToolOutput {
 }
 
 impl ToolOutput {
+    pub fn structured(value: Value) -> Self {
+        Self {
+            text: value.to_string(),
+            structured: Some(value),
+            image: None,
+        }
+    }
+
     pub fn plain(text: String) -> Self {
         Self {
             text,

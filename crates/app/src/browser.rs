@@ -12,6 +12,8 @@ mod sessions;
 mod chrome;
 mod files;
 mod fullscreen;
+mod help;
+mod help_ask;
 use webview_host::local_file;
 mod task;
 mod tool_card;
@@ -153,6 +155,7 @@ gpui_kit::actions!(
         ReloadPage,
         OpenFile,
         ToggleFullScreen,
+        OpenHelp,
         FindInPage,
         ToggleDownloads,
         ZoomIn,
@@ -212,6 +215,7 @@ pub fn bind_browser_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-b", ToggleBookmarksBar, None),
         KeyBinding::new("ctrl-d", AddFavorite, None),
         KeyBinding::new("ctrl-o", OpenFile, None),
+        KeyBinding::new("f1", OpenHelp, None),
         KeyBinding::new("f11", ToggleFullScreen, None),
         KeyBinding::new("ctrl-shift-o", ManageFavorites, None),
         KeyBinding::new("alt-shift-b", FocusFavorites, None),
@@ -315,7 +319,10 @@ impl TabState {
     }
 
     fn agent_visible(&self) -> bool {
-        !self.is_inprivate && !self.departing_local && !local_file::is_file(&self.url)
+        !self.is_inprivate
+            && !self.departing_local
+            && !local_file::is_file(&self.url)
+            && !webview_host::help::is_help(&self.url)
     }
 
     fn finish_navigation(&mut self, success: bool) {
@@ -353,6 +360,7 @@ impl TabState {
         // the bridge also runs on Chromium's internal network error document.
         !self.is_new_tab()
             && !local_file::is_file(&self.url)
+            && !webview_host::help::is_help(&self.url)
             && !reported.starts_with("chrome-error:")
             && origin_from_url(reported) == origin_from_url(&self.url)
     }
@@ -360,6 +368,8 @@ impl TabState {
     fn rescan_unavailable(&self) -> Option<&'static str> {
         if self.is_new_tab() {
             Some("Open a page before rescanning its tools")
+        } else if webview_host::help::is_help(&self.url) {
+            Some("Help has no website tools")
         } else if self.creation_error.is_some() {
             Some("Reload this tab before rescanning its tools")
         } else if self.loading || !self.ready {
@@ -846,6 +856,7 @@ impl OmniboxDropdown {
 
 #[derive(Debug, Clone)]
 enum PaletteAction {
+    Help(String),
     OpenTool(String),
     SwitchTab(TabId),
     NavigateUrl(String),
@@ -949,6 +960,8 @@ enum UpdatePlacement {
 
 pub struct BrowserApp {
     canvas: canvas::CanvasHost,
+    help_ask: help_ask::State,
+    help_settings: Option<SettingsSection>,
     playground_url: String,
     /// Base URL of the separate loopback server for the Favorites page (its own origin).
     favorites_base_url: String,
@@ -1446,6 +1459,8 @@ impl BrowserApp {
 
         let mut app = Self {
             canvas,
+            help_ask: Default::default(),
+            help_settings: None,
             playground_url,
             favorites_base_url,
             runtime,
@@ -2076,8 +2091,11 @@ impl BrowserApp {
     }
 
     fn toggle_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        if !self.open_settings_sections.remove(&section) {
+        if self.open_settings_sections.remove(&section) {
+            self.help_settings = None;
+        } else {
             self.open_settings_sections.insert(section);
+            self.help_settings = Some(section);
         }
         cx.notify();
     }
@@ -2148,6 +2166,7 @@ impl BrowserApp {
         self.inspector_open = true;
         self.settings_sheet_open = true;
         self.open_settings_sections.insert(section);
+        self.help_settings = Some(section);
         self.settings_scroll.scroll_to_top_of_item(section as usize);
         cx.notify();
     }
@@ -2603,6 +2622,7 @@ impl BrowserApp {
             }
             PaletteAction::ToggleBookmark => self.favorite_tab(self.active_tab_id, window, cx),
             PaletteAction::OpenFile => self.choose_files(window, cx),
+            PaletteAction::Help(article) => self.open_help(&article, window, cx),
             PaletteAction::OpenFavorites => self.open_favorites_page(window, cx),
             PaletteAction::Canvas(place) => self.open_canvas(place,window,cx),
             PaletteAction::NewTab => {
@@ -2632,6 +2652,7 @@ impl BrowserApp {
             }
             PaletteAction::OpenSettings => {
                 self.inspector_open = true;
+                self.help_settings = None;
                 self.settings_sheet_open = true;
                 cx.notify();
             }
@@ -2701,12 +2722,16 @@ impl BrowserApp {
     ) {
         let active_id = self.active_tab_id;
         if self.fullscreen.active() && matches!(shortcut,
-            BrowserShortcut::Agents | BrowserShortcut::FocusAgent | BrowserShortcut::OpenTools
+            BrowserShortcut::Help | BrowserShortcut::Agents | BrowserShortcut::FocusAgent | BrowserShortcut::OpenTools
             | BrowserShortcut::FocusUrlBar | BrowserShortcut::FocusFavorites | BrowserShortcut::ToggleDock
             | BrowserShortcut::FindInPage | BrowserShortcut::Downloads | BrowserShortcut::CommandPalette
             | BrowserShortcut::AddFavorite | BrowserShortcut::SearchTabs | BrowserShortcut::TabContext)
         {
             self.leave_fullscreen(false, window, cx);
+        }
+        if shortcut == BrowserShortcut::Help {
+            self.open_help(self.help_context(), window, cx);
+            return;
         }
         if shortcut == BrowserShortcut::Agents {
             self.toggle_agents_overview(window, cx);
@@ -2715,7 +2740,7 @@ impl BrowserApp {
         self.close_agents_overview(window, cx);
         self.dismiss_panel(window, cx);
         match shortcut {
-            BrowserShortcut::Agents => unreachable!(),
+            BrowserShortcut::Help | BrowserShortcut::Agents => unreachable!(),
             BrowserShortcut::AddFavorite => self.favorite_tab(active_id, window, cx),
             BrowserShortcut::OpenFile => self.choose_files(window, cx),
             BrowserShortcut::FullScreen => self.toggle_fullscreen(window, cx),
@@ -3393,7 +3418,13 @@ impl BrowserApp {
     }
 
     fn resolve_web_address(&self, raw: &str) -> String {
-        if let Some(tail) = raw.trim().strip_prefix("ternlet://canvas") {
+        if let Some(path) = ternlet_help::route(raw) {
+            return help::address(path);
+        }
+        if raw.trim() == ternlet_help::addresses::SEARCH {
+            return NEW_TAB_URL.into();
+        }
+        if let Some(tail) = raw.trim().strip_prefix(ternlet_help::addresses::CANVAS) {
             let hash = tail.strip_prefix('/').unwrap_or(tail);
             if hash.is_empty() || hash.starts_with('#') {
                 return format!("{}{hash}", webview_host::canvas::CANVAS);
@@ -3409,6 +3440,16 @@ impl BrowserApp {
     }
 
     fn navigate_active_to(&mut self, raw_url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Help has a dedicated WebView. Keep the current document and its
+        // live agent session intact when opening a guide from another page.
+        if let Some(path) = ternlet_help::route(raw_url)
+            && self.active_tab().is_some_and(|tab| {
+                !tab.is_new_tab() && !webview_host::help::is_help(&tab.url)
+            })
+        {
+            self.open_help(path, window, cx);
+            return;
+        }
         self.navigate_tab_to(self.active_tab_id, raw_url, window, cx);
     }
 
@@ -3421,6 +3462,7 @@ impl BrowserApp {
         if webview_host::canvas::is_canvas(&url) && tab_is_inprivate(&self.tabs,tab_id) != Some(false) {
             url = NEW_TAB_URL.into();
         }
+        self.cancel_help(tab_id);
         let is_nt = url == NEW_TAB_URL;
         if visible && is_nt {
             self.leave_tab_context(false, window, cx);
@@ -3534,7 +3576,7 @@ impl BrowserApp {
         let tab_id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
         if private && webview_host::canvas::is_canvas(&resolved) { resolved = NEW_TAB_URL.into(); }
-        if url == "ternlet://search" {
+        if url == ternlet_help::addresses::SEARCH {
             resolved = NEW_TAB_URL.to_string();
         } else if !private && resolved == NEW_TAB_URL && self.canvas.installed("newTab") {
             resolved = canvas::slot_url("newTab");
@@ -3632,6 +3674,7 @@ impl BrowserApp {
     }
 
     fn dispose_tab(&mut self, tab_id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_help(tab_id);
         self.retire_document(tab_id, window, cx);
         if !self.tabs.iter().any(|t| t.id == tab_id) {
             return;
@@ -5340,6 +5383,7 @@ impl BrowserApp {
             let reason = format!("The {what}. The tool call was stopped.");
             let tab_ids: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
             for id in tab_ids {
+                self.cancel_help(id);
                 self.fail_in_flight_calls_for_tab(id, &reason, true, cx);
             }
             // Every tab reports the same browser exit; tell the user once.
@@ -5368,6 +5412,9 @@ impl BrowserApp {
         );
         // A hung renderer still runs the script; a crashed one has lost it.
         let context_destroyed = kind == ProcessFailureKind::RenderProcessExited;
+        if context_destroyed {
+            self.cancel_help(tab_id);
+        }
         let stopped = self.fail_in_flight_calls_for_tab(tab_id, &reason, context_destroyed, cx);
         let now = std::time::Instant::now();
         let reload = self
@@ -6186,6 +6233,7 @@ impl BrowserApp {
                 url,
                 document,
             } => {
+                self.cancel_help(tab_id);
                 self.page_fullscreen(tab_id, false, window, cx);
                 self.retire_document(tab_id, window, cx);
                 self.handoff_navigation(tab_id, &url);
@@ -6664,6 +6712,10 @@ impl BrowserApp {
                 op,
                 args,
             } => {
+                if let Some(op) = op.strip_prefix("help.") {
+                    self.handle_help(tab_id, &source_url, request_id, op, args, window, cx);
+                    return;
+                }
                 if let Some(op) = op.strip_prefix("canvas.handoff.") {
                     self.handle_handoff(tab_id, &source_url, request_id, op, args, window, cx);
                     return;
@@ -7555,6 +7607,15 @@ impl BrowserApp {
                                     })),
                             ),
                     )
+                    .child(
+                        Button::new("ntp-help")
+                            .small()
+                            .ghost()
+                            .icon(IconName::BookOpen)
+                            .label("Explore Ternlet Help")
+                            .tooltip("Read the guides and find keyboard shortcuts (F1)")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_help("", window, cx))),
+                    )
                     // Dismissible "Continue from Microsoft Edge" card
                     .when(show_edge_banner, |d| {
                         d.child(
@@ -7678,13 +7739,17 @@ impl BrowserApp {
                                     .gap_2()
                                     .children(tiles.into_iter().enumerate().map(|(ix, (title, url, tag))| {
                                         let nav_url = url.clone();
-                                        let host_label = url
+                                        let host_label = if webview_host::help::is_help(&url) {
+                                            "Ternlet Help".to_owned()
+                                        } else if webview_host::canvas::is_canvas(&url) || playground_server::is_alias(&url) {
+                                            "Built into Ternlet".to_owned()
+                                        } else {url
                                             .trim_start_matches("https://")
                                             .trim_start_matches("http://")
                                             .split('/')
                                             .next()
                                             .unwrap_or(&url)
-                                            .to_string();
+                                            .to_string()};
                                         div()
                                             .id(SharedString::from(format!("ntp-tile-{ix}")))
                                             .w(px(176.0))
@@ -8079,6 +8144,15 @@ impl BrowserApp {
                                 this.downloads_open = !this.downloads_open;
                                 cx.notify();
                             })),
+                    )
+                    .child(
+                        Button::new("btn-help")
+                            .small()
+                            .ghost()
+                            .icon(IconName::CircleQuestionMark)
+                            .accessibility_label("Ternlet Help")
+                            .tooltip("Ternlet Help (F1 for this task)")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_help("", window, cx))),
                     )
                     .child(
                         Button::new("btn-command-palette")
@@ -8805,6 +8879,16 @@ impl BrowserApp {
                     ))
                     .child(div().flex_1())
                     .child(
+                        Button::new("drawer-help")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::CircleQuestionMark)
+                            .tooltip("Learn about Page tools and Trace")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_help("webmcp/page-tools", window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new("drawer-rescan")
                             .xsmall()
                             .ghost()
@@ -8858,6 +8942,7 @@ impl BrowserApp {
                             .tooltip("Settings")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.settings_sheet_open = !this.settings_sheet_open;
+                                this.help_settings = None;
                                 cx.notify();
                             })),
                     ),
@@ -11345,7 +11430,17 @@ impl BrowserApp {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(body()),
+                        .child(body())
+                        .child(
+                            Button::new(("section-help", section as usize))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::BookOpen)
+                                .label("Learn more")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_help(help::settings_page(section), window, cx)
+                                })),
+                        ),
                 )
             })
     }
@@ -13074,7 +13169,9 @@ impl BrowserApp {
             .webview_host
             .as_ref()
             .is_some_and(|h| h.native_webmcp_flag_active());
-        let engine_label = if native_active {
+        let engine_label = if tab.is_some_and(|t| webview_host::help::is_help(&t.url)) {
+            "Offline handbook"
+        } else if native_active {
             "Native WebMCP"
         } else {
             "JS Shim"
@@ -13494,6 +13591,10 @@ impl BrowserApp {
                     PaletteAction::CheckForUpdates,
                 ),
                 (
+                    "Ternlet Help (F1)".to_string(), IconName::CircleQuestionMark,
+                    vec!["help","guide","documentation","manual"], PaletteAction::Help(String::new()),
+                ),
+                (
                     "Open Canvas".to_string(), IconName::Compass,
                     vec!["canvas","editor","build"], PaletteAction::Canvas("canvas"),
                 ),
@@ -13588,6 +13689,25 @@ impl BrowserApp {
             }
             command = command.group(group);
             action_matrix.push(actions);
+        }
+
+        // Keep a small, ranked group after ordinary commands. The palette
+        // does a second pass of string matching, so include the query itself.
+        let query = self.command_state.read(cx).query(cx);
+        if query.trim().len() >= 2 {
+            let text = query.trim().strip_prefix("help ").unwrap_or(query.trim());
+            let matches = ternlet_help::search(text);
+            let mut group = CommandGroup::new().label("Ternlet Help");
+            let mut actions = Vec::new();
+            for row in matches["results"].as_array().unwrap().iter().take(4) {
+                group = group.item(CommandItem::new().label(row["title"].as_str().unwrap().to_owned())
+                    .icon(IconName::BookOpen).keywords([query.to_string()]));
+                actions.push(PaletteAction::Help(row["id"].as_str().unwrap().to_owned()));
+            }
+            if !actions.is_empty() {
+                command = command.group(group);
+                action_matrix.push(actions);
+            }
         }
 
         command = command
@@ -13834,6 +13954,9 @@ impl Render for BrowserApp {
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 this.handle_shortcut(BrowserShortcut::Forward, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenHelp, window, cx| {
+                this.handle_shortcut(BrowserShortcut::Help, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleFullScreen, window, cx| {
                 this.handle_shortcut(BrowserShortcut::FullScreen, window, cx);
@@ -14300,6 +14423,7 @@ fn classify_ui_link(url: &str) -> UiLinkTarget {
         .unwrap_or_default();
     match scheme.as_str() {
         "http" | "https" => UiLinkTarget::InApp,
+        "ternlet" if ternlet_help::route(url).is_some_and(|id| id.is_empty() || ternlet_help::known(id.split('#').next().unwrap())) => UiLinkTarget::InApp,
         "mailto" | "tel" => UiLinkTarget::System,
         _ => UiLinkTarget::Ignore,
     }

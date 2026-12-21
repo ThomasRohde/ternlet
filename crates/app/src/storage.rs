@@ -11,7 +11,7 @@ pub use site_tools::ProfileTools;
 mod skills;
 pub use skills::{SiteSkillStore, site_skill_path_for_origin};
 
-pub const NEW_TAB_URL: &str = "ternlet://newtab";
+pub use ternlet_help::addresses::NEW_TAB as NEW_TAB_URL;
 
 /// Only rewrite the former Pages entry points. Keep queries and document fragments.
 pub fn moved_canvas_url(raw: &str) -> Option<String> {

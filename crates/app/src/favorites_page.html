@@ -317,7 +317,7 @@
       const dup = state.dupIds.has(b.id) ? `<span class="badge dup">duplicate</span>` : "";
       // Older profile records remain editable. Never turn unsupported
       // schemes or relative paths into executable links on the built-in page.
-      const link = /^(?:https?|file):\/\//i.test(b.url) || /^(?:ternlet|mcpbrowser):\/\/playground\/?$/i.test(b.url)
+      const link = /^(?:https?|file):\/\//i.test(b.url) || builtInLink(b.url)
         ? `<a href="${esc(b.url)}" class="open">${esc(b.title)}</a>`
         : `<span title="Edit the address to open this favorite">${esc(b.title)}</span>`;
       return `<tr data-id="${esc(b.id)}">
@@ -331,12 +331,17 @@
     }).join("");
   }
 
+  function builtInLink(url) {
+    return /^(?:ternlet|mcpbrowser):\/\/playground\/?$/i.test(url)
+      || /^ternlet:\/\/help(?:\/[a-z\d_/#-]*)?$/i.test(url);
+  }
+
   $("rows").addEventListener("click", async (e) => {
     const tr = e.target.closest("tr[data-id]");
     if (!tr) return;
     const id = tr.dataset.id;
     const b = state.all.find((x) => x.id === id);
-    if (e.target.classList.contains("open") && /^(?:ternlet|mcpbrowser):\/\/playground\/?$/i.test(b.url)) {
+    if (e.target.classList.contains("open") && builtInLink(b.url)) {
       e.preventDefault();
       await run("open", { id });
     } else if (e.target.classList.contains("sel")) {

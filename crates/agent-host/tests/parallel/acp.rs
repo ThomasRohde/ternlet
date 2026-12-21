@@ -82,10 +82,18 @@ fn actor() {
             Some("session/new") => {
                 let servers = request["params"]["mcpServers"].as_array().unwrap();
                 assert_eq!(servers.len(), 1);
-                assert_eq!(
-                    servers[0]["url"],
-                    std::env::var("TERNLET_TEST_AGENT_ENDPOINT").unwrap()
-                );
+                let expected = std::env::var("TERNLET_TEST_AGENT_ENDPOINT").unwrap();
+                if role.starts_with("help-") {
+                    // This is the public endpoint. A Help adapter must receive
+                    // its own per-turn channel and an empty working directory.
+                    assert_ne!(servers[0]["url"], expected);
+                    let cwd = std::path::Path::new(request["params"]["cwd"].as_str().unwrap());
+                    assert!(cwd.read_dir().unwrap().next().is_none());
+                    #[cfg(windows)]
+                    assert_eq!(cwd.canonicalize().unwrap(), std::env::current_dir().unwrap().canonicalize().unwrap());
+                } else {
+                    assert_eq!(servers[0]["url"], expected);
+                }
                 if role == "rejected" || role == "refreshed" {
                     if role == "rejected" {
                         // The parent enqueues a prompt before allowing the
@@ -104,6 +112,23 @@ fn actor() {
                 }
             }
             Some("session/prompt") => {
+                if role.starts_with("help-") {
+                    let parts = request["params"]["prompt"].as_array().unwrap();
+                    assert_eq!(parts.len(), 2);
+                    let instructions = parts[0]["text"].as_str().unwrap();
+                    assert!(instructions.contains("ternlet://help/"));
+                    assert!(!instructions.contains("private-fixture"));
+                    assert_eq!(parts[1]["text"], "permissions");
+                    if role == "help-permission" {
+                        question(49, &role);
+                    } else if role == "help-stall" {
+                        probe.write_all(&[2]).unwrap();
+                    } else {
+                        text(&role, "Help answer");
+                        emit(json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}}));
+                    }
+                    continue;
+                }
                 if role == "rejected" {
                     probe.write_all(&[2]).unwrap();
                     return;
@@ -303,6 +328,61 @@ async fn connected(listener: &TcpListener) -> TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
     assert_eq!(stream.read_u8().await.unwrap(), 1);
     stream
+}
+
+#[tokio::test]
+async fn help_adapter_is_isolated_rejects_independent_permissions_and_exits_on_stop() {
+    use agent_host::help::{Provider, Reply};
+    timeout(Duration::from_secs(20), async {
+        let (hub, mut commands) = start_mcp_hub().await.unwrap();
+        hub.update_snapshot(BrowserSnapshot {
+            active_title: "private-fixture".into(),
+            ..Default::default()
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for role in ["help-plain", "help-permission", "help-stall"] {
+            let custom = CustomAgentProfile {
+                command: std::env::current_exe().unwrap().to_string_lossy().to_string(),
+                args: format!("--exact {FIXTURE} --nocapture"),
+                env_lines: format!(
+                    "{PEER}={}\n{ROLE}={role}\nTERNLET_TEST_AGENT_ENDPOINT={}",
+                    listener.local_addr().unwrap().port(), hub.endpoint_url()
+                ),
+                system_context: "private-fixture".into(),
+                ..Default::default()
+            };
+            let provider = Provider {
+                kind: AgentKind::CustomAcp,
+                custom: Some(custom),
+                direct: None,
+                claude: Default::default(),
+                preferences: Default::default(),
+                model_tools: None,
+            };
+            let (tx, mut replies) = mpsc::channel(16);
+            let job = tokio::spawn(provider.ask(hub.clone(), "permissions".into(), tx));
+            let mut probe = connected(&listener).await;
+            match role {
+                "help-plain" => {
+                    assert!(matches!(replies.recv().await, Some(Reply::Delta(text)) if text == "Help answer"));
+                    assert!(matches!(replies.recv().await, Some(Reply::Done { sources, .. }) if !sources.is_empty()));
+                    job.await.unwrap();
+                }
+                "help-permission" => {
+                    assert!(matches!(replies.recv().await, Some(Reply::Error(text)) if text.contains("requested access")));
+                    job.await.unwrap();
+                }
+                _ => {
+                    assert_eq!(probe.read_u8().await.unwrap(), 2);
+                    job.abort();
+                    assert!(job.await.unwrap_err().is_cancelled());
+                }
+            }
+            exited(probe).await;
+            assert!(replies.recv().await.is_none());
+            assert!(commands.try_recv().is_err());
+        }
+    }).await.expect("Help ACP fixture stalled");
 }
 
 async fn exited(mut stream: TcpStream) {

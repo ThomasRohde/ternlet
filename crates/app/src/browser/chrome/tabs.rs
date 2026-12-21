@@ -141,6 +141,12 @@ impl BrowserApp {
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element();
         }
+        if webview_host::help::is_help(&tab.url) {
+            return Icon::new(IconName::BookOpen)
+                .size(px(15.))
+                .text_color(cx.theme().primary)
+                .into_any_element();
+        }
         if self.is_favorites_tab(tab) {
             return Icon::new(IconName::Star)
                 .size(px(15.))
@@ -216,6 +222,8 @@ impl BrowserApp {
             == playground_server::PLAYGROUND_ALIAS
         {
             "WebMCP Playground".into()
+        } else if webview_host::help::is_help(url) {
+            "Ternlet Help".into()
         } else if favorites::is_favorites_url(url, &self.favorites_base_url) {
             "Favorites".into()
         } else if webview_host::canvas::is_canvas(url) {

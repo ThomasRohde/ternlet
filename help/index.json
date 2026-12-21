@@ -1,0 +1,11 @@
+[
+  {"title":"Getting started","articles":["getting-started","getting-started/first-agent","getting-started/edge"]},
+  {"title":"Everyday browsing","articles":["browser/tabs","browser/favorites","browser/history","browser/downloads","browser/address-bar","browser/profiles","browser/local-files","browser/fullscreen","browser/command-palette","browser/settings"]},
+  {"title":"Working with agents","articles":["agents/setup","agents/providers","agents/conversations","agents/tab-context","agents/parallel-agents","agents/attachments","agents/documents","agents/folders","agents/generated-files","agents/prompts"]},
+  {"title":"Ternlet Canvas","articles":["canvas","canvas/first-canvas","canvas/editing","canvas/live-connections","canvas/install","canvas/sharing","canvas/examples"]},
+  {"title":"WebMCP and tools","articles":["webmcp","webmcp/page-tools","webmcp/custom-tools","webmcp/playground","webmcp/external-agents"]},
+  {"title":"Privacy and permissions","articles":["privacy","agents/permissions","agents/trust","agents/reviews","privacy/storage"]},
+  {"title":"Reference","articles":["shortcuts","reference/file-formats","reference/addresses"]},
+  {"title":"Troubleshooting","articles":["troubleshooting","troubleshooting/agents","troubleshooting/websites","troubleshooting/canvas","troubleshooting/files","troubleshooting/diagnostics"]},
+  {"title":"What’s new","articles":["whats-new"]}
+]

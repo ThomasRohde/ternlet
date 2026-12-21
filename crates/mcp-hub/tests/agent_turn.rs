@@ -13,6 +13,8 @@ use webmcp_protocol::{TabId, ToolContentBlock, ToolInvocationResult};
 
 #[path = "agent_turn/parallel.rs"]
 mod parallel;
+#[path = "agent_turn/help.rs"]
+mod help;
 #[path = "agent_turn/read_review.rs"]
 mod read_review;
 

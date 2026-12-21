@@ -11,7 +11,7 @@ use crate::settings::Bookmark;
 use crate::storage::HistoryEntry;
 
 /// Alias the user can type in the address bar.
-pub const FAVORITES_ALIAS: &str = "ternlet://favorites";
+pub use ternlet_help::addresses::FAVORITES as FAVORITES_ALIAS;
 /// Path of the page on the local playground server.
 pub const FAVORITES_PATH: &str = "/favorites";
 /// The page HTML (tools are registered in its script).
@@ -251,6 +251,9 @@ pub fn destination_key(url: &str) -> String {
 
 fn validate_url(url: &str) -> Result<String, String> {
     let u = url.trim();
+    if ternlet_help::route(u).is_some() {
+        return Ok(u.to_owned());
+    }
     if crate::playground_server::is_alias(u) {
         return Ok(crate::playground_server::PLAYGROUND_ALIAS.to_string());
     }

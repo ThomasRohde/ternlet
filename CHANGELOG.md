@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Open the offline Ternlet handbook from the toolbar, welcome screens or `ternlet://help`. Press F1 for a guide to the current task. Search from Help or Ctrl+K, bookmark guides and try examples.
+- Choose **Ask Ternlet** to send a question and matching guides to the selected provider. Embedded agents can also search and read the installed handbook.
+
 ## [1.23.2] - 2026-12-21
 
 ### Fixed

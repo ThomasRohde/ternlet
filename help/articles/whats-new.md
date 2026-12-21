@@ -1,0 +1,45 @@
+{"title":"What’s new in Ternlet","summary":"Explore recent releases and jump into a guide for each change.","keywords":["release notes","version","changes","changelog","updates","improvements","latest","new features","upgrade","what's new","release history","updated","update","releases"],"related":["getting-started","browser/settings","agents/permissions","shortcuts"]}
+
+Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
+
+## In this handbook
+
+Press `F1` for help with the current task, search the guides offline or [ask Ternlet a question](getting-started#ask-ternlet) using a configured provider. Use **Copy guide link** to share a topic with someone who has Ternlet Help.
+
+## 1.23.2 · Fullscreen and window placement
+
+Video and `F11` now use the entire display, including the space normally occupied by the agent panel. Each profile remembers its display, window position and maximized state. [Try fullscreen](browser/fullscreen).
+
+In trusted modeling apps, routine edits such as bevels and radial patterns can run without an extra approval. Ternlet still checks every command in the batch. [Review application trust](agents/trust).
+
+## 1.23.1 · Smoother long replies
+
+Typing stays responsive with **Page tools** open. Long agent replies take less work to display as they arrive, so you can scroll back or work on another draft. [Return to a conversation](agents/conversations).
+
+## 1.23.0 · More control over approvals
+
+Choose **Ask**, **Balanced**, **Trusted** or **Custom** beside the message box. Review recent decisions, revoke saved rules or allow eligible edits for just one task. [Choose a permission mode](agents/permissions).
+
+## 1.22.1 · Local files and agent attachments
+
+Open a local file with `Ctrl+O`, reload it on save, attach a screenshot or share a project folder. Agents can also create a deliverable in their own output folder. [Make a live HTML preview](agents/generated-files).
+
+## 1.21.0 · Light and dark Canvas designs
+
+Save independent palettes for the two appearances. Choose **Auto** to follow the browser. [Design for light and dark](canvas/editing#design-for-light-and-dark).
+
+## 1.20 · Canvas previews and Home
+
+Hide templates with **Customize Home** and capture saved canvas content through an agent. In 1.20.1, **Browser Designer** can preview a settings change with read-only access. [Explore the designs](canvas/examples).
+
+## 1.19.0 · Parallel Agents
+
+Give each tab its own conversation and draft. Use `Ctrl+Shift+K` to review progress, stop a task or respond to a waiting request. [Run two agents](agents/parallel-agents).
+
+## 1.18.0 · Tabs and favorites
+
+Search open and recently closed tabs with `Ctrl+Shift+A`. Press `Ctrl+D` to organize a favorite without leaving the current page. [Find and organize tabs](browser/tabs).
+
+## 1.16 and 1.17 · Canvas in the browser
+
+The built-in editor brought installable start pages, dashboards and sidebars. The next release added a way to open a saved web canvas as an editable built-in copy. [Move a canvas into Ternlet](canvas/sharing).

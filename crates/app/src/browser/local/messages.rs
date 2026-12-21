@@ -161,6 +161,10 @@ impl BrowserApp {
             tools: direct.then_some(groups.model_tools).flatten(),
         };
         let mut instructions = pending.instructions.trim().to_owned();
+        if use_tools && groups.browser {
+            instructions.push('\n');
+            instructions.push_str(mcp_hub::HELP_GUIDANCE);
+        }
         if s.kind == AgentKind::OpenAiCodex {
             instructions.push('\n');
             instructions.push_str(agent_host::CODEX_BROWSER_CONTEXT);

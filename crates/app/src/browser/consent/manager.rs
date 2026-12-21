@@ -37,6 +37,14 @@ impl BrowserApp {
         })
     }
 
+    pub(in crate::browser) fn permission_guide(&self) -> &'static str {
+        match self.centre.manager.as_ref().map(|panel| panel.section) {
+            Some(Section::Rules) => "agents/trust",
+            Some(Section::Activity) => "agents/reviews",
+            Some(Section::Access) | None => "agents/permissions",
+        }
+    }
+
     pub(in crate::browser) fn open_permission_manager(
         &mut self,
         win: &mut Window,
@@ -390,6 +398,17 @@ impl BrowserApp {
                             .font_semibold()
                             .text_sm()
                             .child("Agent permissions"),
+                    )
+                    .child(
+                        Button::new("permissions-help")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::CircleQuestionMark)
+                            .accessibility_label("Help for this permissions page")
+                            .tooltip("Learn about this permissions page")
+                            .on_click(cx.listener(|app, _, win, cx| {
+                                app.open_help(app.permission_guide(), win, cx)
+                            })),
                     )
                     .child(
                         Button::new("close-permissions")

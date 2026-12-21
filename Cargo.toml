@@ -8,6 +8,7 @@ members = [
     "crates/mcp-hub",
     "crates/agent-host",
     "crates/app",
+    "crates/ternlet-help",
     "crates/documents",
     "crates/workspace-files",
 ]
@@ -18,6 +19,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+ternlet-help = { path = "crates/ternlet-help" }
 agent-client-protocol = { version = "5.9.0", features = ["process"] }
 anyhow = "1.0"
 axum = "0.8"

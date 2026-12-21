@@ -4472,6 +4472,7 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "ternlet-help",
  "tokio",
  "tracing",
  "uuid",
@@ -7259,6 +7260,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ternlet-documents",
+ "ternlet-help",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -7283,6 +7285,15 @@ dependencies = [
  "serde_json",
  "windows 0.62.2",
  "zip",
+]
+
+[[package]]
+name = "ternlet-help"
+version = "1.23.2"
+dependencies = [
+ "markdown",
+ "serde_json",
+ "strsim",
 ]
 
 [[package]]
@@ -8291,6 +8302,7 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "ternlet-help",
  "tokio",
  "tracing",
  "url",

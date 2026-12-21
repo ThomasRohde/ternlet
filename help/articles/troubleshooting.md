@@ -1,0 +1,23 @@
+{"title":"Troubleshoot Ternlet","summary":"Find a fix by symptom and get back to the page or task you were using.","keywords":["stuck","problem","error","missing","recover","broken","troubleshooting","help","support"],"related":["troubleshooting/agents","troubleshooting/websites","troubleshooting/canvas","troubleshooting/files"]}
+
+Start with the part of Ternlet where the problem appeared. Before refreshing a page or restarting, save open work and check whether an interrupted action has already taken effect.
+
+## Choose a symptom
+
+- [The agent won’t connect, respond or stop asking for approval](troubleshooting/agents).
+- [A website has missing tools, a stale result or a loading problem](troubleshooting/websites).
+- [A canvas is missing, disconnected or showing an older design](troubleshooting/canvas).
+- [A file won’t open, attach or refresh](troubleshooting/files).
+- [A tab or draft disappeared](browser/history) or [a conversation needs restoring](agents/conversations).
+
+## Bring the controls back
+
+If the page fills the entire display, leave video fullscreen and press `F11` if needed. If only the agent panel is missing, press `Ctrl+B`. For the tool drawer, press `Ctrl+Shift+I`. If text looks too large or small, press `Ctrl+0` on that tab.
+
+## Find an answer offline
+
+The Help search works without an agent. If **Ask Ternlet** is unavailable, you can still open a guide from `Ctrl+K` or enter `ternlet://help` in the address bar. InPrivate browsing keeps provider questions disabled in Help.
+
+## If the issue continues
+
+Check the installed version under **Settings → Software Updates**. For a repeatable problem, [collect a short diagnostic report](troubleshooting/diagnostics) with the steps you took and what appeared.

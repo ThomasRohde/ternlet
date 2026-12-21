@@ -12,6 +12,7 @@ chrono.workspace = true
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ternlet-help = { path = "../ternlet-help" }
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

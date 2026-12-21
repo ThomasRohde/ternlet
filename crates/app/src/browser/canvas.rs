@@ -32,7 +32,7 @@ pub(super) fn slot_url(slot: &str) -> String {
 
 pub(super) fn address(url: &str) -> String {
     if webview_host::canvas::is_canvas(url) {
-        url.replacen(webview_host::canvas::CANVAS, "ternlet://canvas", 1)
+        url.replacen(webview_host::canvas::CANVAS, ternlet_help::addresses::CANVAS, 1)
     } else {
         url.to_string()
     }
@@ -235,7 +235,7 @@ impl BrowserApp {
                 "product":"Ternlet", "version":env!("CARGO_PKG_VERSION"),
                 "topics":["settings","workspace","agents","tasks","tools","canvas"],
                 "workspace":{"tabs":tabs.len(), "exposure":policy.label(),"private":"unavailable"},
-                "canvas":{"status":"supported","open":"ternlet://canvas","environment":environment.map(CanvasEnvironment::describe),
+                "canvas":{"status":"supported","open":ternlet_help::addresses::CANVAS,"environment":environment.map(CanvasEnvironment::describe),
                     "surfaces":["newTab","dashboard","sidebar"]},
                 "next":"Use topic canvas to build a live document. Use topic settings with preview for a read-only comparison. Never request credentials."
             }),

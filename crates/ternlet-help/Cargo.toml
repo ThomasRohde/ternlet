@@ -1,0 +1,13 @@
+[package]
+name = "ternlet-help"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+strsim = "0.11"
+
+[build-dependencies]
+markdown = "1.0"
+serde_json.workspace = true

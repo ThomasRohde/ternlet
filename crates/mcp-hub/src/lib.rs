@@ -2,6 +2,8 @@
 //! to both embedded agents and external MCP clients (e.g., Antigravity, Claude Desktop).
 
 mod discovery;
+mod help;
+pub use help::GUIDANCE as HELP_GUIDANCE;
 mod output;
 mod private_tools;
 pub use private_tools::{AgentTools, RichReply, page_observes_arguments};
@@ -245,6 +247,9 @@ impl McpCommand {
 }
 
 struct SharedHubState {
+    /// Ask Ternlet's channel stays restricted for its entire lifetime,
+    /// independent of the mutable browser session policy and snapshot.
+    help_only: bool,
     tool_policy: RwLock<AgentTools>,
     read_reviews: read_review::Reviews,
     agent: Option<tokio::sync::watch::Sender<turn::Gate>>,
@@ -482,6 +487,7 @@ pub async fn start_mcp_hub() -> Result<(McpHubHandle, mpsc::UnboundedReceiver<Mc
     let handoff_token = load_or_create_handoff_token();
 
     let shared = Arc::new(SharedHubState {
+        help_only: false,
         tool_policy: Default::default(),
         read_reviews: Default::default(),
         agent: None,
@@ -982,8 +988,10 @@ impl ServerHandler for McpHubHandler {
         let mut cfg = ServerConfig::default();
         cfg.capabilities = capabilities;
         cfg.server_info = info;
-        cfg.instructions = Some(if self.shared.agent.is_some() {
-            "The active tab is the working tab for this turn. It stays selected for your calls while the user browses. Use browser_get_page_info for registrations, permissions, Canvas environment and site skills. Use browser_list_tabs and explicit tabId or tabN__tool for other authorized tabs. Never assume a different tab is available. For live Canvas work read canvas_context.environment first. After offering handoff end this turn and continue only on a fresh turn in the built-in tab.".into()
+        cfg.instructions = Some(if self.shared.help_only {
+            help::GUIDANCE.into()
+        } else if self.shared.agent.is_some() {
+            format!("The active tab is the working tab for this turn. It stays selected for your calls while the user browses. Use browser_get_page_info for registrations, permissions, Canvas environment and site skills. Use browser_list_tabs and explicit tabId or tabN__tool for other authorized tabs. Never assume a different tab is available. For live Canvas work read canvas_context.environment first. After offering handoff end this turn and continue only on a fresh turn in the built-in tab. {}", help::GUIDANCE)
         } else {
             "Connected to Ternlet (Microsoft Edge WebView2). \
              Use `browser_get_page_info` to see the active webpage, toolHint, active native or custom WebMCP tools and hasSiteSkill. Check site permissions before proposing custom tools. For connected Canvas work check canvas_context.environment first. Browser tools do not imply native bindings. After handoff rediscover tools and read fresh context in the built-in tab. Use \
@@ -1173,6 +1181,9 @@ async fn route_tool(
     name: &str,
     args: Value,
 ) -> Result<ToolOutput, String> {
+    if shared.help_only || name.starts_with("ternlet_help_") {
+        return help::execute(shared, name, args);
+    }
     if private_tools::reserved(name) {
         return private_tools::execute(shared, name, args).await;
     }
