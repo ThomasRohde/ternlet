@@ -5,13 +5,13 @@ Press `Ctrl+K` and search for the provider name to select it in the current tab.
 ## Installed agents
 
 - **OpenAI Codex** can connect through `codex-acp` or the Codex command-line program.
-- **Claude Code** can use `claude-agent-acp` or the installed Claude command-line program.
+- **Claude Code** can use `claude-agent-acp` or the installed Claude command-line program. With both installed, the adapter runs your installed Claude Code, so its version decides which models you can pick. If a new model is missing, update Claude Code and reconnect.
 - **Antigravity**, **GitHub Copilot** and **Gemini CLI** use their installed programs in ACP mode. ACP is the protocol Ternlet uses to exchange messages and tool requests with an external agent. Check whether your version and account support that connection.
 
 ## Connect directly to a model
 
 1. Open **Settings → Agent Profiles & External MCP Bridge**.
-2. Under **Direct API & Custom ACP**, choose **Use Claude** for the native Claude preset or enter the base URL for an OpenAI-compatible service. A local Ollama example is `http://localhost:11434/v1`.
+2. Under **Direct API & Custom ACP**, choose **Use Claude** for the native Claude preset, which fills in Opus 5.6, or enter the base URL for an OpenAI-compatible service. A local Ollama example is `http://localhost:11434/v1`.
 3. Enter a model available on that endpoint. If the service requires a key, enter it in the designated field. Choose **Save**.
 4. Return to a regular tab and choose **Use Direct LLM API** in `Ctrl+K`. Check **Tools** for **Vision** and **Model tools**. Enable only capabilities the model and endpoint accept.
 

@@ -19,7 +19,7 @@ The following results are from a test of the Ternlet agent host on 20 December 2
 | --- | --- | --- |
 | OpenAI Codex with ACP | `codex-acp` 2.1.1 and Codex CLI 0.178.0 | Live pass with negotiated ACP image blocks |
 | OpenAI Codex CLI | 0.178.0 | Live pass with `exec --image` |
-| Claude Code with ACP | `claude-agent-acp` 0.88.0 and Claude Code 2.1.353 | Live pass with negotiated ACP image blocks |
+| Claude Code with ACP | `claude-agent-acp` 0.88.0 and its bundled Claude Code 2.1.293 | Live pass with negotiated ACP image blocks |
 | Claude Code CLI | 2.1.353 | Live pass with stream JSON image blocks |
 | Antigravity | `agy` 1.5.18 | Live pass over ACP with the stdio MCP bridge configured |
 | GitHub Copilot CLI | 1.0.39 | Advertised image support. The default model request failed. The session confirmed a switch to `gpt-5.3-codex`, then reported a usage limit. Image interpretation is unverified. |

@@ -1702,7 +1702,11 @@ fn build_acp_config(
 
     let resolved = resolve_cli_command(bin_name)
         .with_context(|| format!("Could not find '{bin_name}' in PATH"))?;
-    Ok(wrap_windows_acp_command(&resolved, args))
+    let mut config = wrap_windows_acp_command(&resolved, args);
+    if kind == AgentKind::ClaudeCode && let Some(bin) = claude_cli::adapter_override() {
+        config = config.env(claude_cli::EXECUTABLE_VAR, bin.to_string_lossy());
+    }
+    Ok(config)
 }
 
 fn wrap_windows_acp_command(resolved: &PathBuf, mut args: Vec<String>) -> AcpAgentConfig {

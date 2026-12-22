@@ -15,13 +15,15 @@ use crate::{
 };
 
 /// Default Claude model for the Direct API agent.
-pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-6";
 /// Default base URL for the Claude API.
 pub const DEFAULT_CLAUDE_BASE_URL: &str = "https://api.anthropic.com/v1";
 
 const API_VERSION: &str = "2026-10-21";
 /// Server-side refusal fallbacks (`fallbacks: "default"`).
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// Lets a request choose what happens to thinking that no longer matches its history.
+const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// Streaming gives room for long answers without HTTP timeouts.
 const MAX_TOKENS: u32 = 64_000;
 /// Upper bound on model round trips for one user prompt.
@@ -102,11 +104,11 @@ pub fn claude_tools(specs: Vec<mcp_hub::EffectiveToolSpec>) -> Vec<Value> {
 /// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 pub fn supports_server_fallback(model: &str) -> bool {
     const PREFIXES: [&str; 5] = [
-        "claude-fable-5-2",
-        "claude-fable-5-1",
-        "claude-opus-5-5",
+        "claude-fable-5",
+        "claude-mythos-5",
         "claude-opus-5",
         "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
     ];
     PREFIXES.iter().any(|p| model.starts_with(p))
 }
@@ -155,6 +157,30 @@ pub fn build_request_body(model: &str, tools: &[Value], messages: &[Value]) -> V
         body["tools"] = Value::Array(tools.to_vec());
     }
     body
+}
+
+/// Let a turn continue after its tool list changed.
+///
+/// Newer models tie each thinking block to the tools it was produced with, and reject the
+/// replayed block with a 400 once they differ. Page tools change on navigation, so ask the
+/// API to leave out the outdated thinking. Only for turns whose tools did change: thinking
+/// is worth keeping otherwise.
+fn drop_outdated_thinking(body: &mut Value) {
+    if let Some(thinking) = body.get_mut("thinking") {
+        thinking["block_binding"] = json!({ "prefix_mismatch_behavior": "drop_block" });
+    }
+}
+
+/// Value of the `anthropic-beta` header for the beta fields that `body` uses.
+fn beta_header(body: &Value) -> Option<String> {
+    let mut betas = Vec::new();
+    if body.get("fallbacks").is_some() {
+        betas.push(FALLBACK_BETA);
+    }
+    if body.pointer("/thinking/block_binding").is_some() {
+        betas.push(THINKING_BINDING_BETA);
+    }
+    (!betas.is_empty()).then(|| betas.join(","))
 }
 
 /// Content to append to the history for an assistant turn.
@@ -511,8 +537,8 @@ async fn run_step(
             .post(endpoint)
             .header("anthropic-version", API_VERSION)
             .json(body);
-        if body.get("fallbacks").is_some() {
-            req = req.header("anthropic-beta", FALLBACK_BETA);
+        if let Some(betas) = beta_header(body) {
+            req = req.header("anthropic-beta", betas);
         }
         if let Some(key) = api_key {
             req = req.header("x-api-key", key);
@@ -675,13 +701,22 @@ pub(crate) fn spawn_claude_api_session(
             messages.push(json!({"role":"user","content":message.content(Format::Claude)}));
 
             let mut stop_reason = "MaxSteps".to_string();
+            // Only text is kept between turns, so thinking never outlives this turn.
+            let mut last_tools: Option<Vec<Value>> = None;
+            let mut tools_changed = false;
             'steps: for _ in 0..MAX_STEPS {
                 let tools = if capabilities.tools {
                     claude_tools(mcp_hub.list_effective_tools())
                 } else {
                     Vec::new()
                 };
-                let body = build_request_body(&model, &tools, &messages);
+                let mut body = build_request_body(&model, &tools, &messages);
+                // Stays on for the rest of the turn: the older blocks remain in its history.
+                tools_changed |= last_tools.as_ref().is_some_and(|last| *last != tools);
+                last_tools = Some(tools);
+                if tools_changed {
+                    drop_outdated_thinking(&mut body);
+                }
                 let msg = match run_step(
                     &client,
                     &endpoint,
@@ -940,8 +975,8 @@ mod tests {
 
     #[test]
     fn request_body_has_current_defaults() {
-        let body = build_request_body(
-            "claude-opus-5-5",
+        let mut body = build_request_body(
+            DEFAULT_CLAUDE_MODEL,
             &[],
             &[json!({"role":"user","content":"hi"})],
         );
@@ -951,10 +986,24 @@ mod tests {
         assert!(body.get("tools").is_none());
         assert!(body.get("temperature").is_none());
         assert_eq!(body["fallbacks"], "default");
+        assert_eq!(beta_header(&body).as_deref(), Some(FALLBACK_BETA));
+        drop_outdated_thinking(&mut body);
+        assert_eq!(body["thinking"]["type"], "adaptive");
+        assert_eq!(
+            beta_header(&body),
+            Some(format!("{FALLBACK_BETA},{THINKING_BINDING_BETA}"))
+        );
 
-        let old = build_request_body("claude-haiku-4-5", &[], &[]);
+        let mut old = build_request_body("claude-haiku-4-5", &[], &[]);
         assert!(old.get("thinking").is_none());
         assert!(old.get("fallbacks").is_none());
+        drop_outdated_thinking(&mut old);
+        assert!(old.get("thinking").is_none());
+        assert_eq!(beta_header(&old), None);
+        for model in ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5"] {
+            assert!(supports_server_fallback(model), "{model}");
+        }
+        assert!(!supports_server_fallback("claude-sonnet-5"));
         assert!(supports_adaptive_thinking("claude-opus-4-8"));
         assert!(!supports_adaptive_thinking("claude-opus-4-5"));
         assert!(supports_adaptive_thinking("claude-haiku-5-5"));

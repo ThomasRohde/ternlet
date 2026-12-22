@@ -385,16 +385,17 @@ async fn claude_round_trip() {
     let (hub, mut cmds) = start_mcp_hub().await.unwrap();
     let channel = hub.agent_channel().unwrap();
     let name = "ternlet_local_inspect";
-    channel.configure_tools(AgentTools {
+    let tools = |description: &str| AgentTools {
         sensitive: true,
         browser: false,
         websites: false,
         local: vec![EffectiveToolSpec {
             name: name.into(),
-            description: "Fixture".into(),
+            description: description.into(),
             parameters: json!({"type":"object"}),
         }],
-    });
+    };
+    channel.configure_tools(tools("Fixture"));
     channel.publish(BrowserSnapshot::default());
     let (handle, mut events) = anthropic::spawn_claude_api_session(
         DirectApiConfig {
@@ -417,6 +418,7 @@ async fn claude_round_trip() {
     let call = json!({"type":"tool_use","id":"a","name":name,"input":{}});
     let initial = claude_exchange(&server, call.clone(), "tool_use").await;
     assert_eq!(initial["tools"][0]["name"], name);
+    assert!(initial["thinking"].get("block_binding").is_none());
     assert_eq!(
         initial["messages"][0]["content"][7]["source"]["data"],
         STANDARD.encode(sample_image())
@@ -427,6 +429,8 @@ async fn claude_round_trip() {
     let McpCommand::LocalTool { response_tx, .. } = *command else {
         panic!("expected local tool")
     };
+    // Like a navigation, the call changes the tools for the rest of the turn.
+    channel.configure_tools(tools("Changed"));
     response_tx
         .send(Ok((
             "image result".into(),
@@ -434,6 +438,11 @@ async fn claude_round_trip() {
         )))
         .unwrap();
     let next = claude_exchange(&server, json!({"type":"text","text":"done"}), "end_turn").await;
+    assert_eq!(next["tools"][0]["description"], "Changed");
+    assert_eq!(
+        next["thinking"]["block_binding"]["prefix_mismatch_behavior"],
+        "drop_block"
+    );
     let result = &next["messages"][2]["content"][0];
     assert_eq!(result["type"], "tool_result");
     assert_eq!(result["tool_use_id"], "a");
@@ -451,6 +460,7 @@ async fn claude_round_trip() {
     handle.send_bound_message(no_tools, channel.hub()).unwrap();
     let last = claude_exchange(&server, call, "tool_use").await;
     assert!(last.get("tools").is_none());
+    assert!(last["thinking"].get("block_binding").is_none());
     assert!(!last.to_string().contains("base64"));
     assert!(!last.to_string().contains("confidential"));
     assert!(

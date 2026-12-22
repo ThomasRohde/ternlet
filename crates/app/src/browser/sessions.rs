@@ -237,7 +237,7 @@ impl AgentSession {
             });
         let direct_model = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("e.g. claude-sonnet-5-5, qwen3:8b")
+                .placeholder("e.g. claude-sonnet-5-6, qwen3:8b")
                 .default_value(
                     saved
                         .direct_model

@@ -33,7 +33,8 @@ async fn live_claude_picker_before_first_prompt() {
         for role in [SessionSelectorRole::Model, SessionSelectorRole::ThinkingLevel] {
             let entries = menu.selectors();
             let selector = entries.iter().find(|s| s.role == role).expect("picker before first prompt");
-            eprintln!("Pass {pass}, {role:?}: {} choices", selector.choices.len());
+            let names: Vec<_> = selector.choices.iter().map(|c| c.name.as_str()).collect();
+            eprintln!("Pass {pass}, {role:?}: {names:?}");
             assert!(selector.current_name().is_some());
         }
         if pass == 1 {

@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.5] - 2026-12-22
+
+### Changed
+
+- **Use Claude** in the Direct API settings now fills in Opus 5.6. Models you already saved stay as they are. Opus 5.6 is unavailable to organizations with zero data retention; enter `claude-opus-5-5` there.
+
+### Fixed
+
+- Direct Claude API chats keep going when a page's tools change partway through a turn, for example after navigation. Newer models such as Opus 5.6 can reject the next request otherwise.
+- A safety refusal from Sonnet 5.6 over the Direct Claude API now tries Anthropic's recommended fallback model, as other current models do.
+- Claude Code now offers the models your installed version supports, such as Opus 5.6, when you use `claude-agent-acp`. Ternlet points the adapter at your installed Claude Code instead of the older copy bundled with the adapter. Set `CLAUDE_CODE_EXECUTABLE` to choose another one.
+
 ## [1.26.4] - 2026-12-21
 
 ### Added

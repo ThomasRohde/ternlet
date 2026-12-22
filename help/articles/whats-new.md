@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.5 · New Claude models
+
+With `claude-agent-acp` installed, the [Claude Code agent](agents/providers#installed-agents) now runs your installed Claude Code instead of the adapter’s older copy. Models your version supports, such as Opus 5.6, appear in the model menu. If a new model is missing, update Claude Code and reconnect.
+
+For a [direct Claude connection](agents/providers#connect-directly-to-a-model), **Use Claude** now fills in Opus 5.6. Models you already saved stay as they are. Chats also keep going when a page’s tools change partway through a turn, for example after navigation.
+
 ## 1.26.4 · Read stories beside the discussion
 
 The [HN · Story Reader](extensions#read-the-main-article) extension opens public article text beside the Hacker News feed. Switch between **Story** and **Discussion**, adjust text size or choose **Focus**. For a page that needs a sign-in or scripts, choose **Open original**.

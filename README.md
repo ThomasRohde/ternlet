@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.26.4](https://img.shields.io/badge/Version-1.26.4-22C55E)](#windows-installer--release)
+[![Version 1.26.5](https://img.shields.io/badge/Version-1.26.5-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -203,7 +203,7 @@ When you start a chat, Ternlet checks the saved model against the agent’s curr
 | **GitHub Copilot** | Native ACP (`copilot --acp`) | Connects automatically to the local MCP hub |
 | **Claude Code** | `claude-agent-acp` (ACP) or direct `claude -p --input-format stream-json --output-format stream-json --mcp-config` | Uses your Claude subscription. The CLI mode resumes the conversation with a fresh browser connection per turn, streams text live, and has saved Model & Effort pickers. Limited to the Ternlet tools: no shell, file edits or other MCP servers |
 | **OpenAI Codex** | `codex-acp` (ACP) or direct `codex exec --json` | Multi-turn `resume` support with MCP server config |
-| **Direct LLM API** | In-process tool loop: native Claude Messages API when the base URL is `https://api.anthropic.com/v1`, else OpenAI-compatible `/v1/chat/completions` | Claude (default `claude-opus-5-5`, key from Settings or `ANTHROPIC_API_KEY`): streamed text and thinking summaries, adaptive thinking, prompt caching, refusal fallbacks, retries. Also works with Gemini, OpenAI, OpenRouter, or local Ollama |
+| **Direct LLM API** | In-process tool loop: native Claude Messages API when the base URL is `https://api.anthropic.com/v1`, else OpenAI-compatible `/v1/chat/completions` | Claude (default `claude-opus-5-6`, key from Settings or `ANTHROPIC_API_KEY`): streamed text and thinking summaries, adaptive thinking, prompt caching, refusal fallbacks, retries. Also works with Gemini, OpenAI, OpenRouter, or local Ollama |
 | **Custom ACP** | User-configured executable, args, env & extra system context | Bring any ACP-compatible agent binary |
 
 Direct API reads `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` only for their respective HTTPS origins on the standard port (`api.anthropic.com`, `api.openai.com` and `generativelanguage.googleapis.com`). Changing the server origin clears the previous key in Settings. For other servers, enter a key explicitly if required and use the final endpoint URL. Direct API does not follow redirects.
@@ -240,6 +240,10 @@ The first time you open a profile after upgrading, Ternlet automatically splits 
 `browser_capture_screenshot` can send an inline PNG to MCP clients unless they pass `{"includeImage":false}`. In agent chat, a Direct API model with image input enabled can inspect the screenshot. Text-only models receive the available text information. See [provider support](docs/agent-provider-support.md).
 
 On built-in Canvas, use [`canvas_capture`](docs/canvas/webmcp.md) for a PNG of saved content in the editor or Present. Pass an element ID to check a single block. Live browser data stays private. Use `canvas_inspect` with `{"literal":true,"query":"**"}` to find markers in authored fields. Before proposing edits, check `canvas_edit` in validate mode for rendered text and Markdown warnings.
+
+### Using Claude Code
+
+Ternlet prefers `claude-agent-acp` and points it at your installed Claude Code, so the model list follows the version you have. Set `CLAUDE_CODE_EXECUTABLE` to an absolute path to the native executable to override discovery. Without a native Claude Code install, the adapter uses its bundled copy.
 
 ### Using Codex
 
