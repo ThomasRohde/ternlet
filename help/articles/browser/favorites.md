@@ -8,6 +8,7 @@ Closing the editor keeps the newly saved page. Choose **Delete favorite** to rem
 
 Press `Ctrl+Shift+B` to show or hide the favorites bar. The **»** button opens items that don’t fit. **All favorites** searches the entire collection by name, address or folder.
 
+- Hover over a favorite to see its name and address. Move the pointer into the page to dismiss the tooltip.
 - Drag a favorite to the insertion line to reorder it. You can also drag a link onto the bar to save it.
 - Right-click an item and choose **Remove from bar** to keep it in your collection without displaying it.
 - Hold `Ctrl` while clicking to open a link in the background. Hold `Shift` to open it and switch to it.

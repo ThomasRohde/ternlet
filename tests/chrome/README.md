@@ -46,7 +46,8 @@ Start the preview. The harbour page is served by `fixture.mjs`. Hide the side pa
 3. Type in **Notes for tomorrow**. Move the tab, including near a scrolling edge. The notes and page token should stay intact. Click **Protect edits**, switch tabs and close the original from its context menu. Cancel the page’s own prompt. Check the note again, then repeat and accept. Use `Ctrl+Shift+T` to reopen the URL. The new page will have a new token.
 4. Use **Download** to start a 256 KiB test file. Once Ternlet reports it in progress, try closing the source tab. Cancel the warning. Check the download finishes. **Play tone** starts a quiet continuous tone until Stop or navigation. Test mute from an inactive tab without changing system volume.
 5. Check site information on **Redirect**, **Slow**, a regular HTTPS site, a certificate error, the built-in Canvas tab and the Favorites page. Switch tabs with a popup open. Old details should disappear.
-6. Close Ternlet, run the launcher again and compare the saved favorites, pin order, page order and selection.
+6. Click a tab and move straight down across a favorite into the page. Stop there for a second. No tooltip should appear. Repeat, pausing over the favorite until its name and address appear. Move directly into the page and check that the tooltip disappears without moving back up.
+7. Close Ternlet, run the launcher again and compare the saved favorites, pin order, page order and selection.
 
 ### Cross-application OLE
 

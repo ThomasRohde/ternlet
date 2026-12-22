@@ -2,6 +2,10 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.6 · Favorites tooltips
+
+After selecting a tab, you can move straight across the [favorites bar](browser/favorites#keep-bookmarks-on-the-bar) into the page without leaving a tooltip behind.
+
 ## 1.26.5 · New Claude models
 
 With `claude-agent-acp` installed, the [Claude Code agent](agents/providers#installed-agents) now runs your installed Claude Code instead of the adapter’s older copy. Models your version supports, such as Opus 5.6, appear in the model menu. If a new model is missing, update Claude Code and reconnect.

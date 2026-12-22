@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.6] - 2026-12-22
+
+### Fixed
+
+- Favorites bar tooltips now disappear when the pointer enters the page. Moving quickly from a tab across the bar no longer leaves a tooltip over the page.
+
 ## [1.26.5] - 2026-12-22
 
 ### Changed

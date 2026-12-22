@@ -239,6 +239,13 @@ impl BrowserApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // Crossing into WebView2's child HWND can leave the last GPUI mouse
+        // position on a favorite. Windows refreshes the window hover state
+        // without a final move over the bar. Drop the timer or visible hint
+        // before computing the page cutout for this frame.
+        if !window.is_window_hovered() {
+            self.chrome.hint = None;
+        }
         let view = window.viewport_size();
         let width = f32::from(view.width);
         let height = f32::from(view.height);
