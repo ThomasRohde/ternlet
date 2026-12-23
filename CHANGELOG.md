@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.27.1] - 2026-12-23
+
 ### Changed
 
 - Agents get guidance to send dependent page edits one at a time, or in one batch call when the page has a batch tool. The browser can't tell which calls depend on each other.
