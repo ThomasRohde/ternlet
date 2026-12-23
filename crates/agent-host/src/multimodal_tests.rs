@@ -590,7 +590,7 @@ async fn live_vision() -> Result<()> {
             AgentPreferences::default(),
         ),
         "claude-cli" => claude_cli::spawn_claude_cli_session(
-            channel.hub().endpoint_url().into(),
+            channel.hub(),
             cwd,
             ClaudeCliOptions::default(),
         ),

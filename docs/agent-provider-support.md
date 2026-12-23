@@ -39,7 +39,7 @@ A provider can support the transport but still refuse a request because of the s
 
 **Codex CLI.** The selected model's [catalog entry](https://learn.chatgpt.com/docs/app-server) supplies `inputModalities`. Older listed entries that omit that field use the documented text and image default. A missing catalog, missing model or malformed modalities leave images disabled. The CLI's [image flag](https://developers.openai.com/codex/cli/reference/) takes a filename. Ternlet creates a new, randomly named temporary file per image and passes only those staging names to the local executable. Windows uses [delete on close](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew), so the files disappear after the last handle closes, including on failure or cancellation.
 
-**Claude Code CLI.** [Stream JSON input](https://code.claude.com/docs/en/cli-reference) sends text and base64 image blocks over standard input. The Ternlet launcher keeps Claude Code's built-in tools disabled.
+**Claude Code CLI.** [Stream JSON input](https://code.claude.com/docs/en/cli-reference) sends text and base64 image blocks over standard input. The Ternlet launcher enables only web search and reviewed web fetch from Claude Code's built-in tools.
 
 **Direct API.** For common model families at recognized official endpoints, Ternlet supplies a starting image setting. An arbitrary compatible server starts with image input disabled, even if the configured model name is familiar. Tool calling defaults on to preserve existing Direct API profiles. The settings are independent. With tools off, the host omits the schema and rejects unsolicited calls. Text-only requests still use plain string content.
 

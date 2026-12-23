@@ -26,6 +26,8 @@ Open **Manage permissions… → Access**. Select **Use defaults** to remove a c
 
 ## Why am I being asked to approve this?
 
+A **Provider request** titled **Fetch** means Claude Code wants to [read a web page directly](agents/providers#search-the-web-with-claude-code). It asks each time, in every mode. Its web searches run without a question, also in **Do not trust**.
+
 Open **Manage permissions… → Activity** for agent decisions. If **Send arguments** appears on follow-ups, the chat has handled local information. You can [allow one tool for the chat](agents/reviews) or choose [YOLO for this app and chat](agents/trust). Both can send local data without another prompt.
 
 For **Run saved JavaScript** in a reader, see [how to open the main article](extensions#read-the-main-article).

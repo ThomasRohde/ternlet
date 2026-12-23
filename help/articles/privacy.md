@@ -23,6 +23,10 @@ Choosing **Send question** in [Ask Ternlet](getting-started#ask-ternlet) sends t
 
 After handling local information, a chat normally asks before sending arguments to websites, including trusted apps. [Always · chat](agents/reviews) and [YOLO](agents/trust) can send data from this chat, including information shared later, without another prompt. Start a fresh chat for unrelated work.
 
+## Web search with Claude Code
+
+Claude Code can [search the web](agents/providers#search-the-web-with-claude-code) without asking, including after it reads a page or file. The query goes to Anthropic. Ternlet tells the agent to keep page and file content out of queries unless you ask for it, but does not check them. A direct page fetch always asks you first and shows the address.
+
 ## Extension panels
 
 When you ask an agent to [build an extension](extensions/build), it can inspect the page through its permitted browser tools. **Edit with agent** lets the selected conversation inspect the extension’s source. The authoring tool can test a disconnected draft without reading the installed panel’s saved data.
