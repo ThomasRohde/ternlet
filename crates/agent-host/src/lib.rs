@@ -590,7 +590,7 @@ pub fn spawn_agent_session_with_options(
     // Claude Code: prefer `claude-agent-acp` if installed, else direct CLI stream-json runner.
     if kind.uses_claude_cli() {
         return claude_cli::spawn_claude_cli_session(
-            mcp_endpoint_url,
+            mcp_hub,
             cwd,
             claude_cli.unwrap_or_default(),
         );
@@ -806,7 +806,7 @@ pub fn spawn_agent_session_with_options(
                         "ACP".to_string()
                     };
                     if kind == AgentKind::ClaudeCode {
-                        new_session = new_session.meta(claude_acp_browser_only_meta());
+                        new_session = new_session.meta(claude_acp_meta(!mcp_hub.is_help_only()));
                     }
 
                     let session_resp = connection
@@ -1070,18 +1070,46 @@ pub fn spawn_agent_session_with_options(
     Ok((handle, ev_rx))
 }
 
-/// Claude Code CLI flags that keep the embedded agent on the Ternlet tools only:
-/// no built-in tools (shell, file edits, file reads), no MCP servers from the user's own
-/// config, and the Ternlet tools pre-approved so print mode does not deny them.
+const WEB_SEARCH: &str = "WebSearch";
+const WEB_FETCH: &str = "WebFetch";
+
+/// Added to Claude Code's system prompt with the web tools. One line, see `BROWSER_GUIDANCE`.
+const WEB_GUIDANCE: &str = "For public information outside the open tabs you can use WebSearch \
+and WebFetch. The user reviews every WebFetch. If one is declined, do not retry it. Never put \
+page content, file content or personal data in a search query or a fetched URL unless the user \
+asks you to.";
+
+/// An explicit ask rule outranks allow rules in the user's own Claude settings, the
+/// documentation sites Claude Code approves by itself, and its automatic modes.
+fn claude_web_settings() -> Value {
+    serde_json::json!({ "permissions": { "ask": [WEB_FETCH] } })
+}
+
+/// Claude Code CLI flags that limit the embedded agent to the Ternlet tools and, with `web`,
+/// to web search and reviewed web fetches. No shell, no file tools and no MCP servers from the
+/// user's own config. The Ternlet tools are pre-approved so print mode does not deny them.
 /// Mutating page tools still go through the browser's own approval cards.
-fn claude_cli_browser_only_args() -> Vec<String> {
-    vec![
-        "--tools".to_string(),
-        String::new(),
-        "--strict-mcp-config".to_string(),
-        "--allowedTools".to_string(),
-        "mcp__ternlet".to_string(),
-    ]
+fn claude_cli_tool_args(web: bool) -> Vec<String> {
+    let mut args = vec!["--strict-mcp-config".to_string(), "--tools".to_string()];
+    if web {
+        args.extend([
+            format!("{WEB_SEARCH},{WEB_FETCH}"),
+            "--allowedTools".to_string(),
+            format!("mcp__ternlet,{WEB_SEARCH}"),
+            "--settings".to_string(),
+            claude_web_settings().to_string(),
+            // Send permission questions to the host as stream-json control requests.
+            "--permission-prompt-tool".to_string(),
+            "stdio".to_string(),
+        ]);
+    } else {
+        args.extend([
+            String::new(),
+            "--allowedTools".to_string(),
+            "mcp__ternlet".to_string(),
+        ]);
+    }
+    args
 }
 
 const CLI_DEFAULT: &str = "default";
@@ -1142,18 +1170,27 @@ fn claude_cli_model_args(model: &str, effort: &str) -> Vec<String> {
     args
 }
 
-/// `_meta` for `session/new` on `claude-agent-acp`: no built-in tools, so the ACP session
-/// can only use the Ternlet MCP server, and no bypass-permissions mode.
-fn claude_acp_browser_only_meta() -> serde_json::Map<String, Value> {
+/// `_meta` for `session/new` on `claude-agent-acp`: the same limits as `claude_cli_tool_args`,
+/// and no bypass-permissions mode.
+fn claude_acp_meta(web: bool) -> serde_json::Map<String, Value> {
+    let mut options = serde_json::json!({
+        "tools": [],
+        "strictMcpConfig": true,
+        "allowDangerouslySkipPermissions": false
+    });
     let mut meta = serde_json::Map::new();
+    if web {
+        options["tools"] = serde_json::json!([WEB_SEARCH, WEB_FETCH]);
+        options["allowedTools"] = serde_json::json!([WEB_SEARCH]);
+        options["settings"] = claude_web_settings();
+        meta.insert(
+            "systemPrompt".to_string(),
+            serde_json::json!({ "append": WEB_GUIDANCE }),
+        );
+    }
     meta.insert(
         "claudeCode".to_string(),
-        serde_json::json!({
-            "options": {
-                "tools": [],
-                "allowDangerouslySkipPermissions": false
-            }
-        }),
+        serde_json::json!({ "options": options }),
     );
     meta
 }
@@ -2656,8 +2693,6 @@ mod tests {
         parse_claude_stream_event(&claude_ev, &tx, &mut sid, &mut got_text, &mut streamed);
         assert!(rx.try_recv().is_err());
 
-        let meta = claude_acp_browser_only_meta();
-        assert_eq!(meta["claudeCode"]["options"]["tools"], serde_json::json!([]));
         assert!(claude_cli_model_args("default", "default").is_empty());
         assert_eq!(
             claude_cli_model_args("opus", "xhigh"),
@@ -2671,10 +2706,6 @@ mod tests {
         assert!(!opts.apply("other", "x"));
         assert!(!opts.apply("model", "claude-opus-5-5[1m]"));
         assert_eq!((opts.model.as_str(), opts.effort.as_str()), ("default", "low"));
-        let cli = claude_cli_browser_only_args();
-        assert!(!cli.iter().any(|a| a == "bypassPermissions"));
-        assert!(cli.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
-
         let mut tid = None;
         let mut got_codex = CodexTurn::default();
         parse_codex_jsonl_event(
@@ -2694,6 +2725,43 @@ mod tests {
             &mut got_codex,
         );
         assert!(matches!(rx.try_recv(), Ok(AgentEvent::TextDelta(t)) if t == "Hello from Codex"));
+    }
+
+    #[test]
+    fn claude_gets_web_search_and_a_reviewed_fetch_but_no_other_builtin_tool() {
+        let ask = serde_json::json!({ "permissions": { "ask": ["WebFetch"] } });
+        let meta = claude_acp_meta(true);
+        let options = &meta["claudeCode"]["options"];
+        assert_eq!(options["tools"], serde_json::json!(["WebSearch", "WebFetch"]));
+        assert_eq!(options["allowedTools"], serde_json::json!(["WebSearch"]));
+        assert_eq!(options["settings"], ask);
+        assert_eq!(options["strictMcpConfig"], true);
+        assert_eq!(options["allowDangerouslySkipPermissions"], false);
+        assert_eq!(meta["systemPrompt"]["append"], WEB_GUIDANCE);
+
+        let cli = claude_cli_tool_args(true);
+        let value = |flag: &str| {
+            let at = cli.iter().position(|a| a == flag).expect(flag);
+            cli[at + 1].as_str()
+        };
+        assert_eq!(value("--tools"), "WebSearch,WebFetch");
+        assert_eq!(value("--allowedTools"), "mcp__ternlet,WebSearch");
+        assert_eq!(serde_json::from_str::<Value>(value("--settings")).unwrap(), ask);
+        assert_eq!(value("--permission-prompt-tool"), "stdio");
+        assert!(cli.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!cli.iter().any(|a| a == "bypassPermissions"));
+    }
+
+    #[test]
+    fn claude_help_sessions_have_no_web_tools() {
+        let meta = claude_acp_meta(false);
+        let options = &meta["claudeCode"]["options"];
+        assert_eq!(options["tools"], serde_json::json!([]));
+        assert_eq!(options["strictMcpConfig"], true);
+        assert!(options.get("allowedTools").is_none());
+        let cli = claude_cli_tool_args(false);
+        assert!(cli.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
+        assert!(!cli.iter().any(|a| a.contains("Web") || a == "--permission-prompt-tool"));
     }
 
     #[test]

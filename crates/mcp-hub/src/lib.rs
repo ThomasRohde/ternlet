@@ -339,6 +339,11 @@ impl McpHubHandle {
     }
 
     /// Current wait for a new approval on this channel. None disables expiry.
+    /// Ask Ternlet sessions may only read the bundled handbook.
+    pub fn is_help_only(&self) -> bool {
+        self.shared.help_only
+    }
+
     pub fn approval_timeout(&self) -> Option<Duration> {
         let secs = self.shared.approval_timeout_secs.load(Ordering::Relaxed);
         (secs != 0).then(|| Duration::from_secs(secs))

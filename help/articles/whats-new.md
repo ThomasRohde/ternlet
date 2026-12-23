@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.27.0 · Web search for Claude Code
+
+[Claude Code](agents/providers#search-the-web-with-claude-code) can now search the web without using your tab. When it wants to fetch a page directly, a card shows the full address so you can choose **Allow once** or **Deny**. The card appears in every permission mode, including **YOLO**.
+
+Claude Code still has no shell or file tools of its own. With `claude-agent-acp`, it also no longer loads MCP servers from your own Claude configuration.
+
 ## 1.26.7 · Antigravity 1.6.2 & Turbo mode
 
 [Antigravity](agents/providers#installed-agents) now verifies `agy 1.6.2` HTTP MCP tool calls cleanly so Ternlet’s **Balanced** rules and **[YOLO](agents/trust#use-yolo-for-one-app-and-chat)** shield work without duplicate provider approval cards.

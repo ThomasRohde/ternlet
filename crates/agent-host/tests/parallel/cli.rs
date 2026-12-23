@@ -6,9 +6,19 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 
 const CLAUDE: &str = r#"@echo off
-set /p ignored=
+setlocal EnableDelayedExpansion
+set /p line=
+if not "!line:fetch-fixture=!"=="!line!" goto fetch
 echo {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"claude"}}}
 echo {"type":"result","session_id":"fixture-id","usage":{"input_tokens":11,"output_tokens":5},"total_cost_usd":0.02}
+exit /b 0
+:fetch
+echo {"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"WebFetch","tool_use_id":"t1","input":{"url":"https://example.com/","prompt":"x"}}}
+set /p reply=
+set verdict=declined
+if not "!reply:updatedInput=!"=="!reply!" set verdict=approved
+echo {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"!verdict!"}}}
+echo {"type":"result","session_id":"fixture-id"}
 "#;
 
 const CODEX: &str = r#"@echo off
@@ -136,6 +146,29 @@ async fn concurrent_cli_shims_report_separate_usage_and_rotate_turn_streams() {
                 assert_eq!(text, provider);
                 assert_eq!(usage, [(input, output, cost)]);
             }
+        }
+        // Claude Code waits on its input stream until the web fetch is reviewed.
+        for approve in [true, false] {
+            let (_cap, mut events) = send(&hub, &claude, "fetch-fixture");
+            let mut text = String::new();
+            loop {
+                match events.recv().await.expect("turn ended without completion") {
+                    AgentEvent::Permission { request, reply } => {
+                        assert_eq!(request.title, "Fetch https://example.com/");
+                        let answer = if approve {
+                            request.allow_once()
+                        } else {
+                            request.reject_once()
+                        };
+                        reply.send(answer).unwrap();
+                    }
+                    AgentEvent::TextDelta(value) => text += &value,
+                    AgentEvent::TurnCompleted { .. } => break,
+                    AgentEvent::Status(_) | AgentEvent::Usage { .. } => {}
+                    other => panic!("unexpected event {other:?}"),
+                }
+            }
+            assert_eq!(text, if approve { "approved" } else { "declined" });
         }
         // A failed prompt may already have reached the CLI's own session
         // storage. The next turn must not resume that partial transcript.

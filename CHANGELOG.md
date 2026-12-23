@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-23
+
+### Added
+
+- Claude Code in the agent panel can search the web and fetch web pages, with `claude-agent-acp` and with the Claude command-line program. Each fetch shows a card with the full address. The card also appears in YOLO, and when your own Claude settings allow web fetch. Search queries go out without a card.
+
+### Fixed
+
+- With `claude-agent-acp`, Claude Code no longer loads MCP servers from your own Claude configuration. Only the Ternlet tools, web search and web fetch are available. The command-line mode already worked this way.
+
 ## [1.26.7] - 2026-12-23
 
 ### Added

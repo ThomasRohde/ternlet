@@ -28,6 +28,6 @@ To allow the app’s current website tools and eligible saved read scripts, sele
 
 ## Recognize other questions
 
-A **Continue** prompt after navigation asks whether the task can work at its new destination. A subsequent action there can need a separate decision. A **Provider request** comes from the external agent, whose controls and durations may differ.
+A **Continue** prompt after navigation asks whether the task can work at its new destination. A subsequent action there can need a separate decision. A **Provider request** comes from the external agent, whose controls and durations may differ. For a **Fetch** request from Claude Code, read the whole address. Text after `?` can carry information from your page or files.
 
 Open **Manage permissions… → Activity** for recent explanations. A permission decision tells you whether a call could run. Check its result to see whether it succeeded.

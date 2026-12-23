@@ -10,7 +10,7 @@
 
 Built with **Rust**, **GPUI + `gpui-kit` 1.0**, and **Microsoft Edge WebView2** (reusing the system Evergreen runtime — no bundled Chromium).
 
-[![Version 1.26.7](https://img.shields.io/badge/Version-1.26.7-22C55E)](#windows-installer--release)
+[![Version 1.27.0](https://img.shields.io/badge/Version-1.27.0-22C55E)](#windows-installer--release)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#windows-installer--release)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](#building-from-source)
 [![GPUI + gpui-kit](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit%201.0-3B82F6)](#architecture)
@@ -201,7 +201,7 @@ When you start a chat, Ternlet checks the saved model against the agent’s curr
 |---|---|---|
 | **Antigravity** | Native ACP (`agy acp --stdio`) + `--mcp-stdio-bridge` | Live Model, Thinking Level & Mode dropdowns inside the composer |
 | **GitHub Copilot** | Native ACP (`copilot --acp`) | Connects automatically to the local MCP hub |
-| **Claude Code** | `claude-agent-acp` (ACP) or direct `claude -p --input-format stream-json --output-format stream-json --mcp-config` | Uses your Claude subscription. The CLI mode resumes the conversation with a fresh browser connection per turn, streams text live, and has saved Model & Effort pickers. Limited to the Ternlet tools: no shell, file edits or other MCP servers |
+| **Claude Code** | `claude-agent-acp` (ACP) or direct `claude -p --input-format stream-json --output-format stream-json --mcp-config` | Uses your Claude subscription. The CLI mode resumes the conversation with a fresh browser connection per turn, streams text live, and has saved Model & Effort pickers. Limited to the Ternlet tools, web search and web fetch. Each web fetch asks you first. No shell, file tools or other MCP servers |
 | **OpenAI Codex** | `codex-acp` (ACP) or direct `codex exec --json` | Multi-turn `resume` support with MCP server config |
 | **Direct LLM API** | In-process tool loop: native Claude Messages API when the base URL is `https://api.anthropic.com/v1`, else OpenAI-compatible `/v1/chat/completions` | Claude (default `claude-opus-5-6`, key from Settings or `ANTHROPIC_API_KEY`): streamed text and thinking summaries, adaptive thinking, prompt caching, refusal fallbacks, retries. Also works with Gemini, OpenAI, OpenRouter, or local Ollama |
 | **Custom ACP** | User-configured executable, args, env & extra system context | Bring any ACP-compatible agent binary |
@@ -244,6 +244,8 @@ On built-in Canvas, use [`canvas_capture`](docs/canvas/webmcp.md) for a PNG of s
 ### Using Claude Code
 
 Ternlet prefers `claude-agent-acp` and points it at your installed Claude Code, so the model list follows the version you have. Set `CLAUDE_CODE_EXECUTABLE` to an absolute path to the native executable to override discovery. Without a native Claude Code install, the adapter uses its bundled copy.
+
+Claude Code can search the web by itself. When it wants to fetch a page directly, a **Provider request** card shows the full address, also in **YOLO** and even if your own Claude settings allow web fetch. Search queries go out without a card. Shell, file tools and the MCP servers from your Claude configuration stay off.
 
 ### Using Codex
 
