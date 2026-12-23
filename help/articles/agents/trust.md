@@ -1,4 +1,4 @@
-{"title":"Choose how much to trust a site","summary":"Let an agent make a series of routine edits in an application you know, then narrow or revoke access.","keywords":["repeated approvals","trust for browser session","revoke","website","application scope","saved rules","editing","Kinetic Studio","YOLO mode","turn off YOLO","Antigravity"],"related":["agents/permissions","agents/reviews","privacy","webmcp/page-tools"]}
+{"title":"Choose how much to trust a site","summary":"Let an agent make a series of routine edits in an application you know, then narrow or revoke access.","keywords":["repeated approvals","trust for browser session","revoke","website","application scope","saved rules","editing","Kinetic Studio","YOLO mode","turn off YOLO","Antigravity","Turbo","Turbo mode"],"related":["agents/permissions","agents/reviews","privacy","webmcp/page-tools"]}
 
 Use the shield in the agent panel or an installed site extension to switch between **Do not trust**, **Balanced** and **YOLO**.
 
@@ -14,7 +14,7 @@ For routine edits in Balanced, open a familiar app and choose **Manage permissio
 
 YOLO covers the app’s current website tools across follow-up prompts, including [supported saved read scripts](extensions#read-the-main-article). They can send local information, delete data or publish changes without another review. For one tool, consider [Always · chat](agents/reviews) instead.
 
-The grant ends when the live conversation, document or registered tool set changes. Blocks, website confirmations and provider requests still apply. YOLO gives no extra access to files, clipboard, navigation, form submissions or code installation.
+The grant ends when the live conversation, document or registered tool set changes. Blocks, website confirmations and provider requests still apply. YOLO gives no extra access to files, clipboard, navigation, form submissions or code installation. For Antigravity’s own provider-side prompts (such as its shell and file tools), use **Turbo (skip provider prompts)** in the model menu for that live chat instead.
 
 ## End or narrow trust
 

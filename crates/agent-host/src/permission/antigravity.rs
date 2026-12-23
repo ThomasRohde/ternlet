@@ -1,6 +1,7 @@
-//! Antigravity 1.5.18 emits a tool_call, a pending tool_call_update, then a
-//! request_permission for one ACP ID. This is a one-way handoff to Ternlet's
-//! private MCP transport. No authorization survives into tools/call.
+//! Antigravity emits a tool_call, a pending tool_call_update, then a
+//! request_permission for one ACP ID (direct `mcp_<server>_<tool>` in 1.5.18,
+//! and `call_mcp_tool` wrapper in 1.6.2). This is a one-way handoff to
+//! Ternlet's private MCP transport. No authorization survives into tools/call.
 use super::{AgentKind, Kind, RequestPermissionRequest};
 use agent_client_protocol::v1::schema::{
     Implementation, SessionUpdate, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolKind,
@@ -15,6 +16,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
+const SUPPORTED_VERSIONS: &[&str] = &["1.5.18", "1.6.2"];
+
 pub(crate) struct Antigravity {
     server: String,
     hub: McpHubHandle,
@@ -23,8 +26,8 @@ pub(crate) struct Antigravity {
 }
 
 impl Antigravity {
-    /// Called only when registering our own stdio bridge in session/new.
-    /// No PATH shim, custom ACP command, HTTP endpoint or public MCP server.
+    /// Called only when registering our own private loopback MCP server in
+    /// session/new. No PATH shim, custom ACP command, or public MCP server.
     pub(crate) fn bind(
         provider: AgentKind,
         executable: &Path,
@@ -33,7 +36,10 @@ impl Antigravity {
     ) -> Option<Self> {
         if !cfg!(windows)
             || provider != AgentKind::Antigravity
-            || !info.is_some_and(|i| i.name == "Antigravity ACP Server" && i.version == "1.5.18")
+            || !info.is_some_and(|i| {
+                i.name == "Antigravity ACP Server"
+                    && SUPPORTED_VERSIONS.contains(&i.version.as_str())
+            })
             || !private_bridge(hub)
         {
             return None;
@@ -107,10 +113,11 @@ impl Antigravity {
 }
 
 fn private_bridge(hub: &McpHubHandle) -> bool {
-    let Some((_, token)) = hub.endpoint_url().split_once("/mcp/") else {
+    let Some((prefix, token)) = hub.endpoint_url().split_once("/mcp/") else {
         return false;
     };
-    hub.handoff_url().is_empty()
+    prefix.starts_with("http://127.0.0.1:")
+        && hub.handoff_url().is_empty()
         && token.len() == 32
         && hub.stdio_bridge_addr().split_once('/').map(|(_, key)| key) == Some(token)
 }
@@ -176,6 +183,8 @@ struct Calls {
 struct Candidate {
     tool: String,
     name: String,
+    title: String,
+    kind: ToolKind,
     input: Value,
     pending: bool,
 }
@@ -184,14 +193,73 @@ impl Candidate {
     fn matches(&self, update: &ToolCallUpdate) -> bool {
         let f = &update.fields;
         f.status == Some(ToolCallStatus::Pending)
-            && f.kind == Some(ToolKind::Other)
+            && f.kind == Some(self.kind)
             && f.name.as_ref() == Some(&self.name)
             && f.raw_input.as_ref() == Some(&self.input)
-            && f.title.as_deref().and_then(|s| s.strip_prefix("Run ")) == Some(&self.name)
+            && f.title.as_deref() == Some(self.title.as_str())
             && update.meta.is_none()
             && f.content.is_none()
             && f.locations.is_none()
             && f.raw_output.is_none()
+    }
+}
+
+fn valid_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool.len() <= 128
+        && tool
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn has_shell_like_key(args: &serde_json::Map<String, Value>) -> bool {
+    args.keys().any(|k| {
+        matches!(
+            k.to_ascii_lowercase().as_str(),
+            "command"
+                | "cmd"
+                | "shell"
+                | "executable"
+                | "argv"
+                | "terminal"
+                | "terminalid"
+                | "cwd"
+        )
+    })
+}
+
+/// Extract the verified tool name and argument object from either:
+/// - Antigravity 1.5.18 direct MCP calls (`kind: Other`, `name: "mcp_<server>_<tool>"`, `title: "Run <name>"`)
+/// - Antigravity 1.6.2 lazy MCP calls (`kind: Execute`, `name: "call_mcp_tool"`, `title: "MCP Tool <tool>"`,
+///   `rawInput: {ServerName: <server>, ToolName: <tool>, Arguments?: {...}}`)
+fn extract_tool<'a>(
+    server: &str,
+    kind: ToolKind,
+    name: &'a str,
+    title: &str,
+    obj: &'a serde_json::Map<String, Value>,
+) -> Option<(&'a str, Option<&'a serde_json::Map<String, Value>>)> {
+    match kind {
+        ToolKind::Other => {
+            let tool = name.strip_prefix(&format!("mcp_{server}_"))?;
+            (title.strip_prefix("Run ") == Some(name)).then_some((tool, Some(obj)))
+        }
+        ToolKind::Execute if name == "call_mcp_tool" => {
+            if obj.get("ServerName").and_then(Value::as_str) != Some(server) {
+                return None;
+            }
+            let tool = obj.get("ToolName").and_then(Value::as_str)?;
+            if title.strip_prefix("MCP Tool ") != Some(tool) {
+                return None;
+            }
+            let args = match obj.get("Arguments") {
+                Some(Value::Object(args)) if obj.len() == 3 => Some(args),
+                None if obj.len() == 2 => None,
+                _ => return None,
+            };
+            Some((tool, args))
+        }
+        _ => None,
     }
 }
 
@@ -210,7 +278,6 @@ impl Calls {
                 self.pending.remove(id);
                 if !self.first_use(id)
                     || self.pending.len() >= 16
-                    || call.kind != ToolKind::Other
                     || call.status != ToolCallStatus::InProgress
                     || call.meta.is_some()
                     || !call.locations.is_empty()
@@ -219,32 +286,16 @@ impl Calls {
                 {
                     return;
                 }
-                let (Some(name), Some(input @ Value::Object(args))) = (&call.name, &call.raw_input)
+                let (Some(name), Some(input @ Value::Object(obj))) = (&call.name, &call.raw_input)
                 else {
                     return;
                 };
-                let Some(tool) = name.strip_prefix(&format!("mcp_{server}_")) else {
+                let Some((tool, args)) = extract_tool(server, call.kind, name, &call.title, obj)
+                else {
                     return;
                 };
-                if tool.is_empty()
-                    || tool.len() > 128
-                    || !tool
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-                    || call.title.strip_prefix("Run ") != Some(name)
-                    || args.keys().any(|k| {
-                        matches!(
-                            k.to_ascii_lowercase().as_str(),
-                            "command"
-                                | "cmd"
-                                | "shell"
-                                | "executable"
-                                | "argv"
-                                | "terminal"
-                                | "terminalid"
-                                | "cwd"
-                        )
-                    })
+                if !valid_tool_name(tool)
+                    || args.is_some_and(has_shell_like_key)
                     || input.to_string().len() > 512 * 1024
                 {
                     return;
@@ -253,6 +304,8 @@ impl Calls {
                     id.clone(),
                     Candidate {
                         name: name.clone(),
+                        title: call.title.clone(),
+                        kind: call.kind,
                         input: input.clone(),
                         tool: tool.to_owned(),
                         pending: false,

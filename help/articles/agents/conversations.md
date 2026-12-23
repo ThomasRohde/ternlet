@@ -16,7 +16,7 @@ Start a new chat when switching to an unrelated subject. A conversation can incl
 
 ## Resume with the right context
 
-A restored transcript can start a fresh provider session. Recent messages from the same site may be included when you reconnect. Restate any essential details and check that the right page is open. Share folders and live documents again if needed.
+A restored transcript can start a fresh provider session. Recent messages from the same site may be included when you reconnect. Restate any essential details and check that the right page is open. Share folders, live documents and live chat permissions such as **YOLO** or Antigravity **Turbo** again if needed.
 
 A disconnected provider can leave the conversation and draft available. To change the idle timeout, open **Settings → Parallel Agents**.
 

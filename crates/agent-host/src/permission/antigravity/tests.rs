@@ -268,3 +268,143 @@ async fn handoff_requires_an_advertised_private_tool_and_expires_at_end_of_turn(
     .unwrap();
     assert_eq!(agy.take(&revoked), None);
 }
+
+// Wire shapes from the disposable agy 1.6.2 HTTP MCP probe (`call_mcp_tool`).
+fn lazy_frames(
+    id: &str,
+    server: &str,
+    tool: &str,
+    args: Option<Value>,
+) -> (SessionUpdate, SessionUpdate, RequestPermissionRequest) {
+    let mut input = json!({
+        "ServerName": server,
+        "ToolName": tool,
+    });
+    if let Some(a) = args {
+        input["Arguments"] = a;
+    }
+    let mut call = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": id,
+        "kind": "execute",
+        "name": "call_mcp_tool",
+        "title": format!("MCP Tool {tool}"),
+        "status": "in_progress",
+        "rawInput": input,
+        "args": input,
+    });
+    let started = serde_json::from_value(call.clone()).unwrap();
+    call["sessionUpdate"] = json!("tool_call_update");
+    call["status"] = json!("pending");
+    let pending = serde_json::from_value(call.clone()).unwrap();
+    let request = serde_json::from_value(json!({
+        "sessionId": "fixture",
+        "toolCall": call,
+        "options": [
+            {"optionId": "allow", "kind": "allow_once", "name": "Allow"},
+            {"optionId": "deny", "kind": "reject_once", "name": "Deny"}
+        ]
+    }))
+    .unwrap();
+    (started, pending, request)
+}
+
+#[tokio::test]
+async fn antigravity_1_6_2_call_mcp_tool_correlates_and_rewrites_display_name() {
+    let (public, _) = mcp_hub::start_mcp_hub().await.unwrap();
+    let channel = public.agent_channel().unwrap();
+    channel.publish(Default::default());
+    let temp = tempfile::tempdir().unwrap();
+    let agy = Antigravity {
+        server: SERVER.into(),
+        hub: channel.hub(),
+        settings: temp.path().join("settings.json"),
+        calls: Mutex::default(),
+    };
+
+    // With Arguments object
+    let (mut a, mut b, r) = lazy_frames(
+        "lazy-1",
+        SERVER,
+        "browser_list_tabs",
+        Some(json!({"topic": "geometry"})),
+    );
+    agy.observe(&mut a);
+    let SessionUpdate::ToolCall(card) = a else {
+        panic!("expected ToolCall");
+    };
+    assert_eq!(card.name.as_deref(), Some("mcp_ternlet_browser_list_tabs"));
+    assert_eq!(card.title, "Run mcp_ternlet_browser_list_tabs");
+    agy.observe(&mut b);
+    assert_eq!(agy.take(&r).as_deref(), Some("browser_list_tabs"));
+    assert_eq!(agy.take(&r), None);
+
+    // Without Arguments field (zero-arg tool)
+    let (mut a, mut b, r) = lazy_frames("lazy-2", SERVER, "browser_list_tabs", None);
+    agy.observe(&mut a);
+    agy.observe(&mut b);
+    assert_eq!(agy.take(&r).as_deref(), Some("browser_list_tabs"));
+}
+
+#[test]
+fn antigravity_1_6_2_call_mcp_tool_rejects_mismatched_or_smuggled_fields() {
+    // Wrong server name
+    let mut calls = Calls::default();
+    let (a, b, r) = lazy_frames("s1", "other_server", "studio_describe", Some(json!({})));
+    calls.observe(SERVER, &a);
+    calls.observe(SERVER, &b);
+    assert_eq!(calls.take(&r), None);
+
+    // Shell-like key inside Arguments
+    let (a, b, r) = lazy_frames(
+        "s2",
+        SERVER,
+        "studio_describe",
+        Some(json!({"command": "whoami"})),
+    );
+    calls.observe(SERVER, &a);
+    calls.observe(SERVER, &b);
+    assert_eq!(calls.take(&r), None);
+
+    // Extra top-level key in rawInput
+    let (mut a, mut b, mut r) = lazy_frames("s3", SERVER, "studio_describe", Some(json!({})));
+    if let SessionUpdate::ToolCall(tc) = &mut a {
+        tc.raw_input.as_mut().unwrap()["Extra"] = json!(true);
+    }
+    if let SessionUpdate::ToolCallUpdate(u) = &mut b {
+        u.fields.raw_input.as_mut().unwrap()["Extra"] = json!(true);
+    }
+    r.tool_call.fields.raw_input.as_mut().unwrap()["Extra"] = json!(true);
+    calls.observe(SERVER, &a);
+    calls.observe(SERVER, &b);
+    assert_eq!(calls.take(&r), None);
+
+    // Mutated Arguments between tool_call and request_permission
+    let (a, b, mut r) = lazy_frames(
+        "s4",
+        SERVER,
+        "studio_describe",
+        Some(json!({"topic": "geometry"})),
+    );
+    calls.observe(SERVER, &a);
+    calls.observe(SERVER, &b);
+    r.tool_call.fields.raw_input = Some(json!({
+        "ServerName": SERVER,
+        "ToolName": "studio_describe",
+        "Arguments": {"topic": "other"}
+    }));
+    assert_eq!(calls.take(&r), None);
+
+    // Wrong ToolKind (Other instead of Execute for call_mcp_tool)
+    let (mut a, mut b, mut r) = lazy_frames("s5", SERVER, "studio_describe", Some(json!({})));
+    if let SessionUpdate::ToolCall(tc) = &mut a {
+        tc.kind = ToolKind::Other;
+    }
+    if let SessionUpdate::ToolCallUpdate(u) = &mut b {
+        u.fields.kind = Some(ToolKind::Other);
+    }
+    r.tool_call.fields.kind = Some(ToolKind::Other);
+    calls.observe(SERVER, &a);
+    calls.observe(SERVER, &b);
+    assert_eq!(calls.take(&r), None);
+}
