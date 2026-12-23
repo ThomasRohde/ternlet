@@ -583,6 +583,7 @@ impl BrowserApp {
             session.permissions.clear();
         }
         self.pending_approvals.clear();
+        self.queued_calls.clear();
     }
 
     pub(super) fn clear_archived_chats(&mut self, cx: &mut Context<Self>) {

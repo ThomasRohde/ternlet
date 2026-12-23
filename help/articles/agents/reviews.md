@@ -9,6 +9,8 @@ Press `Ctrl+I` to reach a waiting review. For a request in another conversation,
 3. Check what information would leave your device. A search address or website tool can contain data from a local document.
 4. Choose **Deny** or **Allow once**. Use `Tab` and `Enter` to move through options with the keyboard.
 
+If another tool is still running in that tab, the approved call waits for it. Ternlet checks the page and the tool again before it starts. If either changed, the call does not run and the agent has to ask again.
+
 ## Decide how long
 
 On an ordinary website review, **Always** saves permission for this agent to use this tool for the same kind of action in this app. **Allow reads** or **Allow edits** offers more choices. Check whether the option covers one tool or the application’s registered tools.

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Agents get guidance to send dependent page edits one at a time, or in one batch call when the page has a batch tool. The browser can't tell which calls depend on each other.
+
+### Fixed
+
+- When an agent sends several page tool calls at once, Ternlet now runs them in order in each tab. Before, it refused every call after the first with "Another tool is still running". Up to 32 calls can wait in a tab. Ternlet checks access, the page and the tool again before each one starts. Stop, navigation and closing the tab cancel the waiting calls.
+
 ## [1.27.0] - 2026-12-23
 
 ### Added

@@ -115,6 +115,7 @@ impl BrowserApp {
             };
             self.handle_mcp_command(cmd, window, cx);
         }
+        self.schedule_queued_calls(cx);
         if let Err(message) = self.start_permitted(id, window, cx) {
             self.fail_agent(id, message, window, cx);
         }

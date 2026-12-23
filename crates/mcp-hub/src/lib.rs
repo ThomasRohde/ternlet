@@ -292,6 +292,13 @@ async fn await_with_approval_timeout<T>(
     }
 }
 
+/// The browser queues page tools per tab. Only the agent knows which calls
+/// depend on each other. One line, because CLI shims end a command at a newline.
+pub const CALL_ORDER_GUIDANCE: &str = "Each tab runs one page tool at a time and queues the rest, \
+so send only independent calls together. If a call needs the result of an earlier one, such as an \
+edit that must name the latest revision, wait for that result or put the edits in one batch call \
+if the page has a batch tool.";
+
 /// Lightweight OpenAI-compatible tool spec for Direct LLM API callers.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EffectiveToolSpec {
@@ -996,16 +1003,15 @@ impl ServerHandler for McpHubHandler {
         cfg.instructions = Some(if self.shared.help_only {
             help::GUIDANCE.into()
         } else if self.shared.agent.is_some() {
-            format!("The active tab is the working tab for this turn. It stays selected for your calls while the user browses. Use browser_get_page_info for registrations, permissions, Canvas environment and site skills. Use browser_list_tabs and explicit tabId or tabN__tool for other authorized tabs. Never assume a different tab is available. For live Canvas work read canvas_context.environment first. After offering handoff end this turn and continue only on a fresh turn in the built-in tab. {}", help::GUIDANCE)
+            format!("The active tab is the working tab for this turn. It stays selected for your calls while the user browses. Use browser_get_page_info for registrations, permissions, Canvas environment and site skills. Use browser_list_tabs and explicit tabId or tabN__tool for other authorized tabs. Never assume a different tab is available. For live Canvas work read canvas_context.environment first. After offering handoff end this turn and continue only on a fresh turn in the built-in tab. {CALL_ORDER_GUIDANCE} {}", help::GUIDANCE)
         } else {
-            "Connected to Ternlet (Microsoft Edge WebView2). \
+            format!("Connected to Ternlet (Microsoft Edge WebView2). \
              Use `browser_get_page_info` to see the active webpage, toolHint, active native or custom WebMCP tools and hasSiteSkill. Check site permissions before proposing custom tools. For connected Canvas work check canvas_context.environment first. Browser tools do not imply native bindings. After handoff rediscover tools and read fresh context in the built-in tab. Use \
              `browser_get_site_skill` to read site-specific workflows/tips for the active site, \
              `browser_read_page` / `browser_inspect_dom` / `browser_get_selection` / `browser_extract_links` / `browser_capture_screenshot` to read and inspect ANY webpage, \
              `browser_list_tabs` / `browser_switch_tab` / `browser_navigate` to manage tabs, \
              `browser_get_authoring_skill` / `browser_save_custom_tools` / `browser_delete_custom_tools` / `browser_propose_skill_update` (with `scope: \"global\" | \"site\"`) to synthesize reusable (including batch) custom WebMCP tools and evolve both Global and Per-Site skills, \
-             and call any discovered webpage WebMCP tools directly."
-                .to_string()
+             and call any discovered webpage WebMCP tools directly. {CALL_ORDER_GUIDANCE}")
         });
         cfg
     }

@@ -6,6 +6,7 @@ Press `Ctrl+Shift+K` before sending the same prompt again. The **Agents** overvi
 
 - **Queued** means the task is waiting for capacity. Check the limit in **Settings → Parallel Agents**.
 - **Review** takes you to the request. Check the actual site, operation and any in-page confirmation.
+- A page tool can show **Running** while it waits for an earlier tool in the same tab. Open **Trace** in **Page tools** to see which one is running.
 - **Paused** can mean the page changed destinations. Check the new address before choosing **Continue**.
 - **Failed or interrupted** calls for a look at the page and the last result before retrying. Use **Restore prompt** when offered to review the request first.
 
