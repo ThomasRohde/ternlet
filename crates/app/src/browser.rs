@@ -1,3 +1,4 @@
+mod call_queue;
 mod canvas;
 mod extensions;
 mod lifecycle;
@@ -1057,6 +1058,8 @@ pub struct BrowserApp {
     /// busy until the late reply arrives or the tab navigates. Maps request id to tab.
     expired_custom_execs: HashMap<String, TabId>,
     pending_approvals: Vec<PendingApproval>,
+    /// Allowed page tools behind the one that runs in their tab.
+    queued_calls: call_queue::CallQueue,
     centre: consent::Centre,
     /// Snapshots from all favorite surfaces, most recent last.
     favorites_undo: Vec<Vec<Bookmark>>,
@@ -1562,6 +1565,7 @@ impl BrowserApp {
             pending_custom_execs: HashMap::new(),
             expired_custom_execs: HashMap::new(),
             pending_approvals: Vec::new(),
+            queued_calls: Default::default(),
             centre: consent::Centre {
                 trigger: Some(cx.focus_handle()),
                 review_entry: Some(cx.focus_handle()),
@@ -3850,6 +3854,9 @@ impl BrowserApp {
     }
 
     fn cancel_tool_call(&mut self, id: &str, reason: &str, cx: &mut Context<Self>) {
+        if self.cancel_queued_call(id, reason) {
+            return;
+        }
         let pending = if let Some(call) = self.pending_bridge_calls.remove(id) {
             if let Some(host) = &self.webview_host {
                 let _ = host.send_bridge_message(
@@ -3864,7 +3871,7 @@ impl BrowserApp {
                 return;
             };
             let Some(call) = self.pending_custom_execs.remove(&request) else { return };
-            self.terminate_custom_exec(call.tab_id, request);
+            self.terminate_custom_exec(call.tab_id, request, cx);
             call
         };
         let res = pending.failure(reason);
@@ -4591,15 +4598,18 @@ impl BrowserApp {
                     let _ = response_tx.send(Err("This website operation needs separate review. Use the site directly.".into()));
                     return;
                 }
-                if review.decision.automatic() {
-                    self.record_operation(owner, review.area, review.decision, None, Some(&tool_name));
-                    self.dispatch_mcp_tool_call(turn, call_id, tab_id, tool_name, arguments, response_tx, cx);
+                let automatic = review.decision.automatic();
+                let call = PendingApproval {
+                    review, revision: self.tool_versions.revision(), decision: None,
+                    turn, call_id, favorites_preview: approval_preview.filter(|_| !automatic),
+                    tab_id, tool_name, origin,
+                    arguments, action: PendingApprovalAction::WebMcp {registration, response_tx},
+                };
+                if automatic {
+                    self.record_operation(owner, review.area, review.decision, None, Some(&call.tool_name));
+                    self.submit_tool_call(call, cx);
                 } else {
-                    self.queue_review(PendingApproval {
-                        review, revision: self.tool_versions.revision(), decision: None,
-                        turn, call_id, favorites_preview: approval_preview, tab_id, tool_name, origin,
-                        arguments, action: PendingApprovalAction::WebMcp {registration, response_tx},
-                    }, cx);
+                    self.queue_review(call, cx);
                 }
             }
             McpCommand::SaveCustomTools {
@@ -5312,8 +5322,9 @@ impl BrowserApp {
     /// Send `Runtime.terminateExecution` for a custom tool and keep the tab busy until its
     /// `Runtime.evaluate` reply arrives: terminate stops running JS, but not timers or awaits
     /// the tool already scheduled.
-    fn terminate_custom_exec(&mut self, tab_id: TabId, req_id: String) {
-        self.expired_custom_execs.insert(req_id, tab_id);
+    fn terminate_custom_exec(&mut self, tab_id: TabId, req_id: String, cx: &mut Context<Self>) {
+        self.expired_custom_execs.insert(req_id.clone(), tab_id);
+        self.limit_settle_wait(tab_id, req_id, cx);
         if let Some(host) = self.webview_host.clone() {
             let terminate_id = Uuid::new_v4().to_string();
             host.call_devtools_protocol_method(
@@ -5331,7 +5342,7 @@ impl BrowserApp {
             return;
         };
         let secs = CUSTOM_TOOL_TIMEOUT.as_secs();
-        self.terminate_custom_exec(pending.tab_id, req_id.to_string());
+        self.terminate_custom_exec(pending.tab_id, req_id.to_string(), cx);
         let err = format!(
             "Custom tool '{}' did not finish within {secs} s, so Ternlet stopped its running script to keep the page responsive. Make the tool return within about 1 s: do less work per call and wait between steps. If the tool still has pending async steps, reload the tab before calling another custom tool.",
             pending.tool.name
@@ -5362,7 +5373,7 @@ impl BrowserApp {
         cx: &mut Context<Self>,
     ) -> usize {
         self.cancel_canvas_site(tab_id, None, cx);
-        let mut stopped = 0;
+        let mut stopped = self.cancel_queued_calls_for_tab(tab_id, reason);
         if context_destroyed {
             self.forget_document_state(tab_id);
         }
@@ -5375,7 +5386,7 @@ impl BrowserApp {
         for req_id in custom_ids {
             if let Some(pending) = self.pending_custom_execs.remove(&req_id) {
                 if !context_destroyed {
-                    self.terminate_custom_exec(tab_id, req_id);
+                    self.terminate_custom_exec(tab_id, req_id, cx);
                 }
                 let res = pending.failure(reason);
                 self.finish_tool_invocation(pending, res, cx);
@@ -5612,6 +5623,7 @@ impl BrowserApp {
         }
         self.sync_taskbar_attention(false);
         self.push_trace(tab_id, TraceKind::InvocationResult, summary, detail);
+        self.schedule_queued_calls(cx);
     }
 
     fn take_cdp_call(&mut self, request: &str) -> Option<PendingCdpCall> {
@@ -5757,6 +5769,7 @@ impl BrowserApp {
         };
         // A second invocation must not replace the first call's human
         // confirmation. Cancelling custom JS can also stop the page's runtime.
+        // Agent calls wait in `queued_calls`. This stops a manual or panel run.
         if PendingToolCall::busy_on(
             self.pending_bridge_calls
                 .values()
@@ -5850,6 +5863,7 @@ impl BrowserApp {
 
     /// A timeout or Stop can also occur after the user approved a call.
     fn prune_abandoned_calls(&mut self, cx: &mut Context<Self>) {
+        self.prune_queued_calls();
         let abandoned: Vec<_> = self.pending_bridge_calls.values().chain(self.pending_custom_execs.values())
             .filter(|p| p.abandoned())
             .map(|p| p.call_id.clone())
@@ -6007,14 +6021,9 @@ impl BrowserApp {
             }
             match req.action {
                 PendingApprovalAction::Browser(_) => unreachable!(),
-                PendingApprovalAction::WebMcp { response_tx, .. } => {
-                    self.dispatch_mcp_tool_call(
-                        req.turn,
-                        req.call_id,
-                        req.tab_id,
-                        req.tool_name,
-                        req.arguments,
-                        response_tx,
+                action @ PendingApprovalAction::WebMcp { .. } => {
+                    self.submit_tool_call(
+                        PendingApproval { action, decision: Some(choice), ..req },
                         cx,
                     );
                 }
@@ -6684,6 +6693,7 @@ impl BrowserApp {
                 }
                 if self.expired_custom_execs.remove(&request_id).is_some() {
                     // A timed-out custom tool finally settled; the tab is free again.
+                    self.schedule_queued_calls(cx);
                     return;
                 }
                 // Late replies to retired calls are not inspector probes.
@@ -6846,6 +6856,7 @@ impl BrowserApp {
     fn notify_favorites_changed(&mut self, cx: &mut Context<Self>) {
         self.invalidate_bar();
         // Even an identical preview count could now refer to different bookmarks.
+        self.queued_calls.cancel_stale_favorites();
         if cancel_stale_favorites_previews(&mut self.pending_approvals) {
             self.sync_taskbar_attention(false);
             self.set_status_toast("Favorites changed. Canceled the pending Favorites request.", true, cx);

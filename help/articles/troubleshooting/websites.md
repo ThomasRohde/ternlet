@@ -1,4 +1,4 @@
-{"title":"Find missing website tools","summary":"Check whether the site is ready, refresh an agent’s tool list and investigate a failed call.","keywords":["missing WebMCP","native tools","rescan","stale","tool list","website compatibility","connection","timeout","loading"],"related":["webmcp/page-tools","webmcp/playground","webmcp/custom-tools","troubleshooting/diagnostics"]}
+{"title":"Find missing website tools","summary":"Check whether the site is ready, refresh an agent’s tool list and investigate a failed call.","keywords":["missing WebMCP","native tools","rescan","stale","tool list","website compatibility","connection","timeout","loading","another tool is still running","at the same time","conflict"],"related":["webmcp/page-tools","webmcp/playground","webmcp/custom-tools","troubleshooting/diagnostics"]}
 
 Press `Ctrl+Shift+I` on the target tab. A site can support ordinary browsing without offering any WebMCP tools. A blank list for one website can be expected.
 
@@ -16,6 +16,10 @@ Choose **Rescan Page WebMCP Tools** in `Ctrl+K`. This refreshes discovery withou
 ## A call failed or timed out
 
 Read the result and **Trace**. For arrays and objects, inspect the **JSON** arguments and make sure they contain actual arrays and objects. After a timeout, check the destination for completed changes before retrying.
+
+A tab runs one page tool at a time. When an agent sends several calls together, the others wait and then run in order. A call that needs your approval joins the line when you approve it. **Trace** shows **WAIT** for each one. If the page, a tool or your access changes first, a waiting call is refused and the agent is told that it did not run.
+
+Two edits sent together can still conflict. Some sites, such as Kinetic Studio, refuse an edit that was based on an older version of the project. Ask the agent to make dependent edits one at a time or in one batch.
 
 ## The page itself won’t load
 

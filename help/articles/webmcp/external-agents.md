@@ -17,6 +17,8 @@ External clients normally follow the visible tab. An embedded task stays with th
 
 After switching pages, refresh the client’s tool list. If the page registers tools late, use **Rescan Page WebMCP Tools** in `Ctrl+K`.
 
+A client can send several page tool calls at once. Each tab runs them one at a time, in order. The time a call waits counts toward the client’s own timeout.
+
 ## Review a request
 
 Check the target address and action on Ternlet’s review card. An external task belongs to the external client, so stop it there. Closing the Ternlet instance ends that browser connection.

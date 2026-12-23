@@ -2,6 +2,10 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.27.1 · Page tool calls wait their turn
+
+When an agent sends several page tool calls at once, each tab now runs them one after the other. Before, every call after the first failed. Learn [what happens to a waiting call](troubleshooting/websites#a-call-failed-or-timed-out) if the page or your access changes, and why two edits sent together can still conflict.
+
 ## 1.27.0 · Web search for Claude Code
 
 [Claude Code](agents/providers#search-the-web-with-claude-code) can now search the web without using your tab. When it wants to fetch a page directly, a card shows the full address so you can choose **Allow once** or **Deny**. The card appears in every permission mode, including **YOLO**.

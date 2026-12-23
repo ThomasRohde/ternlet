@@ -138,7 +138,7 @@ pub fn build_request_body(model: &str, tools: &[Value], messages: &[Value]) -> V
         "model": model,
         "max_tokens": MAX_TOKENS,
         "stream": true,
-        "system": SYSTEM_PROMPT,
+        "system": format!("{SYSTEM_PROMPT}\n- {}", mcp_hub::CALL_ORDER_GUIDANCE),
         "messages": messages,
         // Automatic prompt caching: the breakpoint moves to the last cacheable block,
         // so each tool-loop step reads the conversation so far from cache.
@@ -985,6 +985,7 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert!(body.get("tools").is_none());
         assert!(body.get("temperature").is_none());
+        assert!(body["system"].as_str().unwrap().contains(mcp_hub::CALL_ORDER_GUIDANCE));
         assert_eq!(body["fallbacks"], "default");
         assert_eq!(beta_header(&body).as_deref(), Some(FALLBACK_BETA));
         drop_outdated_thinking(&mut body);

@@ -134,7 +134,7 @@
     "articles": ["extensions", "extensions/build", "extensions/manage"]
   },
   "webmcp": {
-    "paths": ["crates/webmcp-bridge-js/src/{bridge.js,lib.rs}", "crates/webmcp-protocol/src/lib.rs", "crates/app/src/{report,tool_form}.rs"],
+    "paths": ["crates/webmcp-bridge-js/src/{bridge.js,lib.rs}", "crates/webmcp-protocol/src/lib.rs", "crates/app/src/{report,tool_form}.rs", "crates/app/src/browser/call_queue.rs"],
     "browser": ["render_tools_inspector", "render_tool_runner", "render_trace_inspector", "render_form_field", "handle_bridge_message", "render_tool_row", "render_tool_result", "select_tool", "invoke_selected_tool", "refresh_active_tools"],
     "context": "webmcp/page-tools",
     "articles": ["webmcp", "webmcp/page-tools", "troubleshooting/websites"]
