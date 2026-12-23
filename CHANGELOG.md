@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.7] - 2026-12-23
+
+### Added
+
+- Antigravity conversations now include **Provider permissions · This chat → Turbo (skip provider prompts)** in the model menu to launch or reconnect `agy acp` with `--dangerously-skip-permissions` for the current live chat. Active Turbo shows a warning badge in the composer and resets on new chats, provider switches and restarts.
+
+### Fixed
+
+- Verified Antigravity MCP handoff now supports `agy 1.6.2` over HTTP MCP (`call_mcp_tool`), restoring smooth **Balanced** and **YOLO** website tool execution without duplicate provider approval cards.
+- ACP `current_mode_update` notifications now sync into the live **Provider mode** selector.
+
 ## [1.26.6] - 2026-12-22
 
 ### Fixed

@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.26.7 · Antigravity 1.6.2 & Turbo mode
+
+[Antigravity](agents/providers#installed-agents) now verifies `agy 1.6.2` HTTP MCP tool calls cleanly so Ternlet’s **Balanced** rules and **[YOLO](agents/trust#use-yolo-for-one-app-and-chat)** shield work without duplicate provider approval cards.
+
+To skip Antigravity’s own provider-side prompts for the current chat, open the model menu and choose **Provider permissions · This chat → Turbo (skip provider prompts)**. Turbo reconnects `agy acp` with `--dangerously-skip-permissions`, appears as a warning indicator in the composer while active, and resets when you start a new chat or switch providers. Ternlet’s [permission shield](agents/permissions) still checks browser and website tools separately.
+
 ## 1.26.6 · Favorites tooltips
 
 After selecting a tab, you can move straight across the [favorites bar](browser/favorites#keep-bookmarks-on-the-bar) into the page without leaving a tooltip behind.
