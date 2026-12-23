@@ -9106,6 +9106,8 @@ impl BrowserApp {
         let is_connected = self.agent().handle.is_some();
         let is_ready = is_connected && self.agent().connected.is_some();
         let selected = self.agent().kind;
+        let antigravity_turbo =
+            selected == AgentKind::Antigravity && self.agent().antigravity_turbo;
         let busy = self.agent().busy();
         let app_entity = cx.entity().clone();
 
@@ -9718,6 +9720,8 @@ impl BrowserApp {
                                                     .ghost()
                                                     .tooltip(if selected == AgentKind::DirectApi {
                                                         "Change the API model in Settings"
+                                                    } else if antigravity_turbo {
+                                                        "Antigravity Turbo is on for this chat · skips provider permission prompts"
                                                     } else if is_connected {
                                                         "Choose provider model, effort and execution mode"
                                                     } else {
@@ -9733,7 +9737,11 @@ impl BrowserApp {
                                                             .child(
                                                                 Icon::new(IconName::Sparkles)
                                                                     .size(px(12.0))
-                                                                    .text_color(theme.primary),
+                                                                    .text_color(if antigravity_turbo {
+                                                                        theme.warning
+                                                                    } else {
+                                                                        theme.primary
+                                                                    }),
                                                             )
                                                             .child(
                                                                 div()
@@ -9758,7 +9766,16 @@ impl BrowserApp {
                                                                             .child(lvl),
                                                                     )
                                                                 },
-                                                            ),
+                                                            )
+                                                            .when(antigravity_turbo, |d| {
+                                                                d.child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .font_medium()
+                                                                        .text_color(theme.warning)
+                                                                        .child("Turbo"),
+                                                                )
+                                                            }),
                                                     )
                                                     .dropdown_menu_with_anchor(
                                                         Anchor::BottomLeft,
@@ -9929,6 +9946,27 @@ impl BrowserApp {
                                                                                 });
                                                                             }));
                                                                     }
+                                                                }
+                                                                if selected == AgentKind::Antigravity {
+                                                                    let e = entity.clone();
+                                                                    m = m
+                                                                        .separator()
+                                                                        .label("Provider permissions · This chat")
+                                                                        .item(
+                                                                            PopupMenuItem::new(
+                                                                                "Turbo (skip provider prompts)",
+                                                                            )
+                                                                            .checked(antigravity_turbo)
+                                                                            .on_click(move |_, window, cx| {
+                                                                                e.update(cx, |this, cx| {
+                                                                                    if this.active_tab_id == owner
+                                                                                        && this.agent().kind == AgentKind::Antigravity
+                                                                                    {
+                                                                                        this.toggle_antigravity_turbo(window, cx);
+                                                                                    }
+                                                                                });
+                                                                            }),
+                                                                        );
                                                                 }
                                                                 m = m.separator().label("Agent");
                                                                 for kind in all_agents {

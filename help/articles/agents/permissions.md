@@ -1,4 +1,4 @@
-{"title":"Choose agent permissions","summary":"Decide which actions can run automatically and which ones you want to review.","keywords":["shield","Do not trust","Ask","Balanced","Trusted","Custom","access","approval","rules","grant","agent permissions","permission mode","asked to approve","keep asking me","repeated approvals","review edits","review permissions"],"related":["agents/trust","agents/reviews","privacy","agents/folders"]}
+{"title":"Choose agent permissions","summary":"Decide which actions can run automatically and which ones you want to review.","keywords":["shield","Do not trust","Ask","Balanced","Trusted","Custom","access","approval","rules","grant","agent permissions","permission mode","asked to approve","keep asking me","repeated approvals","review edits","review permissions","Turbo","Turbo mode","YOLO"],"related":["agents/trust","agents/reviews","privacy","agents/folders"]}
 
 Use the shield beside **Send** or in an installed site extension’s header. Both show the same choice for this tab. You can also choose a level directly on a supported extension request.
 
@@ -22,7 +22,7 @@ Open **Manage permissions… → Access**. Select **Use defaults** to remove a c
 
 1. **Tools** in the message box determines what the agent can request.
 2. The shield determines which calls need approval. Open **Manage permissions… → Rules** for individual exceptions.
-3. **Provider mode**, when available in the model menu, controls the external agent’s own behavior.
+3. **Provider mode** (and **Turbo (skip provider prompts)** for Antigravity) in the model menu controls the external agent’s own behavior. Ternlet’s shield does not change provider mode or enable Turbo.
 
 ## Why am I being asked to approve this?
 

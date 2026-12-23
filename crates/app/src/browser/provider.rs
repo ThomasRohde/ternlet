@@ -135,6 +135,7 @@ impl BrowserApp {
         s.local.pending_text = pending_text;
         s.local.failed_import = failed_import;
         s.kind = kind;
+        s.antigravity_turbo = false;
         s.consent = consent::Conversation::fresh();
         s.remember_pickers = true;
         s.selectors = self.settings.selectors_for(kind);
@@ -161,6 +162,42 @@ impl BrowserApp {
         };
         self.set_status_toast(
             format!("Switched to {}{suffix}", kind.short_label()),
+            false,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(super) fn toggle_antigravity_turbo(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = self.active_tab_id;
+        let s = &self.agents[owner];
+        if s.kind != AgentKind::Antigravity {
+            return;
+        }
+        if s.busy() {
+            self.set_status_toast("Wait for the current turn to finish", false, cx);
+            return;
+        }
+        if s.handle.is_some() && s.connected.is_none() {
+            self.set_status_toast("Wait for the agent to connect", false, cx);
+            return;
+        }
+        let was_connected = s.handle.is_some();
+        let enabled = !s.antigravity_turbo;
+        self.agents[owner].antigravity_turbo = enabled;
+        if was_connected {
+            self.connect_agent(window, cx);
+        }
+        self.set_status_toast(
+            if enabled {
+                "Antigravity Turbo enabled for this chat · skips provider permission prompts"
+            } else {
+                "Antigravity Turbo disabled for this chat"
+            },
             false,
             cx,
         );
@@ -426,10 +463,13 @@ impl BrowserApp {
                 claude.apply(&option.config_id, &option.current_id);
             }
         }
+        let antigravity = agent_host::AntigravityOptions {
+            skip_permissions: kind == AgentKind::Antigravity && s.antigravity_turbo,
+        };
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (handle, events) = {
             let _guard = self.runtime.enter();
-            agent_host::spawn_agent_session_with_preferences(
+            agent_host::spawn_agent_session_with_options(
                 kind,
                 s.channel.as_ref().unwrap().hub(),
                 cwd,
@@ -437,6 +477,7 @@ impl BrowserApp {
                 direct,
                 Some(claude),
                 AgentPreferences::from_selectors(&s.selectors),
+                antigravity,
             )
             .map_err(|e| format!("Failed to launch {}: {e}", kind.display_name()))?
         };

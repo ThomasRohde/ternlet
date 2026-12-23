@@ -180,6 +180,14 @@ impl DirectApiConfig {
     }
 }
 
+/// Live-only Antigravity ACP launch options for a single conversation.
+/// Never serialized to settings or saved chats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AntigravityOptions {
+    /// Pass `--dangerously-skip-permissions` to `agy acp` (Turbo / YOLO mode).
+    pub skip_permissions: bool,
+}
+
 /// Saved Model and Effort picker values for the Claude Code CLI agent.
 /// `"default"` (or empty) leaves the choice to the user's Claude Code settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -540,6 +548,30 @@ pub fn spawn_agent_session_with_preferences(
     claude_cli: Option<ClaudeCliOptions>,
     preferences: AgentPreferences,
 ) -> Result<(AgentSessionHandle, mpsc::UnboundedReceiver<AgentEvent>)> {
+    spawn_agent_session_with_options(
+        kind,
+        mcp_hub,
+        cwd,
+        custom_profile,
+        direct_api,
+        claude_cli,
+        preferences,
+        AntigravityOptions::default(),
+    )
+}
+
+/// Restore preferences and apply explicit live-only Antigravity launch options.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_agent_session_with_options(
+    kind: AgentKind,
+    mcp_hub: mcp_hub::McpHubHandle,
+    cwd: PathBuf,
+    custom_profile: Option<CustomAgentProfile>,
+    direct_api: Option<DirectApiConfig>,
+    claude_cli: Option<ClaudeCliOptions>,
+    preferences: AgentPreferences,
+    antigravity: AntigravityOptions,
+) -> Result<(AgentSessionHandle, mpsc::UnboundedReceiver<AgentEvent>)> {
     if kind == AgentKind::DirectApi {
         let config = direct_api.unwrap_or_default();
         let url = reqwest::Url::parse(config.base_url.trim()).context("Check the Direct API base URL")?;
@@ -569,7 +601,7 @@ pub fn spawn_agent_session_with_preferences(
         return spawn_codex_cli_session(mcp_endpoint_url, cwd, preferences);
     }
 
-    let config = build_acp_config(kind, &mcp_endpoint_url, custom_profile.as_ref())?;
+    let config = build_acp_config(kind, &mcp_endpoint_url, custom_profile.as_ref(), antigravity)?;
     let (handle, mut cmd_rx) = AgentSessionHandle::new(kind, true);
     let capabilities = handle.capabilities.clone();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
@@ -633,37 +665,62 @@ pub fn spawn_agent_session_with_preferences(
             .name("ternlet")
             .on_receive_notification(
                 async move |notification: SessionNotification, _cx| {
-                    if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
-                        let _ = selector_tx.send((notification.session_id, update.config_options));
-                    } else if notifications.borrow().as_ref() == Some(&notification.session_id) {
-                        let mut update = notification.update;
-                        if let Some(agy) = agy_updates.get() {
-                            agy.observe(&mut update);
+                    match notification.update {
+                        SessionUpdate::ConfigOptionUpdate(update) => {
+                            let _ = selector_tx.send((
+                                notification.session_id,
+                                SelectorUpdate::ConfigOptions(update.config_options),
+                            ));
                         }
-                        match update {
-                            SessionUpdate::UsageUpdate(update) => {
-                                if let Some(cost) = update.cost.filter(|c| {
-                                    c.currency.eq_ignore_ascii_case("USD") && c.amount >= 0.0 && c.amount.is_finite()
-                                }) {
-                                    cost_tx.send_replace(Some(cost.amount));
-                                }
+                        SessionUpdate::CurrentModeUpdate(update) => {
+                            let _ = selector_tx.send((
+                                notification.session_id,
+                                SelectorUpdate::CurrentMode(update.current_mode_id.0.to_string()),
+                            ));
+                        }
+                        mut update
+                            if notifications.borrow().as_ref() == Some(&notification.session_id) =>
+                        {
+                            if let Some(agy) = agy_updates.get() {
+                                agy.observe(&mut update);
                             }
-                            SessionUpdate::AgentMessageChunk(chunk) if kind == AgentKind::GitHubCopilot => {
-                                if let ContentBlock::Text(text) = chunk.content {
-                                    copilot_message(&ev_for_notif, &failure_tx, text.text);
-                                }
-                            }
-                            SessionUpdate::AgentMessageChunk(chunk) if kind == AgentKind::Antigravity => {
-                                if let ContentBlock::Text(text) = chunk.content {
-                                    if antigravity_quota(&text.text) {
-                                        failure_tx.send_replace(Some(text.text.trim().to_owned()));
-                                    } else {
-                                        let _ = ev_for_notif.send(AgentEvent::TextDelta(text.text));
+                            match update {
+                                SessionUpdate::UsageUpdate(update) => {
+                                    if let Some(cost) = update.cost.filter(|c| {
+                                        c.currency.eq_ignore_ascii_case("USD")
+                                            && c.amount >= 0.0
+                                            && c.amount.is_finite()
+                                    }) {
+                                        cost_tx.send_replace(Some(cost.amount));
                                     }
                                 }
+                                SessionUpdate::AgentMessageChunk(chunk)
+                                    if kind == AgentKind::GitHubCopilot =>
+                                {
+                                    if let ContentBlock::Text(text) = chunk.content {
+                                        copilot_message(&ev_for_notif, &failure_tx, text.text);
+                                    }
+                                }
+                                SessionUpdate::AgentMessageChunk(chunk)
+                                    if kind == AgentKind::Antigravity =>
+                                {
+                                    if let ContentBlock::Text(text) = chunk.content {
+                                        if antigravity_quota(&text.text) {
+                                            failure_tx.send_replace(Some(text.text.trim().to_owned()));
+                                        } else {
+                                            let _ = ev_for_notif.send(AgentEvent::TextDelta(text.text));
+                                        }
+                                    }
+                                }
+                                update => forward_session_update(
+                                    &ev_for_notif,
+                                    update,
+                                    *private_updates.borrow(),
+                                    &update_endpoint,
+                                ),
                             }
-                            update => forward_session_update(&ev_for_notif, update, *private_updates.borrow(), &update_endpoint),
                         }
+                        _ => {}
                     }
                     Ok(())
                 },
@@ -721,8 +778,14 @@ pub fn spawn_agent_session_with_preferences(
                     let mut new_session = NewSessionRequest::new(cwd);
                     let transport_note = if supports_http_mcp {
                         let _ = ev_tx.send(AgentEvent::Status("Creating ACP session with HTTP MCP...".into()));
+                        if let Some(bound) = Antigravity::bind(
+                            kind, &executable, init_resp.agent_info.as_ref(), &mcp_hub,
+                        ) {
+                            let _ = agy.set(bound);
+                        }
+                        let server = agy.get().map_or("ternlet", Antigravity::server);
                         new_session = new_session.mcp_servers(vec![McpServer::Http(
-                            McpServerHttp::new("ternlet", mcp_url.clone()),
+                            McpServerHttp::new(server, mcp_url.clone()),
                         )]);
                         "ACP + HTTP MCP".to_string()
                     } else if let Ok(current_exe) = std::env::current_exe() {
@@ -755,9 +818,9 @@ pub fn spawn_agent_session_with_preferences(
                         session_resp.modes.as_ref(),
                         session_resp.config_options.as_deref(),
                     );
-                    while let Ok((id, options)) = selector_rx.try_recv() {
+                    while let Ok((id, update)) = selector_rx.try_recv() {
                         if id == session_id {
-                            update_selectors(&mut live_selectors, &options);
+                            apply_selector_update(&mut live_selectors, update);
                         }
                     }
 
@@ -800,10 +863,11 @@ pub fn spawn_agent_session_with_preferences(
                     loop {
                         let cmd = tokio::select! {
                             biased;
-                            Some((id, options)) = selector_rx.recv() => {
+                            Some((id, update)) = selector_rx.recv() => {
                                 if id != session_id { continue; }
-                                update_selectors(&mut live_selectors, &options);
-                                let _ = ev_tx.send(AgentEvent::SelectorsUpdated(live_selectors.clone()));
+                                if apply_selector_update(&mut live_selectors, update) {
+                                    let _ = ev_tx.send(AgentEvent::SelectorsUpdated(live_selectors.clone()));
+                                }
                                 continue;
                             }
                             command = cmd_rx.recv() => match command {
@@ -1656,6 +1720,7 @@ fn build_acp_config(
     kind: AgentKind,
     mcp_endpoint_url: &str,
     custom_profile: Option<&CustomAgentProfile>,
+    antigravity: AntigravityOptions,
 ) -> Result<AcpAgentConfig> {
     if kind == AgentKind::CustomAcp {
         let prof = custom_profile.context("Custom ACP profile is missing")?;
@@ -1672,7 +1737,7 @@ fn build_acp_config(
     }
 
     let (bin_name, args) = match kind {
-        AgentKind::Antigravity => ("agy", vec!["acp".to_string(), "--stdio".to_string()]),
+        AgentKind::Antigravity => ("agy", antigravity_acp_args(antigravity)),
         AgentKind::GeminiCli => ("gemini", vec!["--acp".to_string()]),
         AgentKind::ClaudeCode => ("claude-agent-acp", Vec::new()),
         AgentKind::OpenAiCodex => ("codex-acp", Vec::new()),
@@ -2130,6 +2195,41 @@ fn classify_config_role(opt: &SessionConfigOption) -> SessionSelectorRole {
         SessionSelectorRole::ThinkingLevel
     } else {
         SessionSelectorRole::Other
+    }
+}
+
+enum SelectorUpdate {
+    ConfigOptions(Vec<SessionConfigOption>),
+    CurrentMode(String),
+}
+
+fn antigravity_acp_args(options: AntigravityOptions) -> Vec<String> {
+    let mut args = vec!["acp".to_string(), "--stdio".to_string()];
+    if options.skip_permissions {
+        args.push("--dangerously-skip-permissions".to_string());
+    }
+    args
+}
+
+fn apply_selector_update(current: &mut Vec<SessionSelector>, update: SelectorUpdate) -> bool {
+    match update {
+        SelectorUpdate::ConfigOptions(options) => {
+            update_selectors(current, &options);
+            true
+        }
+        SelectorUpdate::CurrentMode(mode_id) => {
+            let mut changed = false;
+            for sel in current.iter_mut() {
+                if sel.role == SessionSelectorRole::Mode
+                    && sel.current_id != mode_id
+                    && sel.choices.iter().any(|c| c.id == mode_id)
+                {
+                    sel.current_id = mode_id.clone();
+                    changed = true;
+                }
+            }
+            changed
+        }
     }
 }
 
@@ -2631,6 +2731,37 @@ mod tests {
         assert_eq!(selectors[0].current_id, "gemini-4");
         assert_eq!(selectors[1].role, SessionSelectorRole::Mode);
         assert_eq!(selectors[1].current_id, "auto");
+
+        // CurrentModeUpdate syncs listed mode choices and ignores unknown or unchanged IDs.
+        let mut live = selectors;
+        assert!(apply_selector_update(
+            &mut live,
+            SelectorUpdate::CurrentMode("default".into()),
+        ));
+        assert_eq!(live[1].current_id, "default");
+        assert!(!apply_selector_update(
+            &mut live,
+            SelectorUpdate::CurrentMode("default".into()),
+        ));
+        assert!(!apply_selector_update(
+            &mut live,
+            SelectorUpdate::CurrentMode("turbo".into()),
+        ));
+        assert_eq!(live[1].current_id, "default");
+    }
+
+    #[test]
+    fn antigravity_acp_args_only_add_skip_permissions_when_explicitly_enabled() {
+        assert_eq!(
+            antigravity_acp_args(AntigravityOptions::default()),
+            vec!["acp", "--stdio"]
+        );
+        assert_eq!(
+            antigravity_acp_args(AntigravityOptions {
+                skip_permissions: true,
+            }),
+            vec!["acp", "--stdio", "--dangerously-skip-permissions"]
+        );
     }
 }
 
