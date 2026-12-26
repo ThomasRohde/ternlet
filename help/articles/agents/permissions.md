@@ -22,7 +22,7 @@ Open **Manage permissions… → Access**. Select **Use defaults** to remove a c
 
 1. **Tools** in the message box determines what the agent can request.
 2. The shield determines which calls need approval. Open **Manage permissions… → Rules** for individual exceptions.
-3. **Provider mode** (and **Turbo (skip provider prompts)** for Antigravity) in the model menu controls the external agent’s own behavior. Ternlet’s shield does not change provider mode or enable Turbo.
+3. **Provider mode** in the model menu controls the external agent’s own behavior. For Antigravity, you can also toggle **Turbo (skip provider prompts)** for the current chat from the shield menu (**Antigravity · This chat**) or the model menu. Selecting **YOLO** does not change provider mode or enable Turbo automatically.
 
 ## Why am I being asked to approve this?
 

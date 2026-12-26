@@ -1,6 +1,6 @@
 //! Antigravity emits a tool_call, a pending tool_call_update, then a
 //! request_permission for one ACP ID (direct `mcp_<server>_<tool>` in 1.5.18,
-//! and `call_mcp_tool` wrapper in 1.6.2). This is a one-way handoff to
+//! and `call_mcp_tool` wrapper in 1.6.2+). This is a one-way handoff to
 //! Ternlet's private MCP transport. No authorization survives into tools/call.
 use super::{AgentKind, Kind, RequestPermissionRequest};
 use agent_client_protocol::v1::schema::{
@@ -16,7 +16,25 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-const SUPPORTED_VERSIONS: &[&str] = &["1.5.18", "1.6.2"];
+/// Verified handoff supports Antigravity ACP 1.5.18 and newer 1.x releases.
+/// Structural frame verification in `Calls` fails closed if a future release
+/// changes its tool-call or permission wire shape.
+fn supported_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let (Ok(major), Ok(minor), Ok(patch)) = (
+        major.parse::<u32>(),
+        minor.parse::<u32>(),
+        patch.parse::<u32>(),
+    ) else {
+        return false;
+    };
+    major == 1 && (minor > 5 || (minor == 5 && patch >= 18))
+}
 
 pub(crate) struct Antigravity {
     server: String,
@@ -37,8 +55,7 @@ impl Antigravity {
         if !cfg!(windows)
             || provider != AgentKind::Antigravity
             || !info.is_some_and(|i| {
-                i.name == "Antigravity ACP Server"
-                    && SUPPORTED_VERSIONS.contains(&i.version.as_str())
+                i.name == "Antigravity ACP Server" && supported_version(&i.version)
             })
             || !private_bridge(hub)
         {

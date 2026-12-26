@@ -408,3 +408,24 @@ fn antigravity_1_6_2_call_mcp_tool_rejects_mismatched_or_smuggled_fields() {
     calls.observe(SERVER, &b);
     assert_eq!(calls.take(&r), None);
 }
+
+#[test]
+fn supported_version_accepts_1_5_18_and_newer_1_x_and_rejects_unrecognized_strings() {
+    for v in ["1.5.18", "1.5.19", "1.6.0", "1.6.2", "1.6.4", "1.7.0", "1.12.3"] {
+        assert!(supported_version(v), "expected {v} to be supported");
+    }
+    for v in [
+        "",
+        "1.5.17",
+        "1.4.9",
+        "0.9.0",
+        "2.0.0",
+        "1.6",
+        "1.6.4.1",
+        "1.6.4-beta",
+        "v1.6.4",
+        "unknown",
+    ] {
+        assert!(!supported_version(v), "expected {v} to be rejected");
+    }
+}

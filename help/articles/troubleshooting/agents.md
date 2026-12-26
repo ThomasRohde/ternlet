@@ -18,7 +18,7 @@ For Direct API, verify the base URL, model and provider settings. If a text ques
 
 ## Approvals keep appearing
 
-Open **Manage permissions… → Activity** for the latest decisions. Check whether a tool changed, a rule expired, a different provider is active or a new site is involved. A separate **Provider request** follows that provider’s controls. For Antigravity, you can enable **Turbo (skip provider prompts)** in the model menu for the current chat to launch `agy acp` with `--dangerously-skip-permissions`.
+Open **Manage permissions… → Activity** for the latest decisions. Check whether a tool changed, a rule expired, a different provider is active or a new site is involved. A separate **Provider request** follows that provider’s controls. For Antigravity, you can enable **Turbo (skip provider prompts)** in the shield menu or model menu for the current chat to launch `agy acp` with `--dangerously-skip-permissions`.
 
 If you see **Send arguments** on every follow-up, the chat has handled local information. Even a trusted site can receive private data through a tool call. Review [Always · chat](agents/reviews#send-arguments-after-handling-local-information) for a single tool or [YOLO](agents/trust#use-yolo-for-one-app-and-chat) for the application.
 

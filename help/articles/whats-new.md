@@ -2,6 +2,12 @@
 
 Open **Settings → Software Updates** to see your running version and check for updates. These highlights cover recent releases. The handbook bundled with this copy of Ternlet describes the features you can use here.
 
+## 1.27.2 · Antigravity 1.6.4 handoff & Turbo in the shield menu
+
+[Antigravity](agents/providers#installed-agents) verified MCP handoff now continues working across `agy 1.x` updates (including `1.6.4`), so **Balanced** and **[YOLO](agents/trust#use-yolo-for-one-app-and-chat)** run website tools without repeated **Provider request** cards.
+
+When Antigravity is selected, **Turbo (skip provider prompts)** is now also available right inside the [shield menu](agents/permissions#check-three-controls) under **Antigravity · This chat**, alongside the model menu.
+
 ## 1.27.1 · Page tool calls wait their turn
 
 When an agent sends several page tool calls at once, each tab now runs them one after the other. Before, every call after the first failed. Learn [what happens to a waiting call](troubleshooting/websites#a-call-failed-or-timed-out) if the page or your access changes, and why two edits sent together can still conflict.

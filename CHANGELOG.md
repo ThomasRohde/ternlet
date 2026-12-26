@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.27.2] - 2026-12-26
+
+### Added
+
+- Antigravity conversations now also surface **Antigravity · This chat → Turbo (skip provider prompts)** directly inside the **`🛡️` permissions shield menu** (in addition to the model menu) so all permission controls for the current chat are easy to find in one place.
+
+### Fixed
+
+- Verified Antigravity ACP MCP handoff now supports `agy 1.5.18` and newer `1.x` releases (including `agy 1.6.4`) instead of failing closed on every minor/patch auto-update, restoring smooth **Balanced** and **YOLO** website tool execution without repeated **Provider request** cards.
+
 ## [1.27.1] - 2026-12-23
 
 ### Changed

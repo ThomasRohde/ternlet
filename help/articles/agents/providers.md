@@ -7,7 +7,7 @@ Press `Ctrl+K` and search for the provider name to select it in the current tab.
 - **OpenAI Codex** can connect through `codex-acp` or the Codex command-line program.
 - **Claude Code** can use `claude-agent-acp` or the installed Claude command-line program. With both installed, the adapter runs your installed Claude Code, so its version decides which models you can pick. If a new model is missing, update Claude Code and reconnect.
 - **Antigravity**, **GitHub Copilot** and **Gemini CLI** use their installed programs in ACP mode. ACP is the protocol Ternlet uses to exchange messages and tool requests with an external agent. Check whether your version and account support that connection.
-- For **Antigravity**, open the model menu and choose **Provider permissions · This chat → Turbo (skip provider prompts)** to launch or reconnect `agy acp` with `--dangerously-skip-permissions` for the current conversation. Turbo shows in the model button while active and resets when you start a new chat or switch providers. Ternlet’s permission shield still governs browser and website tools separately.
+- For **Antigravity**, open the shield menu (**Antigravity · This chat**) or the model menu (**Provider permissions · This chat**) and choose **Turbo (skip provider prompts)** to launch or reconnect `agy acp` with `--dangerously-skip-permissions` for the current conversation. Turbo shows in the model button while active and resets when you start a new chat or switch providers. Ternlet’s permission shield still governs browser and website tools separately.
 
 ## Search the web with Claude Code
 

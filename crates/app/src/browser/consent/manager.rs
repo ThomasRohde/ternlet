@@ -362,10 +362,18 @@ impl BrowserApp {
         let level = TrustLevel::current(p.mode, yolo.is_some());
         let label = level.label();
         let epoch = self.active_tab().map(|t| t.binding_epoch);
-        let tooltip = app.as_ref().map_or_else(
+        let session = &self.agents[who.owner];
+        let is_antigravity = session.kind == AgentKind::Antigravity;
+        let antigravity_turbo = is_antigravity && session.antigravity_turbo;
+        let antigravity_busy = session.busy();
+        let antigravity_connecting = session.handle.is_some() && session.connected.is_none();
+        let mut tooltip = app.as_ref().map_or_else(
             || format!("Agent permissions · {label}"),
             |(key, _, status, _)| format!("Agent permissions · {label}\n{key}\n{status}"),
         );
+        if antigravity_turbo {
+            tooltip.push_str("\nAntigravity Turbo is on (skips provider prompts)");
+        }
         Button::new("composer-permissions")
             .xsmall()
             .ghost()
@@ -412,6 +420,31 @@ impl BrowserApp {
                         .label("They can send data or delete work.");
                 } else {
                     m = m.label("YOLO needs available site tools.");
+                }
+                if is_antigravity {
+                    let e = entity.clone();
+                    m = m
+                        .separator()
+                        .label("Antigravity · This chat")
+                        .item(
+                            PopupMenuItem::new("Turbo (skip provider prompts)")
+                                .checked(antigravity_turbo)
+                                .disabled(antigravity_busy || antigravity_connecting)
+                                .on_click(move |_, win, cx| {
+                                    e.update(cx, |app, cx| {
+                                        if app.active_tab_id == who.owner
+                                            && app.agent().kind == AgentKind::Antigravity
+                                        {
+                                            app.toggle_antigravity_turbo(win, cx);
+                                        }
+                                    });
+                                }),
+                        )
+                        .label(if antigravity_busy {
+                            "Stop or finish this turn to change Turbo."
+                        } else {
+                            "Skips Antigravity’s own prompts for this chat."
+                        });
                 }
                 let e = entity.clone();
                 m.separator().item(

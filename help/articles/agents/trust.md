@@ -14,7 +14,7 @@ For routine edits in Balanced, open a familiar app and choose **Manage permissio
 
 YOLO covers the app’s current website tools across follow-up prompts, including [supported saved read scripts](extensions#read-the-main-article). They can send local information, delete data or publish changes without another review. For one tool, consider [Always · chat](agents/reviews) instead.
 
-The grant ends when the live conversation, document or registered tool set changes. Blocks, website confirmations and provider requests still apply. YOLO gives no extra access to files, clipboard, navigation, form submissions or code installation. For Antigravity’s own provider-side prompts (such as its shell and file tools), use **Turbo (skip provider prompts)** in the model menu for that live chat instead.
+The grant ends when the live conversation, document or registered tool set changes. Blocks, website confirmations and provider requests still apply. YOLO gives no extra access to files, clipboard, navigation, form submissions or code installation. For Antigravity’s own provider-side prompts (such as its shell and file tools), use **Turbo (skip provider prompts)** in the shield menu or model menu for that live chat instead.
 
 ## End or narrow trust
 

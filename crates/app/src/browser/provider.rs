@@ -179,7 +179,11 @@ impl BrowserApp {
             return;
         }
         if s.busy() {
-            self.set_status_toast("Wait for the current turn to finish", false, cx);
+            self.set_status_toast(
+                "Stop or finish the current turn to change Antigravity Turbo",
+                false,
+                cx,
+            );
             return;
         }
         if s.handle.is_some() && s.connected.is_none() {
